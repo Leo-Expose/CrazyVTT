@@ -10,6 +10,7 @@
 
 import request from 'supertest';
 import { createTestApp } from '../../__tests__/helpers/test-app';
+import { getSystemSettings } from '../../services/systemSettings';
 import { prisma, createTestUser, cleanupUsers, cleanupCampaigns, testEmail, TEST_PASSWORD } from '../../__tests__/helpers/db';
 import { hashApiKey } from '../../services/apiKeys';
 import { KEY_ROUTE_REFUSED, SESSION_ONLY_MESSAGE, authenticateApiKey } from '../../middleware/apiKeys';
@@ -49,6 +50,8 @@ const withKey = (key: string) => ({ 'X-API-Key': key });
 // suite running beside them turns them off: that is
 // apiKeysInstanceSwitch.e2e.test.ts, on a schema of its own.
 beforeAll(async () => {
+  // A new test database has no settings row until the first read.
+  await getSystemSettings();
   await prisma.systemSettings.updateMany({ data: { apiKeysEnabled: true } });
 });
 

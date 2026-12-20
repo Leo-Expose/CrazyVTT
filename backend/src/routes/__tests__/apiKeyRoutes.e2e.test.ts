@@ -15,6 +15,7 @@
 import { mountedRoutes, routeKey } from '../../__tests__/helpers/routeInventory';
 import request from 'supertest';
 import { createTestApp } from '../../__tests__/helpers/test-app';
+import { getSystemSettings } from '../../services/systemSettings';
 import { prisma, createTestUser, cleanupUsers, TEST_PASSWORD } from '../../__tests__/helpers/db';
 import {
   EXCLUDED,
@@ -375,6 +376,8 @@ let key = '';
 
 beforeAll(async () => {
   // API keys start turned off for the instance.
+  // A new test database has no settings row until the first read.
+  await getSystemSettings();
   await prisma.systemSettings.updateMany({ data: { apiKeysEnabled: true } });
   const admin = await createTestUser({ role: 'ADMIN' });
   created.push(admin.id);

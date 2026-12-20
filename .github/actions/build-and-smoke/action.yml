@@ -68,8 +68,8 @@ runs:
       env:
         COZYVTT_IMAGE_TAG: ${{ inputs.image-tag }}
       run: python3 scripts/nginx-check.py
-    # Throwaway secrets, a port of its own, and a setup token the smoke
-    # tests know; every other setting keeps its default.
+    # All four browser profiles share one source IP. Give this throwaway
+    # stack one normal API allowance per profile. Login limits stay unchanged.
     # The folder holds docker-compose.yml and .env and nothing else. The
     # database is pulled by name first; then `--pull never` starts the three
     # images just built, never a published image of the same name.
@@ -85,6 +85,7 @@ runs:
           echo "DATABASE_PASSWORD=$(openssl rand -hex 16)"
           echo "SESSION_SECRET=$(openssl rand -hex 32)"
           echo "SETUP_TOKEN=ci-smoke-setup-token-0123456789"
+          echo "RATE_LIMIT_MAX_REQUESTS=1200"
           echo "HTTP_PORT=8080"
           echo "HTTPS_PORT=8443"
           echo "CORS_ORIGIN=http://localhost:8080"
