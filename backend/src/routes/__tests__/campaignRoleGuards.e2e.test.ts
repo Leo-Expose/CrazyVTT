@@ -184,3 +184,24 @@ it('merges layer contents in draw order and leaves locked layers unchanged', asy
   expect(result.body.layer).toMatchObject({ id: lower.id, data: { tiles: ['base', 'top'] } });
   expect(await prisma.mapLayer.count({ where: { mapId: map.id } })).toBe(1);
 });
+
+it('merges simultaneous stamps on separate cells without overwriting other layer data', async () => {
+  const gm = await member('GM', campaignId);
+  const map = await prisma.map.create({ data: {
+    campaignId, name: 'Stamp test', imageUrl: '', baseLayerUrl: '', width: 10, height: 10, tokens: [], annotations: [],
+  } });
+  const layer = await prisma.mapLayer.create({ data: {
+    mapId: map.id, name: 'Floor', type: 'TERRAIN', order: 0, data: { terrain: 'ice', tiles: [] },
+  } });
+  const route = `/api/campaigns/${campaignId}/maps/${map.id}/layers/${layer.id}`;
+  const stamp = (x: number, tileId: string) => gm.put(route).send({ tileChanges: [{ x, y: 0, tileId }] });
+  await Promise.all([stamp(1, 'a').expect(200), stamp(2, 'b').expect(200)]);
+  const result = await stamp(1, 'c').expect(200);
+  expect(result.body.layer.data).toEqual({ terrain: 'ice', tiles: expect.arrayContaining([
+    { x: 1, y: 0, tileId: 'c' }, { x: 2, y: 0, tileId: 'b' },
+  ]) });
+  expect(result.body.layer.data.tiles).toHaveLength(2);
+  await gm.put(route).send({ tileChanges: [{ x: 'wrong' }] }).expect(400);
+  await prisma.mapLayer.update({ where: { id: layer.id }, data: { locked: true } });
+  await stamp(2, 'd').expect(409);
+});

@@ -114,6 +114,14 @@ afterAll(async () => {
 });
 
 describe('the GM', () => {
+  it('preserves both wall batches when two tools finish at once', async () => {
+    const mapId = await newMap([wall(50)]);
+    const add = (x: number) => gm.post(batchUrl(mapId)).send({ segments: [wall(x), wall(x + 10)] });
+    const replies = await Promise.all([add(60), add(80)]);
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect((await storedWalls(mapId)).map(w => w.x1).sort((a, b) => a - b)).toEqual([50, 60, 70, 80, 90]);
+  });
+
   it('adds every wall in one request, in order, giving an id to each that has none', async () => {
     const mapId = await newMap();
     const named = wall(100);

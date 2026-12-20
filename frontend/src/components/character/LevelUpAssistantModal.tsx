@@ -18,28 +18,30 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
   isOpen,
   onClose,
   className,
+  fromLevel,
   toLevel,
   hitDie,
   constitutionModifier,
   currentMaxHP,
   onApplyLevelUp,
 }) => {
-  const [rolledValue, setRolledValue] = useState<number | null>(null);
+  const [rolls, setRolls] = useState<number[]>([]);
   const [selectedMethod, setSelectedMethod] = useState<'average' | 'roll'>('average');
 
   if (!isOpen) return null;
 
   const dieSides = parseInt(hitDie.replace('d', ''), 10) || 8;
   const standardAverage = Math.floor(dieSides / 2) + 1; // e.g. d10 -> 6, d8 -> 5, d6 -> 4, d12 -> 7
-  const fixedGain = Math.max(1, standardAverage + constitutionModifier);
+  const levels = Math.max(1, toLevel - fromLevel);
+  const fixedGain = levels * Math.max(1, standardAverage + constitutionModifier);
+  const rolledValue = rolls.length ? rolls.reduce((sum, die) => sum + die, 0) : null;
 
   const handleRoll = () => {
-    const roll = Math.floor(Math.random() * dieSides) + 1;
-    setRolledValue(roll);
+    setRolls(Array.from({ length: levels }, () => Math.floor(Math.random() * dieSides) + 1));
     setSelectedMethod('roll');
   };
 
-  const rollGain = rolledValue !== null ? Math.max(1, rolledValue + constitutionModifier) : fixedGain;
+  const rollGain = rolls.reduce((sum, die) => sum + Math.max(1, die + constitutionModifier), 0);
   const chosenGain = selectedMethod === 'roll' ? rollGain : fixedGain;
 
   return (
@@ -64,7 +66,7 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
 
         <div className="space-y-4">
           <p className="text-xs text-ink-muted leading-relaxed">
-            Choose how you want to increase your Hit Points for Level {toLevel}. Constitution modifier: <strong>{constitutionModifier >= 0 ? `+${constitutionModifier}` : constitutionModifier}</strong>.
+            Choose your hit point gain for {levels} {levels === 1 ? 'level' : 'levels'}. Constitution modifier: <strong>{constitutionModifier >= 0 ? `+${constitutionModifier}` : constitutionModifier}</strong>.
           </p>
 
           <div className="grid grid-cols-2 gap-3">
@@ -85,7 +87,7 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
                 <span className="text-xs font-mono font-bold text-brand-ink">+{fixedGain} HP</span>
               </div>
               <p className="text-[11px] text-ink-muted">
-                {standardAverage} (half of {hitDie}) + {constitutionModifier} Con
+                {levels} × ({standardAverage} + {constitutionModifier} Con)
               </p>
             </button>
 
@@ -111,12 +113,12 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
                   onClick={handleRoll}
                   className="w-full mt-1 py-1 px-2 text-xs bg-brand text-brand-text rounded font-medium hover:bg-brand-hover transition-colors"
                 >
-                  Roll 1{hitDie}
+                  Roll {levels}{hitDie}
                 </button>
               ) : (
                 <div className="flex items-center justify-between mt-1">
                   <span className="text-[11px] text-ink-muted">
-                    Rolled {rolledValue} + {constitutionModifier} Con
+                    Rolled {rolls.join(', ')} with {constitutionModifier} Con per level
                   </span>
                   <button
                     type="button"
@@ -136,7 +138,7 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
               <span className="text-sm font-mono text-brand-ink">{currentMaxHP + chosenGain} HP</span>
             </div>
             <p className="text-[11px] text-ink-muted">
-              Auto-advances {toLevel}{hitDie} hit dice pool, updates spell slot progression, and unlocks level {toLevel} class features.
+              Updates hit dice, spell slots and class features for each level gained.
             </p>
           </div>
         </div>
@@ -149,7 +151,7 @@ export const LevelUpAssistantModal: React.FC<LevelUpAssistantModalProps> = ({
             onClick={() => {
               onApplyLevelUp({
                 hpGain: chosenGain,
-                method: selectedMethod,
+                method: rolledValue === null ? 'average' : selectedMethod,
                 rolledValue: rolledValue ?? undefined,
               });
               onClose();

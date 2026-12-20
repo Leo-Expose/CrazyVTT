@@ -31,7 +31,7 @@
  *                 note on horrorD100CharacterInitiative.
  */
 
-import { abilityModifier, exhaustionLevel, formatModifier } from './fifthEdition';
+import { abilityModifier, exhaustionLevel, revisedExhaustion, formatModifier } from './fifthEdition';
 import { fantasyD20PerceptionTotal, fantasyD20SkillTotal } from './fantasyD20';
 import { normaliseGameSystem } from '../../legacy/gameSystemAliases';
 import { systemRules } from './systemRules';
@@ -109,6 +109,11 @@ function d20With(modifier: number, advantage = false): InitiativeResolution {
  * cannot skew the roll.
  */
 export function fifthEditionInitiativeModifier(data: unknown): number {
+  return fifthEditionBaseInitiative(data) - 2 * revisedExhaustion(rec(data));
+}
+
+/** The saved total excludes temporary conditions. */
+export function fifthEditionBaseInitiative(data: unknown): number {
   return fifthEditionDexModifier(data) + fifthEditionEffectiveInitiativeBonus(data);
 }
 
@@ -228,9 +233,10 @@ export function fifthEditionInitiativeAdvantage(data: unknown): FifthEditionInit
 
 /** Whether a 5E sheet records something that gives disadvantage on every ability check. */
 function fifthEditionHasCheckDisadvantage(d: Record<string, unknown>): boolean {
-  if (exhaustionLevel(d.exhaustionLevel) > 0) return true;
+  if (d.rulesetVersion !== '2024' && exhaustionLevel(d.exhaustionLevel) > 0) return true;
   return Array.isArray(d.conditions) && d.conditions.some(
     (condition) => typeof condition === 'string'
+      && !(d.rulesetVersion === '2024' && condition.toLowerCase() === FIFTH_EDITION_OLD_EXHAUSTED)
       && FIFTH_EDITION_CHECK_DISADVANTAGE_CONDITIONS.includes(condition.toLowerCase())
   );
 }

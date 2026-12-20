@@ -85,3 +85,15 @@ describe('the 5E read-only sheet', () => {
     expect(screen.queryByText('With advantage')).not.toBeInTheDocument();
   });
 });
+
+it('applies 2024 exhaustion to D20 Tests and speed without cancelling advantage', () => {
+  openView({ rulesetVersion: '2024', initiativeAdvantage: true, exhaustionLevel: 2, speed: 30 });
+  expect(screen.getByText('With advantage')).toBeInTheDocument();
+  expect(screen.getByText('Subtract 4 from D20 Tests')).toBeInTheDocument();
+  expect(screen.getByText('20 ft')).toBeInTheDocument();
+});
+
+it('keeps the unpenalized initiative total on save', async () => {
+  const onSave = openEditor({ rulesetVersion: '2024', initiativeBonus: 2, exhaustionLevel: 1 });
+  expect((await saved(onSave)).initiative).toBe(2);
+});

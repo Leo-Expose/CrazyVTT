@@ -329,7 +329,7 @@ export function SubclassSelect({ classId, value, onChange, className, disabled }
       >
         <div className="flex items-center justify-between">
           <span className={value ? 'text-ink' : 'text-ink-muted'}>
-            {subclasses.find(s => s.id === value)?.name || 'Select Subclass'}
+            {(value && getSubclassById(classId, value)?.name) || value || 'Select Subclass'}
           </span>
           <ChevronDown className={cn('w-4 h-4 text-ink-muted transition-transform', isOpen && 'rotate-180')} />
         </div>
@@ -388,6 +388,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
   const handleRaceChange = useCallback(async (raceId: string) => {
     clearErrorsAt('race');
     const raceObj = getRaceById(raceId);
+    if (raceObj && raceObj === getRaceById(formData.race || '')) return;
     // Store human-readable properly-capitalized name (e.g., "Dragonborn", "High Elf", "Fairy")
     const storedRaceName = raceObj ? raceObj.name : (raceId.charAt(0).toUpperCase() + raceId.slice(1));
     updateField('race', storedRaceName);
@@ -416,6 +417,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
   const handleClassChange = useCallback(async (classId: string) => {
     clearErrorsAt('class');
     const classObj = getClassById(classId);
+    if (classObj && classObj === getClassById(formData.class || '')) return;
     // Store human-readable properly-capitalized name (e.g., "Wizard", "Fighter", "Barbarian")
     const storedClassName = classObj ? classObj.name : (classId.charAt(0).toUpperCase() + classId.slice(1));
     updateField('class', storedClassName);
@@ -452,6 +454,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
   const handleSubclassChange = useCallback(async (subclassId: string) => {
     clearErrorsAt('subclass');
     const subObj = classId ? getSubclassById(classId, subclassId) : null;
+    if (subObj && subObj === getSubclassById(classId, formData.subclass || '')) return;
     const storedSubclassName = subObj ? subObj.name : (subclassId.charAt(0).toUpperCase() + subclassId.slice(1));
     updateField('subclass', storedSubclassName);
 
@@ -467,6 +470,10 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
         const subclassLevel = subclassData.level || 3;
         if (subclassLevel <= (formData.level || 1)) {
           const updates = applyClassLevelFeatures(formData as FifthEditionCharacterData, classData, subclassLevel, subclassData);
+          // Selecting a subclass is not a level change.
+          delete updates.hp;
+          delete updates.hitDice;
+          delete updates.spellcasting;
           
           for (const [key, value] of Object.entries(updates)) {
             updateField(key, value);
@@ -482,18 +489,19 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
     <div className="space-y-4">
       {/* Race Selector */}
       <div>
-        <label className="block text-sm font-semibold text-ink-secondary mb-1 flex items-center gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink-secondary mb-1">
           Race
           {raceData && (
             <button
               type="button"
+              aria-label="Race details"
               onClick={() => setShowRaceDetails(raceData.id)}
               className="text-xs text-brand-ink hover:underline"
             >
               Details
             </button>
           )}
-        </label>
+        </div>
         <RaceSelect
           value={race || ''}
           onChange={handleRaceChange}
@@ -505,18 +513,19 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
 
       {/* Class Selector */}
       <div>
-        <label className="block text-sm font-semibold text-ink-secondary mb-1 flex items-center gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink-secondary mb-1">
           Class
           {classData && (
             <button
               type="button"
+              aria-label="Class details"
               onClick={() => setShowClassDetails(classData.id)}
               className="text-xs text-brand-ink hover:underline"
             >
               Details
             </button>
           )}
-        </label>
+        </div>
         <ClassSelect
           value={classId || ''}
           onChange={handleClassChange}

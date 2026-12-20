@@ -117,6 +117,7 @@ const SOURCES: Array<[string, string, string, (mapId: string) => Promise<unknown
   ['lights:replace', 'lights:replaced', 'GM', (mapId) => { gm.emit('lights:replace', { mapId, lights: [lightFor()] }); }],
   ['PUT walls', 'walls:replaced', 'GM', (mapId) => rest.put(`${maps(mapId)}/walls`).send({ segments: [wallFor()] })],
   ['POST walls', 'wall:added', 'GM', (mapId) => rest.post(`${maps(mapId)}/walls`).send(wallFor())],
+  ['initialize layers', 'layers:reordered', 'GM', (mapId) => rest.post(maps(mapId) + '/layers/initialize').send({})],
   ['POST walls/batch', 'walls:replaced', 'GM', (mapId) => rest.post(`${maps(mapId)}/walls/batch`).send({ segments: [wallFor()] })],
   ['PATCH walls', 'wall:updated', 'GM', async (mapId) => {
     const door = await withWall(mapId, doorFor());

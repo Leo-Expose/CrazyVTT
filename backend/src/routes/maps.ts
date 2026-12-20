@@ -47,6 +47,7 @@ import { errorMessage } from '../utils/errors';
 import { getState as getCombatState, setState as setCombatState, removeCombatants } from '../websocket/initiativeState';
 import { sendInitiativeState, resendInitiative } from '../websocket/handlers/initiative';
 import { currentMapChanged } from '../websocket/handlers/drawings';
+import { z } from 'zod';
 import { readTokens, toJson } from '../utils/prisma-json';
 import { drawingsFor, resendDrawings, scaleDrawings } from '../services/mapDrawings';
 import {
@@ -3146,6 +3147,15 @@ router.post('/:id/layers', campaignGM, async (req: AuthenticatedRequest, res: Re
  * Update a layer (GM only)
  * Body: { name?: string, order?: number, visible?: boolean, locked?: boolean, data?: Json }
  */
+const tileChangesSchema = z.array(z.object({
+  tileId: z.string().min(1).max(255),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+  flipH: z.boolean().optional(),
+  flipV: z.boolean().optional(),
+})).min(1).max(10000);
+
 router.put('/:id/layers/:layerId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, id, layerId } = req.params;
@@ -3183,10 +3193,36 @@ router.put('/:id/layers/:layerId', campaignGM, async (req: AuthenticatedRequest,
       updateData.data = data as Prisma.InputJsonValue;
     }
 
-    const layer = await prisma.mapLayer.update({
+    // A stamp, brush or room edits specific cells. Merge them with the
+    // latest row under the same lock as live tile edits. Older full-layer
+    // requests still use the original update path.
+    const changes = req.body.tileChanges === undefined ? null : tileChangesSchema.safeParse(req.body.tileChanges);
+    if (changes && (!changes.success || Object.keys(updateData).length)) {
+      return res.status(400).json({ error: 'Invalid tile changes' });
+    }
+    const layer = changes ? await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "MapLayer" WHERE id = ${layerId} AND "mapId" = ${id} FOR UPDATE`;
+      const current = await tx.mapLayer.findUniqueOrThrow({ where: { id: layerId, mapId: id } });
+      if (current.locked || !['TERRAIN', 'STRUCTURE', 'FURNITURE'].includes(current.type)) return null;
+      const stored = current.data;
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+      const tiles = Array.isArray(stored.tiles) ? [...stored.tiles] : [];
+      const cells = new Map<string, number>();
+      tiles.forEach((tile, index) => {
+        if (tile && typeof tile === 'object' && !Array.isArray(tile)) cells.set(`${tile.x},${tile.y}`, index);
+      });
+      for (const tile of changes.data) {
+        const key = `${tile.x},${tile.y}`;
+        const index = cells.get(key) ?? tiles.length;
+        cells.set(key, index);
+        tiles[index] = tile;
+      }
+      return tx.mapLayer.update({ where: { id: layerId, mapId: id }, data: { data: toJson({ ...stored, tiles }) } });
+    }) : await prisma.mapLayer.update({
       where: { id: layerId, mapId: id },
-      data: updateData
+      data: updateData,
     });
+    if (!layer) return res.status(409).json({ error: 'Layer does not accept tiles' });
 
     // Broadcast layer update
     try {
@@ -3399,12 +3435,6 @@ router.post('/:id/layers/initialize', campaignGM, async (req: AuthenticatedReque
     const map = await findMapInCampaign(campaignId, id, res, req.campaignMembership!.role);
     if (!map) return;
 
-    // Check if layers already exist
-    const existingLayers = await prisma.mapLayer.count({ where: { mapId: id } });
-    if (existingLayers > 0) {
-      return res.status(400).json({ error: 'Validation Error', message: 'Map already has layers. Delete existing layers first.' });
-    }
-
     const defaultLayers = [
       { name: 'Terrain', type: 'TERRAIN', order: 0, data: { tiles: [] } },
       { name: 'Structure', type: 'STRUCTURE', order: 1, data: { tiles: [] } },
@@ -3416,22 +3446,23 @@ router.post('/:id/layers/initialize', campaignGM, async (req: AuthenticatedReque
       { name: 'Annotations', type: 'ANNOTATIONS', order: 7, data: { drawings: [] } },
     ];
 
-    const layers = await prisma.$transaction(
-      defaultLayers.map(l =>
-        prisma.mapLayer.create({
+    const layers = await withMapsLocked([id], async tx => {
+      if (await tx.mapLayer.count({ where: { mapId: id } })) return null;
+      const created = [];
+      for (const layer of defaultLayers) {
+        created.push(await tx.mapLayer.create({
           data: {
-            mapId: id,
-            name: l.name,
-            type: l.type as LayerType,
-            order: l.order,
-            data: l.data as Prisma.InputJsonValue,
-            visible: true,
-            locked: false,
-          }
-        })
-      )
-    );
-
+            ...layer, mapId: id, type: layer.type as LayerType,
+            data: layer.data as Prisma.InputJsonValue, visible: true, locked: false,
+          },
+        }));
+      }
+      return created;
+    });
+    if (!layers) {
+      return res.status(400).json({ error: 'Validation Error', message: 'Map already has layers. Delete existing layers first.' });
+    }
+    await tellMapReaders(campaignId, id, 'layers:reordered', { mapId: id, layers });
     return res.status(201).json({ layers });
   } catch (error) {
     logger.error('Error initializing map layers', { err: error });

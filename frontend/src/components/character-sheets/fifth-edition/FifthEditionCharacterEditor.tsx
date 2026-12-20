@@ -57,6 +57,7 @@ import {
   MAX_BONUS_OVERRIDE,
 } from '@/utils/rules/fifthEdition';
 import {
+  fifthEditionBaseInitiative,
   fifthEditionInitiativeModifier,
   fifthEditionBackfilledInitiativeBonus,
   FIFTH_EDITION_OLD_EXHAUSTED,
@@ -92,7 +93,7 @@ import { COLOR_PRESETS } from './colorPresets';
 import Button from '@/components/ui/Button';
 import { SheetTabs, sheetTabPanel, type SheetTab } from '../SheetTabs';
 import { RaceClassManager } from '@/components/character/RaceClassSelect';
-import { applyBackgroundToSheet, calculateArmorLogistics, getClassById, applyClassLevelFeatures } from '@/data/dnd5e';
+import { DND5E_BACKGROUNDS, applyBackgroundToSheet, calculateArmorLogistics, getClassById, getSubclassById, applyClassLevelFeatures } from '@/data/dnd5e';
 import { LevelUpAssistantModal } from '@/components/character/LevelUpAssistantModal';
 import { CompendiumItemPickerModal } from '@/components/character/CompendiumItemPickerModal';
 import { CompendiumSpellPickerModal } from '@/components/character/CompendiumSpellPickerModal';
@@ -426,7 +427,7 @@ function withInitiativeTotal(form: FifthEditionFormData): FifthEditionFormData {
   const read = fifthEditionBackfilledInitiativeBonus(form);
   const backfilled = read === null ? null : withinBonusRange(read);
   const bonus = backfilled ?? form.initiativeBonus ?? 0;
-  const total = fifthEditionInitiativeModifier({ ...form, initiativeBonus: bonus });
+  const total = fifthEditionBaseInitiative({ ...form, initiativeBonus: bonus });
   if (backfilled === null && form.initiative === total) return form;
   return { ...form, ...(backfilled !== null ? { initiativeBonus: bonus } : {}), initiative: total };
 }
@@ -1429,36 +1430,20 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
                 />
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-sm text-white/90">
-                <span className="font-semibold">{formData.race || 'No race selected'}</span>
-                <span>•</span>
-                <span className="font-semibold">{formData.class || 'No class selected'}{formData.subclass ? ` (${formData.subclass})` : ''}</span>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                {(['race', 'class'] as const).map(field => (
+                  <label key={field} className="flex flex-col gap-1">
+                    {field === 'race' ? 'Race' : 'Class'}
+                    <input
+                      type="text"
+                      maxLength={SHEET_SHORT_TEXT_MAX}
+                      value={formData[field] ?? ''}
+                      onChange={event => updateField(field, event.target.value)}
+                      className="min-w-0 w-full rounded border border-white/40 bg-white/10 px-2 py-1"
+                    />
+                  </label>
+                ))}
               </div>
-              {/* Semantic inputs to satisfy form accessibility and tests */}
-              <input
-                type="text"
-                id="dnd5e-race-hidden"
-                aria-label="Race"
-                maxLength={SHEET_SHORT_TEXT_MAX}
-                value={formData.race || ''}
-                onChange={(e) => {
-                  clearErrorsAt('race');
-                  updateField('race', e.target.value);
-                }}
-                className="sr-only"
-              />
-              <input
-                type="text"
-                id="dnd5e-class-hidden"
-                aria-label="Class"
-                maxLength={SHEET_SHORT_TEXT_MAX}
-                value={formData.class || ''}
-                onChange={(e) => {
-                  clearErrorsAt('class');
-                  updateField('class', e.target.value);
-                }}
-                className="sr-only"
-              />
             </div>
           </div>
         </div>
@@ -1518,14 +1503,14 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
       <div className="grid grid-cols-2 gap-4">
         <div>
           <label htmlFor="fifth-edition-alignment" className="block text-sm font-semibold text-ink-secondary mb-1">Alignment</label>
-          <select
+          <input list={sheetTabsId + '-alignment'} maxLength={SHEET_SHORT_TEXT_MAX}
             id="fifth-edition-alignment"
             aria-label="Alignment"
             value={formData.alignment || ''}
             onChange={(e) => updateField('alignment', e.target.value)}
             className="w-full px-3 py-2 border border-ink/20 rounded-lg bg-white text-ink focus:outline-hidden focus:ring-2 focus:ring-brand"
-          >
-            <option value="">Select Alignment...</option>
+          />
+          <datalist id={sheetTabsId + '-alignment'}>
             <option value="Lawful Good">Lawful Good</option>
             <option value="Neutral Good">Neutral Good</option>
             <option value="Chaotic Good">Chaotic Good</option>
@@ -1537,27 +1522,18 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
             <option value="Neutral Evil">Neutral Evil</option>
             <option value="Chaotic Evil">Chaotic Evil</option>
             <option value="Unaligned">Unaligned</option>
-          </select>
+          </datalist>
         </div>
         <div>
           <label htmlFor="fifth-edition-background" className="block text-sm font-semibold text-ink-secondary mb-1">Background</label>
-          <select
+          <input list={sheetTabsId + '-background'} maxLength={SHEET_SHORT_TEXT_MAX}
             id="fifth-edition-background"
             aria-label="Background"
             value={formData.background || ''}
-            onChange={(e) => {
-              const bgName = e.target.value;
-              updateField('background', bgName);
-              if (bgName && bgName !== 'Custom') {
-                const bgUpdates = applyBackgroundToSheet(formData as FifthEditionCharacterData, bgName);
-                for (const [key, value] of Object.entries(bgUpdates)) {
-                  updateField(key, value);
-                }
-              }
-            }}
+            onChange={(e) => updateField('background', e.target.value)}
             className="w-full px-3 py-2 border border-ink/20 rounded-lg bg-white text-ink focus:outline-hidden focus:ring-2 focus:ring-brand"
-          >
-            <option value="">Select Background...</option>
+          />
+          <datalist id={sheetTabsId + '-background'}>
             <option value="Acolyte">Acolyte</option>
             <option value="Charlatan">Charlatan</option>
             <option value="Criminal">Criminal</option>
@@ -1571,8 +1547,19 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
             <option value="Sailor">Sailor</option>
             <option value="Soldier">Soldier</option>
             <option value="Urchin">Urchin</option>
-            <option value="Custom">Custom Background</option>
-          </select>
+          </datalist>
+          {Object.prototype.hasOwnProperty.call(DND5E_BACKGROUNDS, formData.background?.replace(/\s+/g, '_') ?? '') && (
+            <button
+              type="button"
+              className="mt-1 text-sm text-brand hover:underline"
+              onClick={() => {
+                const grants = applyBackgroundToSheet(formData as FifthEditionCharacterData, formData.background || '');
+                for (const [key, value] of Object.entries(grants)) updateField(key, value);
+              }}
+            >
+              Apply background benefits
+            </button>
+          )}
         </div>
       </div>
 
@@ -2169,8 +2156,9 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
             </label>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Initiative rolls two d20s and keeps the higher. A level of exhaustion
-            or the Poisoned condition cancels it, and one d20 is rolled.
+            {formData.rulesetVersion === '2024'
+              ? 'Poisoned cancels advantage. Exhaustion subtracts 2 per level from initiative.'
+              : 'Initiative rolls two d20s and keeps the higher. A level of exhaustion or the Poisoned condition cancels it, and one d20 is rolled.'}
           </p>
         </div>
       </div>
@@ -2457,9 +2445,9 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
             );
           })}
         </div>
-        {exhaustionEffects(exhaustion).length > 0 && (
+        {exhaustionEffects(exhaustion, formData.rulesetVersion).length > 0 && (
           <ul className="text-sm text-ink-secondary space-y-0.5">
-            {exhaustionEffects(exhaustion).map((effect, idx) => (
+            {exhaustionEffects(exhaustion, formData.rulesetVersion).map((effect, idx) => (
               <li key={idx} className="flex items-start space-x-2">
                 <span className="text-danger-ink">•</span>
                 <span>
@@ -3645,19 +3633,24 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
             return cls?.hitDie || 'd8';
           })()}
           constitutionModifier={formData.stats?.constitution?.modifier || 0}
-          currentMaxHP={formData.hp?.maximum || 10}
+          currentMaxHP={formData.hp?.maximum ?? 10}
           onApplyLevelUp={({ hpGain }) => {
-            const newMax = (formData.hp?.maximum || 10) + hpGain;
+            const newMax = (formData.hp?.maximum ?? 10) + hpGain;
             updateField('hp.maximum', newMax);
-            updateField('hp.current', (formData.hp?.current || 10) + hpGain);
+            updateField('hp.current', (formData.hp?.current ?? formData.hp?.maximum ?? 10) + hpGain);
 
             // Auto-advance hit dice and class level features
             const cls = formData.class ? getClassById(formData.class.toLowerCase()) : null;
             if (cls) {
-              const levelUpdates = applyClassLevelFeatures(formData as FifthEditionCharacterData, cls, levelUpModal.toLevel);
-              for (const [key, value] of Object.entries(levelUpdates)) {
-                updateField(key, value);
-              }
+              const subclass = formData.subclass ? getSubclassById(cls.id, formData.subclass) : undefined;
+              setFormData(previous => {
+                let next = previous;
+                for (let level = levelUpModal.fromLevel + 1; level <= levelUpModal.toLevel; level++) {
+                  const changes = applyClassLevelFeatures(next as FifthEditionCharacterData, cls, level, subclass);
+                  next = { ...next, ...changes } as FifthEditionFormData;
+                }
+                return next;
+              });
             }
           }}
         />

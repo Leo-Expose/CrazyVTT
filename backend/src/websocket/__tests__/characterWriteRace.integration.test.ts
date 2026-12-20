@@ -107,6 +107,39 @@ afterAll(async () => {
 });
 
 describe('a socket change arriving while a save is being written', () => {
+  it('keeps a pending rest in the original campaign after a live switch', async () => {
+    const other = await prisma.campaign.create({ data: { name: 'Second table', ownerId: gmId, vibeSettings: {} } });
+    await prisma.campaignMembership.create({ data: { userId: gmId, campaignId: other.id, role: 'GM', characterIds: [] } });
+    const gm = await server.connectAndAuth(gmCookie, campaignId);
+    const observer = await server.connectAndAuth(await server.loginAs(playerId), campaignId);
+    const wrongTable = await server.connectAndAuth(gmCookie, other.id);
+    const received: string[] = [];
+    for (const event of ['character.updated', 'character.hp.updated']) wrongTable.on(event, () => received.push(event));
+    const save = await saveHeldOpen();
+    try {
+      gm.emit('character.rest', { characterId, restType: 'long' });
+      await sleep(500);
+      const switched = waitForEvent(gm, 'authenticated');
+      gm.emit('authenticate', { campaignId: other.id });
+      await switched;
+      const sheetUpdate = waitForEvent<{ characterId: string }>(observer, 'character.updated');
+      const hpUpdate = waitForEvent<{ hp: unknown }>(observer, 'character.hp.updated');
+      await save.release();
+      const [updated, changedHp] = await Promise.all([sheetUpdate, hpUpdate]);
+      expect(updated.characterId).toBe(characterId);
+      expect(changedHp.hp).toEqual({ current: 12, max: 12, temp: 0 });
+      await sleep(100);
+      expect(received).toEqual([]);
+      expect((await stored()).notes).toBe('written by the save');
+    } finally {
+      await save.release();
+      gm.disconnect();
+      observer.disconnect();
+      wrongTable.disconnect();
+      await prisma.campaign.delete({ where: { id: other.id } });
+    }
+  });
+
   it('applies a hit point change on top of the save', async () => {
     const gm = await server.connectAndAuth(gmCookie, campaignId);
     const save = await saveHeldOpen();

@@ -35,7 +35,8 @@ describe('the character details', () => {
   // The example is the SRD 5.1's own background.
   it('suggests a background the open rules have', () => {
     open();
-    expect(screen.getByRole('option', { name: 'Acolyte' })).toBeInTheDocument();
+    const field = screen.getByLabelText<HTMLInputElement>('Background');
+    expect(field.list?.querySelector('option[value="Acolyte"]')).toHaveTextContent('Acolyte');
   });
 });
 

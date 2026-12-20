@@ -562,7 +562,19 @@ export function exhaustionLevel(value: unknown): number {
  *
  * Effects are cumulative, so level 3 carries levels 1 and 2 as well.
  */
-export function exhaustionEffects(level: unknown): string[] {
+export function revisedExhaustion(data: { rulesetVersion?: unknown; exhaustionLevel?: unknown } | null | undefined): number {
+  return data?.rulesetVersion === '2024' ? exhaustionLevel(data.exhaustionLevel) : 0;
+}
+
+export function exhaustionEffects(level: unknown, edition?: string): string[] {
+  const count = exhaustionLevel(level);
+  if (edition === '2024' && count) {
+    return [
+      'Subtract ' + (2 * count) + ' from D20 Tests',
+      'Speed is reduced by ' + (5 * count) + ' feet',
+      ...(count === MAX_EXHAUSTION_LEVEL ? ['The creature dies'] : []),
+    ];
+  }
   return EXHAUSTION_EFFECTS.slice(0, exhaustionLevel(level));
 }
 

@@ -1,5 +1,6 @@
 import { Prisma, CharacterAction } from '@prisma/client';
 import { prisma } from '../config/database';
+import { revisedExhaustion } from '../utils/rules/fifthEdition';
 import type { FifthEditionCharacterData } from '../validators/game-systems';
 
 /**
@@ -28,7 +29,7 @@ type ActionRecord = Omit<CharacterAction, 'id' | 'characterId' | 'data' | 'recha
 export async function buildActionRegistry(characterId: string): Promise<CharacterAction[]> {
   const character = await prisma.character.findUnique({
     where: { id: characterId },
-    select: { id: true, gameSystem: true, data: true },
+    select: { id: true, gameSystem: true, data: true, updatedAt: true },
   });
 
   if (!character) {
@@ -82,7 +83,7 @@ export async function buildActionRegistry(characterId: string): Promise<Characte
   actionCache.set(characterId, {
     actions: createdActions,
     version: Date.now(),
-    updatedAt: new Date(),
+    updatedAt: character.updatedAt,
   });
 
   return createdActions;
@@ -152,7 +153,7 @@ function extractDnd5eActions(data: RegistryCharacterData, baseSortOrder: number)
         type: 'ATTACK_MELEE', // Could be RANGED based on weapon properties
         cost: 'ACTION',
         data: {
-          attackBonus: attack.attackBonus,
+          attackBonus: attack.attackBonus - 2 * revisedExhaustion(data),
           damageExpression: attack.damageRoll,
           damageType: attack.damageType ?? extractDamageType(attack.damageRoll),
           range: attack.range ? { normal: attack.range } : undefined,
@@ -216,7 +217,7 @@ function extractSpellAction(spell: LegacyActionSpell, data: RegistryCharacterDat
   const proficiencyBonus = data.proficiencyBonus ?? 2;
   const abilityKey = spellcastingAbility as keyof typeof data.stats;
   const abilityMod = data.stats?.[abilityKey]?.modifier ?? 0;
-  const spellAttackBonus = data.spellcasting?.spellAttackBonus ?? (proficiencyBonus + abilityMod);
+  const spellAttackBonus = (data.spellcasting?.spellAttackBonus ?? (proficiencyBonus + abilityMod)) - 2 * revisedExhaustion(data);
   const spellSaveDC = data.spellcasting?.spellSaveDC ?? (8 + proficiencyBonus + abilityMod);
 
   let type: 'SPELL_ATTACK' | 'SPELL_SAVE' | 'SPELL_AOE' = 'SPELL_ATTACK';
@@ -476,10 +477,11 @@ function extractDamageType(expression?: string): string | undefined {
 /**
  * Get cached actions or build fresh
  */
-export async function getCharacterActions(characterId: string, forceRefresh = false): Promise<CharacterAction[]> {
+export async function getCharacterActions(characterId: string, forceRefresh = false, sheetUpdatedAt?: Date): Promise<CharacterAction[]> {
   const cached = actionCache.get(characterId);
   
-  if (!forceRefresh && cached && Date.now() - cached.version < CACHE_TTL_MS) {
+  if (!forceRefresh && cached && Date.now() - cached.version < CACHE_TTL_MS &&
+      (!sheetUpdatedAt || cached.updatedAt.getTime() === sheetUpdatedAt.getTime())) {
     return cached.actions;
   }
 

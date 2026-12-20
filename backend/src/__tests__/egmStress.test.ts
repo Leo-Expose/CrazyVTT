@@ -8,6 +8,7 @@ import { registerDrawingHandlers } from '../websocket/handlers/drawing';
 import { registerLayerHandlers } from '../websocket/handlers/layers';
 import { registerSpellHandlers } from '../websocket/handlers/spells';
 import { registerOverrideHandlers } from '../websocket/handlers/overrides';
+import * as registry from '../services/actionRegistry';
 import { registerActionHandlers } from '../websocket/handlers/actions';
 import { prisma } from '../config/database';
 import { overrideService } from '../services/overrideService';
@@ -50,10 +51,27 @@ describe('EGM Stress & Regression Tests (Backend)', () => {
     jest.restoreAllMocks();
   });
 
+  it('drops registry data if the socket changed tables during a read', async () => {
+    const { io } = createMockIo();
+    const socket = createMockSocket();
+    const version = { updatedAt: new Date() };
+    jest.spyOn(prisma.character, 'findFirst').mockResolvedValue(version as never);
+    jest.spyOn(registry, 'getCharacterActions').mockImplementationOnce(async () => {
+      socket.campaignId = 'camp-2';
+      return [{ name: 'Private' }] as never;
+    });
+    registerActionHandlers(io, socket);
+    const ack = jest.fn();
+    await Promise.all(socket.listeners('action:getRegistry').map(fn => fn({ characterId: 'sheet' }, ack)));
+    expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    expect(ack.mock.calls[0][0]).not.toHaveProperty('actions');
+  });
+
   it('refuses another player’s action when starting a resolution', async () => {
     const { io } = createMockIo();
     const socket = createMockSocket({ role: 'PLAYER' });
     jest.spyOn(prisma.character, 'findUnique').mockResolvedValue({ userId: 'user-1', campaignId: 'camp-1' } as never);
+    jest.spyOn(prisma.campaignMembership, 'findUnique').mockResolvedValue({ userId: 'user-1' } as never);
     jest.spyOn(prisma.characterAction, 'findUnique').mockResolvedValue({ character: { userId: 'other', campaignId: 'camp-1' } } as never);
     const create = jest.spyOn(prisma.actionResolution, 'create').mockResolvedValue({ id: 'resolution-1' } as never);
     jest.spyOn(prisma.characterAction, 'update').mockResolvedValue({} as never);

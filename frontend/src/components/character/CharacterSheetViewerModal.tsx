@@ -258,6 +258,9 @@ export default function CharacterSheetViewerModal({
       onRoll: rollHandler,
       rollMode,
       onSpendHitDie: spendHitDie,
+      onRest: canRoll && socket
+        ? (restType) => socket.emitCharacterRest({ characterId: character.id, restType })
+        : undefined,
       showOriginalValues,
       readerIsGm,
       // Whoever may edit the character: its owner and the campaign's GM.

@@ -1,6 +1,10 @@
 /** PostgreSQL-backed checks for transfers that must remain atomic under concurrent requests. */
 import { randomUUID } from 'crypto';
+import { fifthEditionCharacterDataSchema } from '../../../validators/game-systems/fifthEdition.schema';
+import { fifthEditionBlankTemplate } from '../../../utils/character-templates/fifthEdition-templates';
+import { toJson } from '../../../utils/prisma-json';
 import { ShopTransactionEngine } from '../../shop/transactionEngine';
+import { completeDistribution } from '../loot';
 import { readCharacterInventory } from '../characterData';
 import { transferCurrency } from '../currency';
 import { getJournalEntries, updateJournalEntry } from '../../journal';
@@ -140,6 +144,31 @@ describe('Campaign transactions', () => {
     expect(await prisma.currencyContainer.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ cp: 8, custom: { gems: 4 } });
   });
 
+  it('rechecks confirmed loot recipients and commits their purse and items exactly once', async () => {
+    const distribution = await prisma.lootDistribution.create({ data: {
+      campaignId, createdById: userId, name: 'Loot', sourceType: 'MANUAL', items: [], currency: {},
+      assignments: { create: {
+        assignedById: userId, confirmedAt: new Date(), characterId,
+        assignedItems: [{ name: 'Rope', quantity: 1 }], assignedCurrency: { gp: 3 },
+      } },
+    } });
+    const finish = () => completeDistribution({ distributionId: distribution.id, completedById: userId });
+    await expect(finish()).rejects.toThrow('no longer eligible');
+    await prisma.campaignMembership.create({ data: { userId, campaignId, role: 'GM' } });
+    await prisma.character.update({ where: { id: characterId }, data: { campaignId: null } });
+    await expect(finish()).rejects.toThrow('no longer eligible');
+    expect((await prisma.character.findUniqueOrThrow({ where: { id: characterId } })).data).toEqual({});
+    await prisma.character.update({ where: { id: characterId }, data: { campaignId } });
+    const results = await Promise.allSettled([finish(), finish()]);
+    for (const result of results) {
+      if (result.status === 'rejected') expect(result.reason).toMatchObject({ message: 'Distribution already completed' });
+    }
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await prisma.character.findUniqueOrThrow({ where: { id: characterId } })).data)
+      .toMatchObject({ inventory: [{ name: 'Rope', quantity: 1 }] });
+    expect(await prisma.currencyContainer.findUniqueOrThrow({ where: { id: purseId } })).toMatchObject({ gp: 3 });
+  });
+
   it('sells the last item once, rolls back an invalid payout, and accepts its new inventory ID', async () => {
     const shop = await prisma.shop.create({
       data: {
@@ -154,15 +183,28 @@ describe('Campaign transactions', () => {
     const market = new ShopTransactionEngine(prisma);
     const inventory = async () => readCharacterInventory((await prisma.character.findUniqueOrThrow({ where: { id: characterId } })).data).inventory;
     const buy = () => market.buyItems(shop.id, userId, characterId, [{ itemId: shop.items[0].id, quantity: 1 }]);
+    expect((await buy()).success).toBe(false); // missing membership
+    await prisma.campaignMembership.create({ data: { campaignId, userId, role: 'GM' } });
     expect((await Promise.all([buy(), buy()])).filter(result => result.success)).toHaveLength(1);
     const bought = await inventory();
     expect(bought).toHaveLength(1);
     expect(await prisma.currencyContainer.findUniqueOrThrow({ where: { id: purseId } })).toMatchObject({ gp: 3 });
+    // Exercise the same validation round trip as a normal sheet save
+    // between buying the rope and selling it.
+    const saved = fifthEditionCharacterDataSchema.parse({
+      ...fifthEditionBlankTemplate.data, characterName: 'Renamed', inventory: bought,
+    });
+    await prisma.character.update({ where: { id: characterId }, data: { data: toJson(saved) } });
+    const afterSave = await inventory();
+    expect(afterSave[0]).toMatchObject({ id: bought[0].id, price: { gp: 2 } });
     const itemId = bought[0].id;
     if (!itemId) throw new Error('Missing inventory ID');
     const sale = [{ itemId, quantity: 1 }];
+    await prisma.character.update({ where: { id: characterId }, data: { campaignId: null } });
+    expect((await market.sellItems(shop.id, userId, characterId, sale)).success).toBe(false);
+    await prisma.character.update({ where: { id: characterId }, data: { campaignId } });
     expect((await market.sellItems(shop.id, userId, characterId, sale, randomUUID())).success).toBe(false);
-    expect(await inventory()).toEqual(bought);
+    expect(await inventory()).toEqual(afterSave);
     expect((await market.sellItems(shop.id, userId, characterId, sale)).success).toBe(true);
     expect(await inventory()).toEqual([]);
     expect(await prisma.currencyContainer.findUniqueOrThrow({ where: { id: purseId } })).toMatchObject({ gp: 4 });

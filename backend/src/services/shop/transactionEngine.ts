@@ -7,7 +7,7 @@ import { Prisma, PrismaClient, ShopItemType } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { addCurrency, CurrencyError, removeCurrency } from '../inventory/currency';
 import type { RestockRuleInput } from '../../validators/shops';
-import { readCharacterInventory, toPrismaJson, type InventoryEntry } from '../inventory/characterData';
+import { lockInventoryAccess, readCharacterInventory, toPrismaJson, type InventoryEntry } from '../inventory/characterData';
 
 interface BuyItemInput {
   itemId: string;
@@ -81,7 +81,7 @@ export class ShopTransactionEngine {
   constructor(private readonly prisma: PrismaClient) {}
 
   private async trade(
-    shopId: string, characterId: string, items: BuyItemInput[],
+    shopId: string, userId: string, characterId: string, items: BuyItemInput[],
     run: (tx: Prisma.TransactionClient) => Promise<TransactionResult>
   ): Promise<TransactionResult> {
     if (!items.length || items.some(item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0)
@@ -91,8 +91,12 @@ export class ShopTransactionEngine {
     try {
       return await this.prisma.$transaction(async tx => {
         // Read stock and inventory only after previous trades have committed.
-        await tx.$queryRaw`SELECT "id" FROM "Shop" WHERE "id" = ${shopId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${characterId} FOR UPDATE`;
+        const [shop] = await tx.$queryRaw<{ campaignId: string }[]>`
+          SELECT "campaignId" FROM "Shop" WHERE "id" = ${shopId} FOR UPDATE
+        `;
+        if (!shop || !(await lockInventoryAccess(tx, shop.campaignId, characterId, userId))) {
+          return { success: false, error: 'Shop or character not found' };
+        }
         return run(tx);
       });
     } catch (error) {
@@ -112,7 +116,7 @@ export class ShopTransactionEngine {
     items: BuyItemInput[],
     currencyContainerId?: string
   ): Promise<TransactionResult> {
-    return this.trade(shopId, characterId, items, async (tx) => {
+    return this.trade(shopId, userId, characterId, items, async (tx) => {
       // 1. Verify shop exists and is active
       const shop = await tx.shop.findUnique({
         where: { id: shopId },
@@ -248,7 +252,7 @@ export class ShopTransactionEngine {
     items: SellItemInput[],
     currencyContainerId?: string
   ): Promise<TransactionResult> {
-    return this.trade(shopId, characterId, items, async (tx) => {
+    return this.trade(shopId, userId, characterId, items, async (tx) => {
       // 1. Verify shop exists and is active
       const shop = await tx.shop.findUnique({
         where: { id: shopId },

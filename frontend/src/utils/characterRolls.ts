@@ -9,7 +9,7 @@ import { sheetRolls } from '@/game-systems/sheetRolls';
 
 // Re-exported so the many callers that reach for it here keep working.
 export { isValidDiceExpression };
-import { readCustomSkills, fifthEditionCustomSkillBonus, fifthEditionSkillBonus, fifthEditionSaveBonus } from '@/utils/rules/fifthEdition';
+import { revisedExhaustion, readCustomSkills, fifthEditionCustomSkillBonus, fifthEditionSkillBonus, fifthEditionSaveBonus } from '@/utils/rules/fifthEdition';
 import { fantasyD20PerceptionTotal, fantasyD20SaveTotal, fantasyD20SkillTotal } from '@/utils/rules/fantasyD20';
 import {
   HORROR_D100_CHARACTERISTIC_ROLLS,
@@ -152,6 +152,7 @@ const FIFTH_EDITION_SKILL_NAMES: Record<string, string> = {
 };
 
 function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRolls {
+  const penalty = 2 * revisedExhaustion(data);
   const abilities: RollOption[] = [];
   const skills:    RollOption[] = [];
   const saves:     RollOption[] = [];
@@ -160,7 +161,7 @@ function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRol
   // Ability checks
   if (data.stats) {
     for (const [key, name] of Object.entries(FIFTH_EDITION_ABILITY_NAMES)) {
-      const mod = data.stats[key as keyof FifthEditionStats]?.modifier ?? 0;
+      const mod = (data.stats[key as keyof FifthEditionStats]?.modifier ?? 0) - penalty;
       const expr = `1d20${fmt(mod)}`;
       abilities.push({
         label:             `${name.slice(0, 3).toUpperCase()} ${fmt(mod)}`,
@@ -178,7 +179,7 @@ function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRol
       if (!save) continue;
       // The scores plus the other bonus; a sheet saved before the other bonus
       // existed rolls the total it stores, as it always has.
-      const bonus = fifthEditionSaveBonus(data, key);
+      const bonus = fifthEditionSaveBonus(data, key) - penalty;
       const expr = `1d20${fmt(bonus)}`;
       saves.push({
         label:             `${name} Save ${fmt(bonus)}`,
@@ -194,7 +195,7 @@ function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRol
     for (const [key, name] of Object.entries(FIFTH_EDITION_SKILL_NAMES)) {
       const skill = data.skills[key as keyof FifthEditionSkills];
       if (!skill) continue;
-      const bonus = fifthEditionSkillBonus(data, key);
+      const bonus = fifthEditionSkillBonus(data, key) - penalty;
       const expr = `1d20${fmt(bonus)}`;
       skills.push({
         label:             `${name} ${fmt(bonus)}`,
@@ -209,7 +210,7 @@ function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRol
   // The bonus is derived from the sheet rather than stored, so it follows the
   // character's ability scores and level without being re-entered.
   for (const custom of readCustomSkills(data)) {
-    const bonus = fifthEditionCustomSkillBonus(data, custom);
+    const bonus = fifthEditionCustomSkillBonus(data, custom) - penalty;
     skills.push({
       label:             `${custom.name} ${fmt(bonus)}`,
       expression:        `1d20${fmt(bonus)}`,
@@ -223,7 +224,7 @@ function extractFifthEditionRolls(data: FifthEditionCharacterData): CharacterRol
     for (const atk of data.attacks) {
       if (!atk.name) continue;
       // Attack roll
-      const atkBonus = atk.attackBonus ?? 0;
+      const atkBonus = (atk.attackBonus ?? 0) - penalty;
       const atkExpr = `1d20${fmt(atkBonus)}`;
       combat.push({
         label:             `${atk.name} (Attack ${fmt(atkBonus)})`,

@@ -2,17 +2,16 @@
 // Room Tool - Click-drag rectangle to auto-place floor + walls + doors
 // ============================================
 
+import type { PaintTiles } from './useMapLayers';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { useGameStore } from '@/stores/gameStore';
 import { WallSegment, WallType } from '@/types/walls';
 import { gridWallToMap } from './wallGeometry';
-import { api } from '@/services/api';
 import { randomId } from '@/utils/uuid';
 import { useToast } from '@/contexts/ToastContext';
 import Button from '@/components/ui/Button';
 
 interface RoomToolProps {
-  mapId: string;
+  addWalls: (segments: WallSegment[]) => Promise<void>;
   isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
@@ -23,7 +22,6 @@ interface RoomToolProps {
   screenToGrid: (x: number, y: number) => { x: number; y: number };
   gridToScreen: (x: number, y: number) => { x: number; y: number };
   wallSegments: WallSegment[];
-  setWallSegments: (segments: WallSegment[]) => void;
   layers: Array<{
     id: string;
     name: string;
@@ -33,15 +31,7 @@ interface RoomToolProps {
     locked: boolean;
     data: { tiles?: Array<Record<string, unknown>> };
   }>;
-  setLayers: (layers: Array<{
-    id: string;
-    name: string;
-    type: string;
-    order: number;
-    visible: boolean;
-    locked: boolean;
-    data: { tiles?: Array<Record<string, unknown>> };
-  }>) => void;
+  paintTiles: PaintTiles;
   snapToGrid: boolean;
   defaultWallThickness: number;
   defaultDoorWidth: number;
@@ -53,7 +43,7 @@ interface FloorTile {
 }
 
 export default function RoomTool({
-  mapId,
+  addWalls,
   isGM,
   active,
   onDeactivate,
@@ -64,9 +54,8 @@ export default function RoomTool({
   screenToGrid,
   gridToScreen,
   wallSegments,
-  setWallSegments,
   layers,
-  setLayers,
+  paintTiles,
   snapToGrid: initialSnapToGrid,
   defaultWallThickness = 1,
   defaultDoorWidth = 1,
@@ -212,55 +201,26 @@ export default function RoomTool({
 
     // Persist wall endpoints in map pixels, alongside the existing walls.
     const mapWalls = newWalls.map((wall) => gridWallToMap(wall, gridSize));
-    const updatedWalls = [...wallSegments, ...mapWalls];
-    setWallSegments(updatedWalls);
 
     // Update floor layer
     if (floorTile && terrainLayer) {
-      const currentTiles = (terrainLayer.data.tiles || []) as Array<Record<string, unknown>>;
-      const newTiles = [...currentTiles];
-
-      for (const ft of newFloorTiles) {
-        const existingIndex = newTiles.findIndex(t => t.x === ft.x && t.y === ft.y);
-        const newTile = { tileId: ft.tileId, x: ft.x, y: ft.y, rotation: 0, flipH: false, flipV: false };
-        if (existingIndex >= 0) {
-          newTiles[existingIndex] = newTile;
-        } else {
-          newTiles.push(newTile);
-        }
-      }
-
-      const layerIndex = layers.findIndex(l => l.id === terrainLayer.id);
-      if (layerIndex >= 0) {
-        const updatedLayers = [...layers];
-        updatedLayers[layerIndex] = {
-          ...updatedLayers[layerIndex],
-          data: { ...updatedLayers[layerIndex].data, tiles: newTiles }
-        };
-        setLayers(updatedLayers);
-
-        try {
-          await api.put(`/api/campaigns/${useGameStore.getState().campaignId}/maps/${mapId}/layers/${terrainLayer.id}`, {
-            data: { tiles: newTiles }
-          });
-        } catch {
-          console.error('Failed to update floor tiles');
-        }
+      try {
+        await paintTiles(terrainLayer.id, newFloorTiles.map(tile => ({
+          ...tile, rotation: 0, flipH: false, flipV: false,
+        })));
+      } catch {
+        showToast('Failed to update floor tiles', 'error');
+        return;
       }
     }
 
-    // Send walls to server
     try {
-      await api.put(`/api/campaigns/${useGameStore.getState().campaignId}/maps/${mapId}/walls`, {
-        segments: updatedWalls
-      });
+      await addWalls(mapWalls);
       showToast(`Room created: ${width}×${height} (${newWalls.length} walls${floorTile ? `, ${newFloorTiles.length} floor tiles` : ''})`, 'success');
-    } catch {
-      console.error('Failed to create room walls');
-      showToast('Failed to create room', 'error');
-      setWallSegments(wallSegments);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to create room walls', 'error');
     }
-  }, [wallSegments, layers, terrainLayer, floorTile, wallType, doorWidth, autoDoors, gridSize, mapId, setWallSegments, setLayers, showToast]);
+  }, [terrainLayer, floorTile, wallType, doorWidth, autoDoors, gridSize, addWalls, paintTiles, showToast]);
 
   // Handle mouse down
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {

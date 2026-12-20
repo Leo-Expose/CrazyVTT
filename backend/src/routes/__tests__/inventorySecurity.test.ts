@@ -10,6 +10,7 @@ jest.mock('../../middleware/compose', () => ({
   campaignGM: [(_req: unknown, _res: unknown, next: () => void) => next()],
 }));
 jest.mock('../../config/database', () => ({ prisma: {
+  campaignMembership: { findUnique: jest.fn() },
   character: { findUnique: jest.fn(), update: jest.fn() },
   inventoryContainer: { findFirst: jest.fn() },
   currencyContainer: { findFirst: jest.fn(), findMany: jest.fn() },
@@ -31,7 +32,19 @@ function app(role = 'PLAYER') {
 }
 
 describe('inventory and shop campaign boundaries', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(prisma.campaignMembership.findUnique).mockResolvedValue({ userId: 'owner' } as never);
+  });
+
+  it('hides a departed owner’s inventory from remaining players and GMs', async () => {
+    jest.mocked(prisma.character.findUnique).mockResolvedValue({ campaignId: 'campaign-1', userId: 'departed' } as never);
+    jest.mocked(prisma.campaignMembership.findUnique).mockResolvedValue(null);
+    const path = '/api/campaigns/campaign-1/characters/char-1/inventory';
+    await request(app()).get(path).expect(404);
+    await request(app('GM')).post(path).send({ name: 'Bow' }).expect(404);
+    expect(prisma.character.update).not.toHaveBeenCalled();
+  });
 
   it('passes bulk XP awards through to the advancement router', async () => {
     const server = app('GM');
@@ -70,12 +83,16 @@ describe('inventory and shop campaign boundaries', () => {
   });
 
   it('changes stack quantity without clearing the other item fields', async () => {
+    const legacy = { name: 'Old rope', quantity: 1, notes: 'Stored before IDs' };
     const item = { id: 'item-1', name: 'Arrows', quantity: 9, weight: 1, magical: true, notes: 'Silver', location: 'STOWED' };
     jest.mocked(prisma.character.findUnique).mockResolvedValue({
-      campaignId: 'campaign-1', userId: 'user-1', data: { inventory: [item] },
+      campaignId: 'campaign-1', userId: 'user-1', data: { inventory: [legacy, item] },
     } as never);
     await request(app()).patch('/api/campaigns/campaign-1/characters/char-1/inventory/item-1')
       .send({ quantity: 3 }).expect(200, { ...item, quantity: 3 });
+    expect(prisma.character.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { data: { inventory: [legacy, { ...item, quantity: 3 }] } },
+    }));
   });
 
   it('prevents a player modifying another player’s character', async () => {
@@ -94,6 +111,14 @@ describe('inventory and shop campaign boundaries', () => {
     jest.mocked(prisma.currencyContainer.findFirst).mockResolvedValue(null);
     await request(app()).post('/api/campaigns/campaign-1/characters/char-1/currency/transfer')
       .send({ fromContainerId: 'foreign', gp: 1, description: 'transfer' }).expect(404);
+  });
+
+  it.each(['buy', 'sell'])('refuses a GM trade on a departed owner’s sheet (%s)', async operation => {
+    jest.mocked(prisma.shop.findFirst).mockResolvedValue({ id: 'shop' } as never);
+    jest.mocked(prisma.character.findUnique).mockResolvedValue({ campaignId: 'campaign-1', userId: 'departed' } as never);
+    jest.mocked(prisma.campaignMembership.findUnique).mockResolvedValue(null);
+    await request(app('GM')).post('/api/campaigns/campaign-1/shops/shop/' + operation)
+      .send({ characterId: 'char-1', items: [] }).expect(404);
   });
 
   it('rejects a purchase from a shop in another campaign', async () => {

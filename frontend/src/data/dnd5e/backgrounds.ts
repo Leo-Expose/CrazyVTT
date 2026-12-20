@@ -3,6 +3,7 @@
  * Standard PHB backgrounds with automatic skill proficiencies, tool proficiencies, languages, and starting equipment.
  */
 
+import { grantedProficiencies } from '@/utils/proficiencies';
 import type { FifthEditionCharacterData, FifthEditionSkills } from '@/types/game-systems';
 import type { FeatureEntry } from '@/utils/featureEntries';
 
@@ -144,7 +145,7 @@ export function applyBackgroundToSheet(
   backgroundName: string
 ): Partial<FifthEditionCharacterData> {
   const normalized = backgroundName.replace(/\s+/g, '_');
-  const bg = DND5E_BACKGROUNDS[normalized] || DND5E_BACKGROUNDS[backgroundName];
+  const bg = Object.prototype.hasOwnProperty.call(DND5E_BACKGROUNDS, normalized) ? DND5E_BACKGROUNDS[normalized] : undefined;
   if (!bg) return {};
 
   const updates: Partial<FifthEditionCharacterData> = {};
@@ -162,16 +163,8 @@ export function applyBackgroundToSheet(
     if (skillsChanged) updates.skills = skills;
   }
 
-  // 2. Tool & Language Proficiencies
-  const existingProfs = sheet.proficienciesAndLanguages || [];
-  const addedProfs: string[] = [];
-  if (bg.toolProficiencies) {
-    for (const tool of bg.toolProficiencies) {
-      if (!existingProfs.includes(tool)) addedProfs.push(tool);
-    }
-  }
-  if (addedProfs.length > 0) {
-    updates.proficienciesAndLanguages = [...existingProfs, ...addedProfs];
+  if (bg.toolProficiencies?.length) {
+    Object.assign(updates, grantedProficiencies(sheet, { tools: bg.toolProficiencies }));
   }
 
   // 3. Background Feature

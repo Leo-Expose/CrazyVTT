@@ -1,3 +1,4 @@
+import { fifthEditionInitiativeAdvantage, fifthEditionInitiativeModifier } from '../initiative';
 import { readFileSync } from 'fs';
 import path from 'path';
 import {
@@ -391,4 +392,16 @@ describe('skill and saving throw totals on a character sheet', () => {
     expect(fifthEditionBackfilledSkillOtherBonus(data, 'stealth')).toBeNull();
     expect(fifthEditionSkillBonus(data, 'stealth')).toBe(3);
   });
+});
+
+it('keeps initiative advantage for 2024 exhaustion and uses classic cancellation on older sheets', () => {
+  const sheet = { initiative: 5, initiativeAdvantage: true, exhaustionLevel: 2, stats: { dexterity: { score: 14 } }, initiativeBonus: 3 };
+  const revised = { ...sheet, rulesetVersion: '2024' };
+  expect(fifthEditionInitiativeModifier(revised)).toBe(1);
+  expect(fifthEditionInitiativeAdvantage(revised)).toBe('advantage');
+  expect(fifthEditionInitiativeAdvantage({ ...revised, conditions: ['poisoned'] })).toBe('cancelled');
+  for (const rulesetVersion of ['2014', undefined]) {
+    expect(fifthEditionInitiativeModifier({ ...sheet, rulesetVersion })).toBe(5);
+    expect(fifthEditionInitiativeAdvantage({ ...sheet, rulesetVersion })).toBe('cancelled');
+  }
 });

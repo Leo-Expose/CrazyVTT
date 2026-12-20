@@ -6,6 +6,7 @@ import { Server } from 'socket.io';
 import { ActionType, Prisma } from '@prisma/client';
 import { AuthenticatedSocket } from '../auth';
 import { prisma } from '../../config/database';
+import { characterInCampaign } from '../../utils/characterCampaign';
 import { withinCeiling } from '../shared';
 import { ackFrom, refuseRequest } from '../ack';
 import { withMapsLocked } from '../../utils/mapTokens';
@@ -90,35 +91,37 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
 
       if (!withinCeiling(socket, 'action:getRegistry', ack)) return;
 
-      if (!data || typeof data !== 'object' || Array.isArray(data) || !data.characterId) {
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.characterId !== 'string' || !data.characterId) {
         refuse('characterId is required');
         return;
       }
 
       const { characterId, forceRefresh } = data;
       
-      // Verify character belongs to campaign or user
-      const character = await prisma.character.findUnique({
-        where: { id: characterId },
-        select: { id: true, userId: true, campaignId: true },
+      const { campaignId, userId, role } = socket;
+      // Match sheet reads: both the reader and the owner must still be at this table.
+      const readVersion = () => prisma.character.findFirst({
+        where: {
+          id: characterId, campaignId,
+          user: { campaignMemberships: { some: { campaignId } } },
+          campaign: { memberships: { some: { userId } } },
+        },
+        select: { updatedAt: true },
       });
-
-      if (!character) {
+      const current = () => socket.campaignId === campaignId && socket.userId === userId && socket.role === role;
+      const sheet = await readVersion();
+      if (!sheet || !current()) {
         refuse('Character not found');
         return;
       }
-
-      // Check permissions - owner, GM, or character in same campaign
-      const isOwner = character.userId === socket.userId;
-      const isGM = socket.role === 'GM';
-      const inCampaign = character.campaignId === socket.campaignId;
-      
-      if (!isOwner && !isGM && !inCampaign) {
-        refuse('Not authorized to view this character\'s actions');
+      const actions = await getCharacterActions(characterId, forceRefresh, sheet.updatedAt);
+      // The registry can take several queries to rebuild. Never reply across a
+      // campaign switch, removal or reassignment during those queries.
+      const latest = await readVersion();
+      if (!current() || latest?.updatedAt.getTime() !== sheet.updatedAt.getTime()) {
+        refuse('Character not found');
         return;
       }
-
-      const actions = await getCharacterActions(characterId, forceRefresh);
       ack?.({ ok: true, actions });
       
       logger.debug('action:getRegistry', { characterId, count: actions.length });
@@ -222,7 +225,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           where: { id: actionId },
           select: { character: { select: { userId: true, campaignId: true } } },
         });
-        if (!action || action.character.campaignId !== socket.campaignId ||
+        if (!action || !(await characterInCampaign(action.character, socket.campaignId)) ||
             (socket.role !== 'GM' && action.character.userId !== socket.userId)) {
           refuse('Action not found or not authorized');
           return;
@@ -536,7 +539,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           where: { id: data.actionData.actionId },
           select: { character: { select: { userId: true, campaignId: true } } },
         });
-        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'GM' || action.character.userId === socket.userId)) {
+        if (action?.character && await characterInCampaign(action.character, socket.campaignId) && (socket.role === 'GM' || action.character.userId === socket.userId)) {
           await setActionUsed(data.actionData.actionId, true);
         }
       }
@@ -573,6 +576,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
       }
 
       const { characterId, restType } = data;
+      const { campaignId, userId } = socket;
 
       // Verify permissions
       const character = await prisma.character.findUnique({
@@ -580,7 +584,8 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
         select: { userId: true, campaignId: true },
       });
 
-      if (!character || character.campaignId !== socket.campaignId) {
+      if (!character || !(await characterInCampaign(character, campaignId)) ||
+          socket.campaignId !== campaignId || socket.userId !== userId) {
         refuse('Character not found');
         return;
       }
@@ -595,7 +600,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
 
       await resetUsedActions(characterId, restType);
 
-      io.to(socket.campaignId).emit('action:usedReset', { characterId, restType });
+      io.to(campaignId).emit('action:usedReset', { characterId, restType });
 
       ack?.({ ok: true });
 
@@ -670,7 +675,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           where: { id: actionId },
           select: { character: { select: { userId: true, campaignId: true } } },
         });
-        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'GM' || action.character.userId === socket.userId)) {
+        if (action?.character && await characterInCampaign(action.character, socket.campaignId) && (socket.role === 'GM' || action.character.userId === socket.userId)) {
           await setActionUsed(actionId, true).catch(() => {});
         }
       }
@@ -861,7 +866,7 @@ async function canActAsInitiator(
     select: { userId: true, campaignId: true },
   });
   if (character) {
-    if (character.campaignId !== campaignId) {
+    if (!(await characterInCampaign(character, campaignId))) {
       return { ok: false, error: 'Initiator is not in this campaign' };
     }
     if (socket.role === 'GM' || character.userId === socket.userId) {
@@ -895,10 +900,10 @@ async function getInitiatorStats(initiatorId: string, campaignId: string) {
   // Try character first (scoped to campaign)
   const character = await prisma.character.findUnique({
     where: { id: initiatorId },
-    select: { data: true, gameSystem: true, campaignId: true },
+    select: { data: true, gameSystem: true, campaignId: true, userId: true },
   });
 
-  if (character && character.campaignId === campaignId && character.gameSystem === 'FIFTH_EDITION') {
+  if (character && character.gameSystem === 'FIFTH_EDITION' && await characterInCampaign(character, campaignId)) {
     const data = character.data as unknown as { level?: number; proficiencyBonus?: number; spellcastingAbility?: string; spellAttackBonus?: number; spellSaveDC?: number };
     return {
       level: data.level || 1,

@@ -2,7 +2,7 @@
 // Layer Panel - Map layer management UI with opacity, merge, reorder
 // ============================================
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Eye,
   EyeOff,
@@ -26,7 +26,6 @@ import {
   Circle as OpacityIcon,
 } from 'lucide-react';
 import { useCampaign } from '@/contexts/CampaignContext';
-import { useWebSocket } from '@/contexts/WebSocketContext';
 import { LayerType } from '@/types';
 import { api } from '@/services/api';
 import Button from '@/components/ui/Button';
@@ -40,13 +39,17 @@ interface MapLayer {
   order: number;
   visible: boolean;
   locked: boolean;
-  opacity: number;
+  opacity?: number;
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
 
 interface LayerPanelProps {
+  layers: MapLayer[];
+  loading: boolean;
+  failed: boolean;
+  refresh: () => void;
   mapId: string;
   isGM: boolean;
   onClose?: () => void;
@@ -80,12 +83,9 @@ const PROTECTED_LAYER_TYPES = ['WALLS', 'LIGHTING', 'FOG', 'TOKENS'];
 
 
 
-export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActiveLayerChange }: LayerPanelProps) {
+export default function LayerPanel({ layers, loading, failed, refresh, mapId, isGM, onClose, activeLayerId, onActiveLayerChange }: LayerPanelProps) {
   const { campaign } = useCampaign();
-  const { socket } = useWebSocket();
   const { showToast } = useToast();
-  const [layers, setLayers] = useState<MapLayer[]>([]);
-  const [loading, setLoading] = useState(true);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [contextMenu, setContextMenu] = useState<{ layerId: string; x: number; y: number } | null>(null);
@@ -94,62 +94,6 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
   const [opacityValues, setOpacityValues] = useState<Record<string, number>>({});
   const [expandedLayerId, setExpandedLayerId] = useState<string | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
-
-  // Listen for layer events from WebSocket
-  useEffect(() => {
-    if (!socket) return;
-
-    const handleLayerAdded = (data: { mapId: string; layer: MapLayer }) => {
-      if (data.mapId === mapId) {
-        setLayers(prev => [...prev, data.layer].sort((a, b) => a.order - b.order));
-      }
-    };
-
-    const handleLayerUpdated = (data: { mapId: string; layer: MapLayer }) => {
-      if (data.mapId === mapId) {
-        setLayers(prev => prev.map(l => l.id === data.layer.id ? { ...data.layer, opacity: opacityValues[data.layer.id] ?? data.layer.opacity } : l).sort((a, b) => a.order - b.order));
-      }
-    };
-
-    const handleLayerRemoved = (data: { mapId: string; layerId: string }) => {
-      if (data.mapId === mapId) {
-        setLayers(prev => prev.filter(l => l.id !== data.layerId));
-        setOpacityValues(prev => {
-          const next = { ...prev };
-          delete next[data.layerId];
-          return next;
-        });
-      }
-    };
-
-    const handleLayersReordered = (data: { mapId: string; layers: MapLayer[] }) => {
-      if (data.mapId === mapId) {
-        setLayers(data.layers);
-      }
-    };
-
-    const handleLayerDataUpdated = (data: { mapId: string; layerId: string; tiles: unknown[] }) => {
-      if (data.mapId === mapId) {
-        setLayers(prev => prev.map(l =>
-          l.id === data.layerId ? { ...l, data: { ...l.data, tiles: data.tiles } } : l
-        ));
-      }
-    };
-
-    socket.on('layer:added', handleLayerAdded);
-    socket.on('layer:updated', handleLayerUpdated);
-    socket.on('layer:removed', handleLayerRemoved);
-    socket.on('layers:reordered', handleLayersReordered);
-    socket.on('layer:data:updated', handleLayerDataUpdated);
-
-    return () => {
-      socket.off('layer:added', handleLayerAdded);
-      socket.off('layer:updated', handleLayerUpdated);
-      socket.off('layer:removed', handleLayerRemoved);
-      socket.off('layers:reordered', handleLayersReordered);
-      socket.off('layer:data:updated', handleLayerDataUpdated);
-    };
-  }, [socket, mapId, opacityValues]);
 
   // Close context menu on outside click
   useEffect(() => {
@@ -162,36 +106,12 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const fetchLayers = useCallback(async () => {
-    try {
-      setLoading(true);
-      const response = await api.get<{ layers: MapLayer[] }>(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers`);
-      const fetchedLayers = response.data.layers || [];
-      setLayers(fetchedLayers);
-      // Initialize opacity values
-      const opacityMap: Record<string, number> = {};
-      fetchedLayers.forEach(layer => {
-        opacityMap[layer.id] = layer.opacity ?? 100;
-      });
-      setOpacityValues(opacityMap);
-    } catch {
-      console.error('Failed to fetch layers');
-      showToast('Failed to load layers', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [campaign?.id, mapId, showToast]);
-
-  // Fetch layers on mount and when mapId changes
-  useEffect(() => {
-    fetchLayers();
-  }, [fetchLayers]);
-
   const updateLayer = async (layerId: string, updates: Partial<MapLayer>) => {
     if (!isGM) return;
 
     try {
       await api.put(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}`, updates);
+      refresh();
     } catch {
       console.error('Failed to update layer');
       showToast('Failed to update layer', 'error');
@@ -203,6 +123,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
 
     try {
       await api.delete(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}`);
+      refresh();
       showToast('Layer deleted', 'success');
     } catch {
       console.error('Failed to delete layer');
@@ -215,6 +136,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}/duplicate`);
+      refresh();
       showToast('Layer duplicated', 'success');
     } catch {
       console.error('Failed to duplicate layer');
@@ -227,6 +149,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}/merge-down`);
+      refresh();
       showToast('Layer merged down', 'success');
     } catch {
       console.error('Failed to merge layer');
@@ -239,10 +162,11 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/reorder`, { layerIds });
+      refresh();
     } catch {
       console.error('Failed to reorder layers');
       showToast('Failed to reorder layers', 'error');
-      fetchLayers(); // Refresh to reset
+      refresh();
     }
   };
 
@@ -251,6 +175,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/initialize`);
+      refresh();
       showToast('Default layers created', 'success');
     } catch {
       console.error('Failed to initialize layers');
@@ -267,6 +192,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
         type,
         order: layers.length,
       });
+      refresh();
       showToast('Layer created', 'success');
     } catch {
       console.error('Failed to create layer');
@@ -383,7 +309,7 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
     return !isProtected(layerBelow) && !layerBelow.locked;
   };
 
-  const getLayerOpacity = (layerId: string) => opacityValues[layerId] ?? 100;
+  const getLayerOpacity = (layerId: string) => opacityValues[layerId] ?? layers.find(layer => layer.id === layerId)?.opacity ?? 100;
 
   const handleOpacityChange = (layerId: string, opacity: number) => {
     setOpacityValues(prev => ({ ...prev, [layerId]: opacity }));
@@ -402,6 +328,9 @@ export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActi
     onActiveLayerChange?.(layerId);
   };
 
+  if (failed) {
+    return <button type="button" onClick={refresh}>Could not load layers. Retry</button>;
+  }
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground">
@@ -573,7 +502,7 @@ interface LayerItemProps {
   isExpanded: boolean;
   editName: string;
   setEditName: (name: string) => void;
-  opacity: number;
+  opacity?: number;
   draggingLayerId: string | null;
   dragOverLayerId: string | null;
   onDragStart: (e: React.DragEvent, layerId: string) => void;

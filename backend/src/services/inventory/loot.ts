@@ -7,7 +7,8 @@ import { GameSystem } from '../../game-systems';
 import { Prisma, LootDistribution, LootAssignment, LootStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
-import { readCharacterInventory, toPrismaJson } from './characterData';
+import { addCurrency } from './currency';
+import { lockInventoryAccess, readCharacterInventory, toPrismaJson } from './characterData';
 
 // Validation schemas
 const createLootDistributionSchema = z.object({
@@ -614,40 +615,38 @@ function getConversionRates(gameSystem: string) {
  * Complete loot distribution (apply to character sheets)
  */
 export async function completeDistribution(data: z.infer<typeof completeDistributionSchema>) {
-  const validated = completeDistributionSchema.parse(data);
+  const { distributionId, completedById } = completeDistributionSchema.parse(data);
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "LootDistribution" WHERE id = ${distributionId} FOR UPDATE`;
+    const distribution = await tx.lootDistribution.findUnique({
+      where: { id: distributionId },
+      include: { assignments: { where: { confirmedAt: { not: null } }, orderBy: { characterId: 'asc' } } },
+    });
+    if (!distribution) throw new Error('Distribution not found');
+    if (distribution.status === LootStatus.COMPLETED) throw new Error('Distribution already completed');
+    if (distribution.status === LootStatus.CANCELLED) throw new Error('Distribution cancelled');
 
-  const distribution = await getLootDistribution(validated.distributionId);
-  if (!distribution) {
-    throw new Error('Distribution not found');
-  }
-
-  if (distribution.status === LootStatus.COMPLETED) {
-    throw new Error('Distribution already completed');
-  }
-
-  // Apply all confirmed assignments to character sheets
-  for (const assignment of distribution.assignments) {
-    if (assignment.confirmedAt) {
-      await applyLootToCharacter(assignment.characterId, assignment, validated.completedById);
+    // Lock recipients in a consistent order. No partial payouts if someone has left.
+    for (const assignment of distribution.assignments) {
+      if (!(await lockInventoryAccess(tx, distribution.campaignId, assignment.characterId, completedById, true))) {
+        throw new Error('Loot recipient or GM is no longer eligible');
+      }
     }
-  }
-
-  // Update distribution status
-  return prisma.lootDistribution.update({
-    where: { id: validated.distributionId },
-    data: {
-      status: LootStatus.COMPLETED,
-      completedAt: new Date(),
-      completedById: validated.completedById,
-    },
+    for (const assignment of distribution.assignments) {
+      await applyLootToCharacter(tx, assignment.characterId, assignment, completedById);
+    }
+    return tx.lootDistribution.update({
+      where: { id: distributionId },
+      data: { status: LootStatus.COMPLETED, completedAt: new Date(), completedById },
+    });
   });
 }
 
 /**
  * Apply loot assignment to character sheet
  */
-async function applyLootToCharacter(characterId: string, assignment: LootAssignment, completedById: string) {
-  const character = await prisma.character.findUnique({
+async function applyLootToCharacter(tx: Prisma.TransactionClient, characterId: string, assignment: LootAssignment, completedById: string) {
+  const character = await tx.character.findUnique({
     where: { id: characterId },
     select: { data: true, gameSystem: true },
   });
@@ -687,7 +686,6 @@ async function applyLootToCharacter(characterId: string, assignment: LootAssignm
   }
 
   // Add currency (use currency service)
-  const { addCurrency } = await import('./currency.js');
   if (Object.values(assignedCurrency).some(v => v > 0)) {
     await addCurrency({
       characterId,
@@ -701,11 +699,11 @@ async function applyLootToCharacter(characterId: string, assignment: LootAssignm
       description: `Loot from distribution ${assignment.distributionId}`,
       sourceType: 'LOOT',
       createdById: completedById,
-    });
+    }, tx);
   }
 
   // Update character
-  await prisma.character.update({
+  await tx.character.update({
     where: { id: characterId },
     data: {
       data: toPrismaJson({ ...characterData, inventory }),

@@ -2,9 +2,8 @@
 // Tile Stamp Tool - Click to stamp, drag for rectangle fill
 // ============================================
 
+import type { PaintTiles } from './useMapLayers';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { useGameStore } from '@/stores/gameStore';
-import { api } from '@/services/api';
 import { useToast } from '@/contexts/ToastContext';
 import TilePalette from './TilePalette';
 import Button from '@/components/ui/Button';
@@ -29,15 +28,7 @@ interface TileStampToolProps {
     locked: boolean;
     data: { tiles?: Array<Record<string, unknown>> };
   }>;
-  setLayers: (layers: Array<{
-    id: string;
-    name: string;
-    type: string;
-    order: number;
-    visible: boolean;
-    locked: boolean;
-    data: { tiles?: Array<Record<string, unknown>> };
-  }>) => void;
+  paintTiles: PaintTiles;
   snapToGrid: boolean;
 }
 
@@ -81,7 +72,7 @@ export default function TileStampTool({
   screenToGrid,
   gridToScreen,
   layers,
-  setLayers,
+  paintTiles,
   snapToGrid: initialSnapToGrid,
 }: TileStampToolProps) {
   const { showToast } = useToast();
@@ -109,8 +100,8 @@ export default function TileStampTool({
 
   // Auto-select first tile layer
   useEffect(() => {
-    if (tileLayers.length > 0 && !selectedLayerId) {
-      setSelectedLayerId(tileLayers[0].id);
+    if (!tileLayers.some(layer => layer.id === selectedLayerId)) {
+      setSelectedLayerId(tileLayers[0]?.id ?? '');
     }
   }, [tileLayers, selectedLayerId]);
 
@@ -141,35 +132,19 @@ export default function TileStampTool({
     return (layer?.data?.tiles || []) as unknown as PlacedTile[];
   }, [layers, selectedLayerId]);
 
-  // Update layer tiles
   const updateLayerTiles = useCallback(async (tiles: PlacedTile[]) => {
-    const layerIndex = layers.findIndex(l => l.id === selectedLayerId);
-    if (layerIndex === -1) return;
-
-    const updatedLayers = [...layers];
-    updatedLayers[layerIndex] = {
-      ...updatedLayers[layerIndex],
-      data: { ...updatedLayers[layerIndex].data, tiles: tiles as unknown as Record<string, unknown>[] }
-    };
-    setLayers(updatedLayers);
-
-    // Send to server
+    if (!selectedLayerId) return;
     try {
-      await api.put(`/api/campaigns/${useGameStore.getState().campaignId}/maps/${mapId}/layers/${selectedLayerId}`, {
-        data: { tiles }
-      });
+      await paintTiles(selectedLayerId, tiles);
     } catch {
-      console.error('Failed to update layer tiles');
       showToast('Failed to update tiles', 'error');
     }
-  }, [layers, selectedLayerId, mapId, setLayers, showToast]);
+  }, [paintTiles, selectedLayerId, showToast]);
 
   // Place single tile
   const placeTile = useCallback((x: number, y: number) => {
     if (!selectedTile) return;
 
-    const currentTiles = getCurrentLayerTiles();
-    const existingIndex = currentTiles.findIndex(t => t.x === x && t.y === y);
     const newTile: PlacedTile = {
       tileId: selectedTile.tileId,
       x,
@@ -179,16 +154,8 @@ export default function TileStampTool({
       flipV: selectedVariant.flipV,
     };
 
-    let updatedTiles: PlacedTile[];
-    if (existingIndex >= 0) {
-      updatedTiles = [...currentTiles];
-      updatedTiles[existingIndex] = newTile;
-    } else {
-      updatedTiles = [...currentTiles, newTile];
-    }
-
-    updateLayerTiles(updatedTiles);
-  }, [selectedTile, selectedVariant, getCurrentLayerTiles, updateLayerTiles]);
+    void updateLayerTiles([newTile]);
+  }, [selectedTile, selectedVariant, updateLayerTiles]);
 
   // Handle mouse down
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -266,12 +233,9 @@ export default function TileStampTool({
       const minY = Math.min(rectStart.y, rectEnd.y);
       const maxY = Math.max(rectStart.y, rectEnd.y);
 
-      const currentTiles = getCurrentLayerTiles();
-      const newTiles = [...currentTiles];
-
+      const newTiles: PlacedTile[] = [];
       for (let x = minX; x <= maxX; x++) {
         for (let y = minY; y <= maxY; y++) {
-          const existingIndex = newTiles.findIndex(t => t.x === x && t.y === y);
           const newTile: PlacedTile = {
             tileId: selectedTile.tileId,
             x,
@@ -281,23 +245,17 @@ export default function TileStampTool({
             flipV: selectedVariant.flipV,
           };
 
-          if (existingIndex >= 0) {
-            newTiles[existingIndex] = newTile;
-          } else {
-            newTiles.push(newTile);
-          }
+          newTiles.push(newTile);
         }
       }
-
-      updateLayerTiles(newTiles);
-      showToast(`Placed ${(maxX - minX + 1) * (maxY - minY + 1)} tiles`, 'success');
+      void updateLayerTiles(newTiles);
     }
 
     setDrawing(false);
     setRectStart(null);
     setRectEnd(null);
     setPreviewTiles([]);
-  }, [drawing, mode, rectStart, rectEnd, selectedTile, selectedVariant, getCurrentLayerTiles, updateLayerTiles, showToast]);
+  }, [drawing, mode, rectStart, rectEnd, selectedTile, selectedVariant, updateLayerTiles]);
 
   // Render loop for preview
   useEffect(() => {

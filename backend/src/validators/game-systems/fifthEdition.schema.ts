@@ -304,6 +304,25 @@ const inventoryItemSchema = z.object({
     itemValueSchema,
     z.number().min(0).transform((amount) => ({ amount, currency: 'GP' as const })),
   ]).optional(),
+  // The shop uses the original price for resale, separately from the
+  // descriptive value edited on the sheet.
+  price: z.union([
+    z.number().nonnegative(),
+    z.object({
+      amount: z.number().nonnegative(),
+      currency: z.string().regex(/^(cp|sp|ep|gp|pp|nuyen|cash)$/i).optional(),
+    }),
+    z.object({
+      cp: z.number().nonnegative().optional(),
+      sp: z.number().nonnegative().optional(),
+      ep: z.number().nonnegative().optional(),
+      gp: z.number().nonnegative().optional(),
+      pp: z.number().nonnegative().optional(),
+      nuyen: z.number().nonnegative().optional(),
+      cash: z.number().nonnegative().optional(),
+      custom: z.record(shortText, z.number().nonnegative()).optional(),
+    }).strict(),
+  ]).optional(),
   // Legacy value field for backward compatibility
   valueLegacy: z.number().min(0).optional(),
 });

@@ -3,6 +3,8 @@
  * Complete PHB classes with hit die, proficiencies, features by level, and spellcasting
  */
 
+import { hitDiceMaximum } from '@/utils/hitDice';
+import { grantedProficiencies } from '@/utils/proficiencies';
 import type {
   FifthEditionCharacterData,
   FifthEditionSavingThrow,
@@ -96,6 +98,7 @@ const hpFeature = (hitDie: string): ClassFeature => ({
   description: `Hit Dice: 1${hitDie} per ${hitDie === 'd12' ? 'Barbarian' : 'class'} level. Hit Points at 1st Level: ${hitDie === 'd12' ? 12 : hitDie === 'd10' ? 10 : hitDie === 'd8' ? 8 : 6} + Constitution modifier. Hit Points at Higher Levels: 1${hitDie} (or average) + Constitution modifier per level after 1st.`,
   level: 1,
   effect: (sheet) => {
+    if (sheet.hp?.maximum) return {};
     const hitDieMap: Record<string, number> = { 'd6': 6, 'd8': 8, 'd10': 10, 'd12': 12 };
     const maxHP = (hitDieMap[hitDie] || 8) + (sheet.stats?.constitution?.modifier || 0);
     return { hp: { maximum: maxHP, current: maxHP, temporary: 0 } };
@@ -417,18 +420,6 @@ export const DND5E_CLASSES: ClassData[] = [
           name: 'Spellcasting',
           description: 'You have learned to untangle and reshape the fabric of reality in harmony with your wishes and music. Your spells are part of your vast repertoire, magic that you can tune to different situations.',
           level: 1,
-          effect: (sheet) => ({
-            spellcasting: {
-              ability: 'charisma',
-              spellSaveDC: 8 + (sheet.stats?.charisma?.modifier || 0) + (sheet.proficiencyBonus || 2),
-              spellAttackBonus: (sheet.stats?.charisma?.modifier || 0) + (sheet.proficiencyBonus || 2),
-              spellSaveDCOtherBonus: 0,
-              spellAttackOtherBonus: 0,
-              cantrips: [],
-              slots: { '1': { total: 2, expended: 0 }, '2': { total: 0, expended: 0 }, '3': { total: 0, expended: 0 }, '4': { total: 0, expended: 0 }, '5': { total: 0, expended: 0 }, '6': { total: 0, expended: 0 }, '7': { total: 0, expended: 0 }, '8': { total: 0, expended: 0 }, '9': { total: 0, expended: 0 } },
-              spells: [],
-            } as FifthEditionCharacterData['spellcasting'],
-          }),
         },
         {
           name: 'Bardic Inspiration',
@@ -682,23 +673,6 @@ export const DND5E_CLASSES: ClassData[] = [
 ];
 
 // ============================================
-// CLERIC SPELLCASTING EFFECT
-// ============================================
-
-const clericSpellcastingEffect = (sheet: FifthEditionCharacterData) => ({
-  spellcasting: {
-    ability: 'wisdom',
-    spellSaveDC: 8 + (sheet.stats?.wisdom?.modifier || 0) + (sheet.proficiencyBonus || 2),
-    spellAttackBonus: (sheet.stats?.wisdom?.modifier || 0) + (sheet.proficiencyBonus || 2),
-    spellSaveDCOtherBonus: 0,
-    spellAttackOtherBonus: 0,
-    cantrips: [],
-    slots: { '1': { total: 2, expended: 0 }, '2': { total: 0, expended: 0 }, '3': { total: 0, expended: 0 }, '4': { total: 0, expended: 0 }, '5': { total: 0, expended: 0 }, '6': { total: 0, expended: 0 }, '7': { total: 0, expended: 0 }, '8': { total: 0, expended: 0 }, '9': { total: 0, expended: 0 } },
-    spells: [],
-  } as FifthEditionCharacterData['spellcasting'],
-});
-
-// ============================================
 // CLERIC
 // ============================================
 
@@ -730,7 +704,6 @@ const clericClass: ClassData = {
         name: 'Spellcasting',
         description: 'As a conduit for divine power, you can cast cleric spells.',
         level: 1,
-        effect: clericSpellcastingEffect,
       },
       {
         name: 'Divine Domain',
@@ -971,14 +944,16 @@ for (const cls of ADDITIONAL_5E_CLASSES) {
 
 /** Get a class by ID */
 export function getClassById(id: string): ClassData | undefined {
-  return DND5E_CLASSES.find(c => c.id === id);
+  const key = id.trim().toLowerCase();
+  return DND5E_CLASSES.find(c => c.id.toLowerCase() === key || c.name.toLowerCase() === key);
 }
 
 /** Get a subclass by ID */
 export function getSubclassById(classId: string, subclassId: string): SubclassData | undefined {
   const cls = getClassById(classId);
   if (!cls || !cls.subclasses) return undefined;
-  return cls.subclasses.find(s => s.id === subclassId);
+  const key = subclassId.trim().toLowerCase();
+  return cls.subclasses.find(s => s.id.toLowerCase() === key || s.name.toLowerCase() === key);
 }
 
 /** Get all classes */
@@ -993,7 +968,7 @@ function toSpellSlots(counts?: Record<string, number>, existing?: FifthEditionSp
   const slots = {} as Record<(typeof SPELL_LEVEL_KEYS)[number], FifthEditionSpellSlot>;
   for (const level of SPELL_LEVEL_KEYS) {
     const prev = existing?.[level];
-    const total = counts?.[level] ?? prev?.total ?? 0;
+    const total = Math.max(counts?.[level] ?? 0, prev?.total ?? 0);
     slots[level] = { total, expended: prev?.expended ?? 0 };
   }
   return slots as FifthEditionSpellSlots;
@@ -1003,44 +978,37 @@ function hasFeatureNamed(list: Array<string | FeatureEntry>, name: string): bool
   return list.some(f => (typeof f === 'string' ? f : f.name) === name);
 }
 
+// A blank template has an empty ability and all-zero slots. Only fill missing
+// defaults, keeping the player's spell list, bonuses and expended slots.
+function casterDefaults(sheet: FifthEditionCharacterData, casting: NonNullable<ClassData['spellcasting']>, level: number) {
+  const existing = sheet.spellcasting;
+  const bonus = (sheet.stats?.[casting.ability]?.modifier ?? 0) + (sheet.proficiencyBonus ?? 2);
+  return {
+    spellSaveDC: 8 + bonus, spellAttackBonus: bonus,
+    spellSaveDCOtherBonus: 0, spellAttackOtherBonus: 0,
+    cantrips: [], spells: [],
+    ...existing,
+    ability: existing?.ability || casting.ability,
+    slots: toSpellSlots(casting.slotsPerLevel[level], existing?.slots),
+  };
+}
+
 /** Apply a class's level 1 features to a character sheet */
 export function applyClassToSheet(sheet: FifthEditionCharacterData, classData: ClassData, subclass?: SubclassData): Partial<FifthEditionCharacterData> {
   const updates: Partial<FifthEditionCharacterData> = {};
 
-  // Apply hit die (stored in hitDice array)
-  updates.hitDice = [{
-    class: classData.name,
-    total: `1${classData.hitDie}`,
-    die: classData.hitDie,
-    maximum: 1,
-    remaining: 1,
-  }];
-
-  // Apply armor proficiencies
-  if (classData.armorProficiencies.length > 0) {
-    const profs = sheet.proficienciesAndLanguages || [];
-    const newProfs = classData.armorProficiencies.filter(p => !profs.includes(p));
-    if (newProfs.length > 0) {
-      updates.proficienciesAndLanguages = [...profs, ...newProfs];
-    }
-  }
-
-  // Apply weapon proficiencies
-  if (classData.weaponProficiencies.length > 0) {
-    const profs = sheet.proficienciesAndLanguages || [];
-    const newProfs = classData.weaponProficiencies.filter(p => !profs.includes(p));
-    if (newProfs.length > 0) {
-      updates.proficienciesAndLanguages = [...(updates.proficienciesAndLanguages || profs), ...newProfs];
-    }
-  }
-
-  // Apply tool proficiencies
-  if (classData.toolProficiencies.length > 0) {
-    const profs = sheet.proficienciesAndLanguages || [];
-    const newProfs = classData.toolProficiencies.filter(p => !profs.includes(p));
-    if (newProfs.length > 0) {
-      updates.proficienciesAndLanguages = [...(updates.proficienciesAndLanguages || profs), ...newProfs];
-    }
+  // Presets fill blanks. They must not replace an established pool, spells,
+  // or an existing multiclass distribution when a player changes a label.
+  const initial = sheet.hitDice?.[0];
+  const defaultDie = (sheet.level ?? 1) === 1 && sheet.hitDice?.length === 1 &&
+    initial?.class.toLowerCase() === 'fighter' && initial.die === 'd10' &&
+    hitDiceMaximum(initial) === 1 && initial.remaining === 1;
+  if (!sheet.hitDice?.length || defaultDie) {
+    const level = sheet.level || 1;
+    updates.hitDice = [{
+      class: classData.name, total: String(level) + classData.hitDie,
+      die: classData.hitDie, maximum: level, remaining: level,
+    }];
   }
 
   // Apply saving throw proficiencies
@@ -1063,20 +1031,6 @@ export function applyClassToSheet(sheet: FifthEditionCharacterData, classData: C
     if (hasChanges) {
       updates.savingThrows = savingThrows;
     }
-  }
-
-  // Apply spellcasting if the class has it
-  if (classData.spellcasting) {
-    updates.spellcasting = {
-      ability: classData.spellcasting.ability,
-      spellSaveDC: 8 + (sheet.stats?.[classData.spellcasting.ability]?.modifier || 0) + (sheet.proficiencyBonus || 2),
-      spellAttackBonus: (sheet.stats?.[classData.spellcasting.ability]?.modifier || 0) + (sheet.proficiencyBonus || 2),
-      spellSaveDCOtherBonus: 0,
-      spellAttackOtherBonus: 0,
-      cantrips: [],
-      slots: toSpellSlots(classData.spellcasting.slotsPerLevel[1]),
-      spells: [],
-    };
   }
 
   // Apply class features for level 1
@@ -1113,6 +1067,12 @@ export function applyClassToSheet(sheet: FifthEditionCharacterData, classData: C
     }
   }
 
+  if (classData.spellcasting) {
+    updates.spellcasting = casterDefaults(sheet, classData.spellcasting, sheet.level || 1);
+  }
+  Object.assign(updates, grantedProficiencies(sheet, {
+    armor: classData.armorProficiencies, weapons: classData.weaponProficiencies, tools: classData.toolProficiencies,
+  }, updates.proficienciesAndLanguages));
   return updates;
 }
 
@@ -1129,7 +1089,20 @@ export function applyClassLevelFeatures(sheet: FifthEditionCharacterData, classD
     remaining: level,
   };
   if (sheet.hitDice) {
-    const existingIdx = sheet.hitDice.findIndex(hd => hd.class === classData.name);
+    const existingIdx = sheet.hitDice.findIndex(hd => hd.class.toLowerCase() === classData.name.toLowerCase());
+    if (existingIdx >= 0) {
+      const pool = sheet.hitDice[existingIdx];
+      const prior = hitDiceMaximum(pool) ?? pool.remaining ?? 0;
+      const maximum = sheet.hitDice.length > 1 ? prior + 1 : Math.max(prior, level);
+      nextHitDie.maximum = maximum;
+      nextHitDie.remaining = (pool.remaining ?? 0) + maximum - prior;
+      nextHitDie.total = String(maximum) + classData.hitDie;
+    }
+    if (existingIdx < 0 && sheet.hitDice.length) {
+      nextHitDie.maximum = 1;
+      nextHitDie.remaining = 1;
+      nextHitDie.total = '1' + classData.hitDie;
+    }
     updates.hitDice = existingIdx >= 0
       ? sheet.hitDice.map((hd, idx) => (idx === existingIdx ? nextHitDie : hd))
       : [...sheet.hitDice, nextHitDie];
@@ -1173,12 +1146,11 @@ export function applyClassLevelFeatures(sheet: FifthEditionCharacterData, classD
 
   // Update spell slots if spellcasting class
   if (classData.spellcasting && classData.spellcasting.slotsPerLevel[level]) {
-    const currentSpellcasting = updates.spellcasting ?? sheet.spellcasting;
-    updates.spellcasting = {
-      ...currentSpellcasting,
-      slots: toSpellSlots(classData.spellcasting.slotsPerLevel[level], currentSpellcasting?.slots),
-    };
+    updates.spellcasting = casterDefaults(sheet, classData.spellcasting, level);
   }
 
+  if (updates.proficienciesAndLanguages) {
+    Object.assign(updates, grantedProficiencies(sheet, {}, updates.proficienciesAndLanguages));
+  }
   return updates;
 }

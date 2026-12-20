@@ -734,6 +734,10 @@ class SocketClient {
     this.addListener('campaign.role.changed', callback);
   }
 
+  emitCharacterRest(data: { characterId: string; restType: 'short' | 'long' }) {
+    this.socket?.emit('character.rest', data);
+  }
+
   /**
    * Spend one hit die. The roll goes through rollDice like any other; this
    * is only the decrement, which the server applies so the count cannot be

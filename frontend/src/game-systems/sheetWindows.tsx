@@ -37,6 +37,7 @@ export interface SheetViewProps {
   rollMode: FifthEditionViewProps['rollMode'];
   /** Spends a hit die; absent as onRoll is. */
   onSpendHitDie: FifthEditionViewProps['onSpendHitDie'];
+  onRest?: FifthEditionViewProps['onRest'];
   /**
    * Whether this reader is shown the values a sheet keeps for reference: a
    * converted Horror d100 sheet's original values, and a package sheet's
@@ -63,8 +64,8 @@ export type SheetEditorProps = Pick<
 };
 
 const VIEWS: Readonly<Record<GameSystem, (props: SheetViewProps) => ReactNode>> = {
-  [GameSystem.FIFTH_EDITION]: ({ character, onEdit, onRoll, rollMode, onSpendHitDie }) => (
-    <FifthEditionCharacterView character={character} onEdit={onEdit} onRoll={onRoll} rollMode={rollMode} onSpendHitDie={onSpendHitDie} />
+  [GameSystem.FIFTH_EDITION]: ({ character, onEdit, onRoll, rollMode, onSpendHitDie, onRest }) => (
+    <FifthEditionCharacterView character={character} onEdit={onEdit} onRoll={onRoll} rollMode={rollMode} onSpendHitDie={onSpendHitDie} onRest={onRest} />
   ),
   [GameSystem.FANTASY_D20]: ({ character, onEdit, onRoll, rollMode }) => (
     <FantasyD20CharacterView character={character} onEdit={onEdit} onRoll={onRoll} rollMode={rollMode} />

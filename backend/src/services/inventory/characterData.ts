@@ -35,3 +35,18 @@ export function toPrismaJson(value: unknown): Prisma.InputJsonValue {
 function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
+/** Keep the character and both memberships stable until inventory and currency commit. */
+export async function lockInventoryAccess(
+  tx: Prisma.TransactionClient, campaignId: string, characterId: string, actorId: string, gmOnly = false
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT c.id FROM "Character" c
+    JOIN "CampaignMembership" owner ON owner."campaignId" = c."campaignId" AND owner."userId" = c."userId"
+    JOIN "CampaignMembership" actor ON actor."campaignId" = c."campaignId" AND actor."userId" = ${actorId}
+    WHERE c.id = ${characterId} AND c."campaignId" = ${campaignId}
+      AND (actor.role = 'GM' OR (${!gmOnly} AND actor.role = 'PLAYER' AND actor."userId" = c."userId"))
+    FOR UPDATE OF c FOR SHARE OF owner, actor
+  `;
+  return rows.length === 1;
+}

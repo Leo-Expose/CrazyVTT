@@ -89,6 +89,51 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
+describe('action registry at the table', () => {
+  it('withholds departed and other-campaign sheets even from the GM', async () => {
+    const gm = await server.connectAndAuth(gmCookie, campaignId);
+    const other = await prisma.campaign.create({ data: { name: 'Elsewhere', ownerId: playerId, vibeSettings: {} } });
+    try {
+      await prisma.campaignMembership.create({ data: { userId: playerId, campaignId: other.id, role: 'GM' } });
+      const foreign = await prisma.character.create({
+        data: { userId: playerId, campaignId: other.id, name: 'Foreign', data: {} },
+      });
+      try {
+        for (const id of [strayId, foreign.id]) {
+          const reply = await gm.timeout(3000).emitWithAck('action:getRegistry', { characterId: id });
+          expect(reply).toMatchObject({ ok: false });
+          expect(reply).not.toHaveProperty('actions');
+        }
+      } finally {
+        await prisma.character.delete({ where: { id: foreign.id } });
+      }
+    } finally {
+      gm.disconnect();
+      await prisma.campaign.delete({ where: { id: other.id } });
+    }
+  });
+
+  it('uses the current sheet edition for attacks without changing damage or save DC', async () => {
+    const gm = await server.connectAndAuth(gmCookie, campaignId);
+    try {
+      for (const rulesetVersion of ['2014', '2024']) {
+        await prisma.character.update({ where: { id: characterId }, data: { data: {
+          rulesetVersion, exhaustionLevel: 2, attacks: [{ name: 'Sword', attackBonus: 6, damageRoll: '1d8' }],
+          spellcasting: { spellAttackBonus: 7, spellSaveDC: 15, spells: [{ name: 'Ray', prepared: true }] },
+        } } });
+        const reply = await gm.timeout(3000).emitWithAck('action:getRegistry', { characterId });
+        const penalty = rulesetVersion === '2024' ? 4 : 0;
+        expect(reply).toMatchObject({ ok: true, actions: expect.arrayContaining([
+          expect.objectContaining({ name: 'Sword', data: expect.objectContaining({ attackBonus: 6 - penalty, damageExpression: '1d8' }) }),
+          expect.objectContaining({ name: 'Ray', data: expect.objectContaining({ spellAttackBonus: 7 - penalty, spellSaveDC: 15 }) }),
+        ]) });
+      }
+    } finally {
+      gm.disconnect();
+    }
+  });
+});
+
 describe('damage and healing', () => {
   it('takes damage from temporary hit points first', async () => {
     const gm = await server.connectAndAuth(gmCookie, campaignId);
@@ -135,6 +180,10 @@ describe('a Horror d100 character', () => {
   it('takes damage on its hit points, below 0 when it is more than it has left', async () => {
     const gm = await server.connectAndAuth(gmCookie, campaignId);
 
+    await prisma.character.update({
+      where: { id: horrorId },
+      data: { data: { characterName: 'Wren', hitPoints: { maximum: 12, current: 9 } } },
+    });
     const hurt = waitForEvent<Sent>(gm, 'character.hp.updated');
     gm.emit('character.hp.update', { characterId: horrorId, delta: -4 });
     expect((await hurt).hp).toEqual({ current: 5, max: 12, temp: 0 });
@@ -150,6 +199,10 @@ describe('a Horror d100 character', () => {
   it('heals from below 0 a point at a time, and no higher than the maximum', async () => {
     const gm = await server.connectAndAuth(gmCookie, campaignId);
 
+    await prisma.character.update({
+      where: { id: horrorId },
+      data: { data: { characterName: 'Wren', hitPoints: { maximum: 12, current: -3 } } },
+    });
     const tended = waitForEvent<Sent>(gm, 'character.hp.updated');
     gm.emit('character.hp.update', { characterId: horrorId, delta: 1 });
     expect((await tended).hp).toEqual({ current: -2, max: 12, temp: 0 });

@@ -269,6 +269,18 @@
         "currency": "GP"
       },
       "valueLegacy": 108,
+      "price": {
+        "gp": 2,
+        "cp": 1,
+        "sp": 2,
+        "ep": 1,
+        "pp": 0,
+        "nuyen": 0,
+        "cash": 0,
+        "custom": {
+          "tokens": 1
+        }
+      },
       "containerId": "pack-1",
       "location": "CARRIED",
       "capacity": 12,
@@ -281,6 +293,14 @@
         "recharge": "Each morning"
       },
       "id": "item-1"
+    },
+    {
+      "name": "Silver cord",
+      "quantity": 1,
+      "price": {
+        "amount": 3,
+        "currency": "sp"
+      }
     }
   ],
   "proficiencies": {

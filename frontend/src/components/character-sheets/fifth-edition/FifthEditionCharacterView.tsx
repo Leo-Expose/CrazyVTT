@@ -36,6 +36,7 @@ import {
   hasSpellcasting,
   exhaustionLevel,
   exhaustionEffects,
+  revisedExhaustion,
   readCustomSkills,
   fifthEditionCustomSkillBonus,
   fifthEditionSkillBonus,
@@ -86,6 +87,8 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
   const sheetTabsId = useId();
   const data = character.data as FifthEditionCharacterData;
   const revised = data.rulesetVersion === '2024';
+  const fatigue = revisedExhaustion(data);
+  const penalty = 2 * fatigue;
   const inspiration = revised ? data.heroicInspiration ?? false : data.inspiration;
   const [themeColor, setThemeColor] = useState(COLOR_PRESETS[0]);
   const [isCustomColor, setIsCustomColor] = useState(false);
@@ -210,14 +213,15 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
             ];
             return statEntries.map(([label, fullName, key]) => {
               const stat = data.stats[key];
-              const expr = stat.modifier >= 0 ? `1d20+${stat.modifier}` : `1d20${stat.modifier}`;
+              const check = stat.modifier - penalty;
+              const expr = check >= 0 ? `1d20+${check}` : `1d20${check}`;
               const purpose = `${fullName} Check`;
               return (
                 <StatBlock
                   key={key as string}
                   label={label}
                   score={stat.score}
-                  modifier={stat.modifier}
+                  modifier={check}
                   colorFrom={themeColor.from}
                   colorTo={themeColor.to}
                   colorHex={themeColor.hex}
@@ -239,7 +243,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
             {(Object.entries(data.savingThrows ?? {}) as [string, FifthEditionSavingThrow][]).map(([key, save]) => {
               // Worked out from the scores plus the other bonus, as the dice
               // roll it, so a stored total that has gone stale is not shown.
-              const bonus = fifthEditionSaveBonus(data, key);
+              const bonus = fifthEditionSaveBonus(data, key) - penalty;
               const expr = bonus >= 0 ? `1d20+${bonus}` : `1d20${bonus}`;
               const purpose = `${key.charAt(0).toUpperCase() + key.slice(1)} Save`;
               return (
@@ -273,7 +277,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
               // Each total worked out as the dice roll it: from the scores,
               // plus the skill's other bonus.
               skills={Object.fromEntries(
-                Object.entries(data.skills).map(([key, skill]) => [key, { ...skill, bonus: fifthEditionSkillBonus(data, key) }])
+                Object.entries(data.skills).map(([key, skill]) => [key, { ...skill, bonus: fifthEditionSkillBonus(data, key) - penalty }])
               ) as typeof data.skills}
               // Derived from the Perception bonus shown right above it rather
               // than read from the stored `passivePerception` field. Nothing
@@ -293,7 +297,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
                 name: custom.name,
                 proficient: custom.proficient === true,
                 expertise: custom.expertise === true,
-                bonus: fifthEditionCustomSkillBonus(data, custom),
+                bonus: fifthEditionCustomSkillBonus(data, custom) - penalty,
               }))}
               onRoll={onRoll ? rollTest : undefined}
             />
@@ -358,7 +362,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
           <div className="bg-ink/5 border-2 border-ink/20 rounded-lg p-4 text-center">
             <Footprints className="w-6 h-6 mx-auto mb-2 text-info-ink" />
             <div className="text-xs text-ink-muted mb-1">Speed</div>
-            <div className="text-2xl font-bold text-ink">{data.speed} ft</div>
+            <div className="text-2xl font-bold text-ink">{Math.max(0, data.speed - 5 * fatigue)} ft</div>
           </div>
         )}
         {data.hp && (
@@ -376,7 +380,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
       </div>
 
       {/* Hit Dice & Rest Recovery Engine */}
-      {data.hitDice && data.hitDice.length > 0 && (
+      {(onRest || (data.hitDice && data.hitDice.length > 0)) && (
         <div className="bg-ink/5 border border-ink/10 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-lg font-semibold text-ink">Hit Dice &amp; Resting</h3>
@@ -384,6 +388,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
               <div className="flex gap-2">
                 <button
                   type="button"
+                  title="Recharge short-rest items and Pact Magic. Spend hit dice below to roll healing."
                   onClick={() => onRest('short')}
                   className="px-2.5 py-1 text-xs bg-brand/10 hover:bg-brand/20 text-brand-ink rounded font-medium border border-brand/30 transition-colors"
                 >
@@ -400,7 +405,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
             )}
           </div>
           <div className="flex flex-wrap gap-3">
-            {data.hitDice!.map((hd, idx) => {
+            {(data.hitDice ?? []).map((hd, idx) => {
               // `total` is the pool ("5d10"), so spending rolls one die plus
               // Constitution — never the stored string, which would roll all
               // five. A pool with nothing left, or a total that is not a die,
@@ -506,7 +511,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
             </span>
           </div>
           <ul className="space-y-0.5">
-            {exhaustionEffects(data.exhaustionLevel).map((effect, idx) => (
+            {exhaustionEffects(data.exhaustionLevel, data.rulesetVersion).map((effect, idx) => (
               <li key={idx} className="flex items-start space-x-2 text-ink-secondary">
                 <span className="text-danger-ink">•</span>
                 <span>
@@ -524,7 +529,7 @@ export const FifthEditionCharacterView: React.FC<FifthEditionCharacterViewProps>
         <div>
           <h3 className="text-lg font-semibold text-ink mb-3">Attacks & Weapons</h3>
           <AttacksList
-            attacks={data.attacks}
+            attacks={penalty ? data.attacks.map(attack => ({ ...attack, attackBonus: (attack.attackBonus ?? 0) - penalty })) : data.attacks}
             onRollAttack={onRoll ? rollTest : undefined}
             onRollDamage={onRoll ? handleRoll : undefined}
           />

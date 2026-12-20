@@ -191,3 +191,30 @@ export function flattenProficiencyGroups(groups: ProficiencyGroups): string[] {
     ...split(groups.languages),
   ].slice(0, SHEET_LIST_MAX);
 }
+
+/** Add preset grants to the editable boxes without reclassifying a player's
+ * existing text. The flat copy is for older sheet readers. */
+export function grantedProficiencies(
+  sheet: unknown,
+  grants: Partial<Record<keyof ProficiencyGroups, readonly string[]>>,
+  extras: readonly string[] = [],
+) {
+  const groups = readProficiencyGroups(sheet);
+  const seen = new Set(flattenProficiencyGroups(groups).map(value => value.toLowerCase()));
+  const append = (group: keyof ProficiencyGroups, value: string) => {
+    const text = value.trim();
+    if (!text || seen.has(text.toLowerCase())) return;
+    groups[group] = groups[group] ? groups[group] + ', ' + text : text;
+    seen.add(text.toLowerCase());
+  };
+  for (const group of ['armor', 'weapons', 'tools', 'languages'] as const) {
+    grants[group]?.forEach(value => append(group, value));
+  }
+  for (const text of extras) {
+    const group = categorizeProficiencyList([text]);
+    for (const key of ['armor', 'weapons', 'tools', 'languages'] as const) {
+      if (group[key]) append(key, text);
+    }
+  }
+  return { proficiencies: groups, proficienciesAndLanguages: flattenProficiencyGroups(groups) };
+}

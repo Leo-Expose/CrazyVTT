@@ -105,3 +105,11 @@ describe.each([
     expect(result.success ? [] : result.error.issues).toEqual([]);
   });
 });
+
+it('keeps shop prices through an unrelated fifth-edition sheet save', () => {
+  const sheet = JSON.parse(fs.readFileSync(path.join(dir, '5e.json'), 'utf8'));
+  for (const price of [2, { gp: 2, custom: { tokens: 3 } }, { amount: 4, currency: 'SP' }]) {
+    const saved = fifthEditionCharacterDataSchema.parse({ ...sheet, inventory: [{ id: 'rope', name: 'Rope', price }] });
+    expect(saved.inventory?.[0]).toMatchObject({ id: 'rope', price });
+  }
+});

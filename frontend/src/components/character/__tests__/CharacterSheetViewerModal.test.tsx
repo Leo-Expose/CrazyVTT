@@ -9,6 +9,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import type { Character, CampaignMembership } from '@/types';
 import CharacterSheetViewerModal from '../CharacterSheetViewerModal';
 
+const emitCharacterRest = vi.fn();
 const rollDice = vi.fn().mockResolvedValue({ ok: true, id: 'r' });
 
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: () => undefined }) }));
@@ -16,14 +17,17 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'dm', platformRole: 'USER' } }),
 }));
 vi.mock('@/contexts/WebSocketContext', () => ({
-  useOptionalWebSocket: () => ({ socket: { rollDice, emitHitDiceSpend: vi.fn(), on: vi.fn(), off: vi.fn() } }),
+  useOptionalWebSocket: () => ({ socket: { rollDice, emitCharacterRest, emitHitDiceSpend: vi.fn(), on: vi.fn(), off: vi.fn() } }),
 }));
 vi.mock('@/services/api', () => ({
   api: { getUser: vi.fn().mockResolvedValue({ user: { displayName: 'Owner' } }) },
 }));
 vi.mock('../../character-sheets/fifth-edition/FifthEditionCharacterView', () => ({
-  FifthEditionCharacterView: ({ onRoll }: { onRoll?: (expression: string, purpose: string) => void }) => (
-    <button type="button" onClick={() => onRoll?.('1d20+3', 'Stealth')}>Stealth</button>
+  FifthEditionCharacterView: ({ onRoll, onRest }: { onRest?: (kind: 'long') => void; onRoll?: (expression: string, purpose: string) => void }) => (
+    <>
+      {onRest && <button type="button" onClick={() => onRest('long')}>Long Rest</button>}
+      <button type="button" onClick={() => onRoll?.('1d20+3', 'Stealth')}>Stealth</button>
+    </>
   ),
 }));
 
@@ -54,4 +58,10 @@ describe('CharacterSheetViewerModal rolls', () => {
     fireEvent.click(screen.getByText('Stealth'));
     expect(rollDice).toHaveBeenCalledWith(expect.objectContaining({ characterName: 'Unknown creature' }));
   });
+});
+
+it('sends a rest from the GM viewer for the selected character', () => {
+  render(<CharacterSheetViewerModal character={character} campaignId="camp-1" membership={membership} onClose={() => {}} />);
+  fireEvent.click(screen.getByText('Long Rest'));
+  expect(emitCharacterRest).toHaveBeenCalledWith({ characterId: 'char-1', restType: 'long' });
 });

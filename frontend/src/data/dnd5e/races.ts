@@ -3,6 +3,7 @@
  * Complete PHB races with ability score increases, features, and traits
  */
 
+import { grantedProficiencies } from '@/utils/proficiencies';
 import type { FifthEditionCharacterData, FifthEditionStats } from '@/types/game-systems';
 
 export interface RaceFeature {
@@ -565,11 +566,12 @@ export const DND5E_RACES: RaceData[] = [
 
 /** Get a race by ID (including subraces) */
 export function getRaceById(id: string): RaceData | undefined {
+  const key = id.trim().toLowerCase();
   for (const race of DND5E_RACES) {
-    if (race.id === id) return race;
+    if (race.id === key || race.name.toLowerCase() === key) return race;
     if (race.subraces) {
       for (const subrace of race.subraces) {
-        if (subrace.id === id) return subrace;
+        if (subrace.id === key || subrace.name.toLowerCase() === key) return subrace;
       }
     }
   }
@@ -592,8 +594,9 @@ export function getAllRacesFlat(): RaceData[] {
 export function applyRaceToSheet(sheet: FifthEditionCharacterData, race: RaceData): Partial<FifthEditionCharacterData> {
   const updates: Partial<FifthEditionCharacterData> = {};
 
-  // Apply ability score increases
-  if (race.abilityScoreIncrease) {
+  // Only apply classic creation bonuses to an unassigned sheet. Existing
+  // scores may already include the old race, and 2024 uses the background.
+  if (!sheet.race && sheet.rulesetVersion !== '2024' && race.abilityScoreIncrease) {
     updates.stats = { ...sheet.stats };
     for (const [ability, increase] of Object.entries(race.abilityScoreIncrease)) {
       const key = ability as keyof FifthEditionCharacterData['stats'];
@@ -613,21 +616,12 @@ export function applyRaceToSheet(sheet: FifthEditionCharacterData, race: RaceDat
     updates.speed = race.speed;
   }
 
-  // Apply languages
-  if (race.languages && race.languages.length > 0) {
-    const existing = sheet.proficienciesAndLanguages || [];
-    const newLangs = race.languages.filter(l => !existing.includes(l));
-    if (newLangs.length > 0) {
-      updates.proficienciesAndLanguages = [...existing, ...newLangs];
-    }
-  }
-
   // Apply features
   if (race.features && race.features.length > 0) {
     let featureData = sheet.featuresAndTraits || [];
     for (const feature of race.features) {
       if (feature.effect) {
-        const effect = feature.effect(sheet);
+        const effect = feature.effect({ ...sheet, ...updates });
         Object.assign(updates, effect);
       }
       // Add feature to list
@@ -643,5 +637,6 @@ export function applyRaceToSheet(sheet: FifthEditionCharacterData, race: RaceDat
     }
   }
 
+  Object.assign(updates, grantedProficiencies(sheet, { languages: race.languages }, updates.proficienciesAndLanguages));
   return updates;
 }

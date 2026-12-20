@@ -2,17 +2,16 @@
 // Corridor Tool - Click start, click end to auto-place corridor tiles
 // ============================================
 
+import type { PaintTiles } from './useMapLayers';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { useGameStore } from '@/stores/gameStore';
 import { WallSegment, WallType } from '@/types/walls';
 import { gridWallToMap } from './wallGeometry';
-import { api } from '@/services/api';
 import { randomId } from '@/utils/uuid';
 import { useToast } from '@/contexts/ToastContext';
 import Button from '@/components/ui/Button';
 
 interface CorridorToolProps {
-  mapId: string;
+  addWalls: (segments: WallSegment[]) => Promise<void>;
   isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
@@ -23,7 +22,6 @@ interface CorridorToolProps {
   screenToGrid: (x: number, y: number) => { x: number; y: number };
   gridToScreen: (x: number, y: number) => { x: number; y: number };
   wallSegments: WallSegment[];
-  setWallSegments: (segments: WallSegment[]) => void;
   layers: Array<{
     id: string;
     name: string;
@@ -33,15 +31,7 @@ interface CorridorToolProps {
     locked: boolean;
     data: { tiles?: Array<{ tileId?: string; assetId?: string; [key: string]: unknown }> };
   }>;
-  setLayers: (layers: Array<{
-    id: string;
-    name: string;
-    type: string;
-    order: number;
-    visible: boolean;
-    locked: boolean;
-    data: Record<string, unknown>;
-  }>) => void;
+  paintTiles: PaintTiles;
   snapToGrid: boolean;
   corridorWidth: number;
 }
@@ -52,7 +42,7 @@ interface CorridorTile {
 }
 
 export default function CorridorTool({
-  mapId,
+  addWalls,
   isGM,
   active,
   onDeactivate,
@@ -63,9 +53,8 @@ export default function CorridorTool({
   screenToGrid,
   gridToScreen,
   wallSegments,
-  setWallSegments,
   layers,
-  setLayers,
+  paintTiles,
   snapToGrid: initialSnapToGrid,
   corridorWidth = 2,
 }: CorridorToolProps) {
@@ -238,53 +227,25 @@ export default function CorridorTool({
 
     // Persist wall endpoints in map pixels, alongside the existing walls.
     const mapWalls = newWalls.map((wall) => gridWallToMap(wall, gridSize));
-    const updatedWalls = [...wallSegments, ...mapWalls];
-    setWallSegments(updatedWalls);
 
     // Update floor layer
     if (floorTile && terrainLayer) {
-      const currentTiles = (terrainLayer.data.tiles || []) as Array<{ tileId?: string; x?: number; y?: number; rotation?: number; flipH?: boolean; flipV?: boolean }>;
-      const newTiles = [...currentTiles];
-
-      for (const ft of newFloorTiles) {
-        const existingIndex = newTiles.findIndex(t => t.x === ft.x && t.y === ft.y);
-        const newTile = { tileId: ft.tileId, x: ft.x, y: ft.y, rotation: 0, flipH: false, flipV: false };
-        if (existingIndex >= 0) {
-          newTiles[existingIndex] = newTile;
-        } else {
-          newTiles.push(newTile);
-        }
-      }
-
-      const layerIndex = layers.findIndex(l => l.id === terrainLayer.id);
-      if (layerIndex >= 0) {
-        const updatedLayers = [...layers];
-        updatedLayers[layerIndex] = {
-          ...updatedLayers[layerIndex],
-          data: { ...updatedLayers[layerIndex].data, tiles: newTiles }
-        };
-        setLayers(updatedLayers);
-
-        try {
-          await api.put(`/api/campaigns/${useGameStore.getState().campaignId}/maps/${mapId}/layers/${terrainLayer.id}`, {
-            data: { tiles: newTiles }
-          });
-        } catch {
-          console.error('Failed to update floor tiles');
-        }
+      try {
+        await paintTiles(terrainLayer.id, newFloorTiles.map(tile => ({
+          ...tile, rotation: 0, flipH: false, flipV: false,
+        })));
+      } catch {
+        showToast('Failed to update floor tiles', 'error');
+        return;
       }
     }
 
-    // Send walls to server
-    if (newWalls.length > 0) {
+    if (mapWalls.length) {
       try {
-        await api.put(`/api/campaigns/${useGameStore.getState().campaignId}/maps/${mapId}/walls`, {
-          segments: updatedWalls
-        });
-      } catch {
-        console.error('Failed to create corridor walls');
-        showToast('Failed to create corridor walls', 'error');
-        setWallSegments(wallSegments);
+        await addWalls(mapWalls);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Failed to create corridor walls', 'error');
+        return;
       }
     }
 
@@ -295,7 +256,7 @@ export default function CorridorTool({
     setStartPoint(null);
     setCurrentPoint(null);
     setPathPoints([]);
-  }, [startPoint, pathPoints, width, floorTile, wallType, autoWalls, autoCorners, wallSegments, layers, terrainLayer, gridSize, mapId, setWallSegments, setLayers, expandPath, findCorners, showToast]);
+  }, [startPoint, pathPoints, width, floorTile, wallType, autoWalls, autoCorners, terrainLayer, gridSize, addWalls, paintTiles, expandPath, findCorners, showToast]);
 
   // Handle click to place points
   const handleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {

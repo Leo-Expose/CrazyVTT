@@ -19,6 +19,21 @@ import type { WallSegment } from '@/types/walls';
 const wall = (id: string, x = 0): WallSegment => ({ id, x1: x, y1: 0, x2: x + 50, y2: 0, type: 'wall' });
 
 describe('useWallHistory', () => {
+  it.each([true, false])('undo removes just the new room with early echo %s', early => {
+    const { result } = renderHook(() => useWallHistory([wall('old')]));
+    const stored = [wall('old'), wall('other'), wall('room')];
+    act(() => {
+      result.current.carry(() => early ? stored : stored.slice(0, 2));
+      result.current.recordBatch([wall('room')]);
+      if (!early) result.current.carry(() => stored);
+    });
+    expect(result.current.walls).toEqual(stored);
+    act(() => { result.current.undo(); });
+    expect(result.current.walls).toEqual(stored.slice(0, 2));
+    act(() => { result.current.redo(); });
+    expect(result.current.walls).toEqual(stored);
+  });
+
   it('has nothing to undo or redo after a reset, as after a map switch', () => {
     const { result } = renderHook(() => useWallHistory([]));
     act(() => { result.current.replace([wall('a1')]); });

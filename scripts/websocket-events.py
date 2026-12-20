@@ -332,6 +332,8 @@ def collect():
             spans, blocks = handler_body(code, m)
             # Comments blanked, so a gate that is commented out is not counted.
             body = ''.join(plain[start:end] for start, end in spans)
+            # Character edits capture the actor before the first asynchronous read.
+            captured_actor = 'const { role, userId } = socket' in body
             inbound.setdefault(name, {
                 'gm': any(gm_only(code, plain, start, end) for start, end in blocks),
                 # The shared predicates in services/permissions.ts, which is
@@ -339,8 +341,10 @@ def collect():
                 'controls': 'canControlToken(' in body,
                 'players': 'canRollDice(' in body,
                 'doors': 'canToggleDoor(' in body,
-                'owner': 'character.userId !== socket.userId' in body,
-                'spectator': "socket.role === 'SPECTATOR'" in body,
+                'owner': 'character.userId !== socket.userId' in body or (
+                    captured_actor and "character.userId !== userId && role !== 'GM'" in body),
+                'spectator': "socket.role === 'SPECTATOR'" in body or (
+                    captured_actor and "if (role === 'SPECTATOR')" in body),
                 'paused': 'canMoveTokensNow(' in body,
                 # Drawing on a map (utils/drawingRules.ts): adding or
                 # previewing a drawing, and erasing one.

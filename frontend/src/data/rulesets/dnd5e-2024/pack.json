@@ -43,7 +43,7 @@
     {
       "id": "exhaustion",
       "name": "Exhaustion (2024)",
-      "description": "Levels 1-10: Each level subtracts 2 from D20 Tests and subtracts 5 feet from speed. Death occurs at level 10.",
+      "description": "Levels 1-6: Each level subtracts 2 from D20 Tests and subtracts 5 feet from speed. Death occurs at level 6.",
       "effects": [
         "d20_penalty"
       ]

@@ -5,6 +5,7 @@
 
 import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { characterInCampaign } from '../utils/characterCampaign';
 import { CurrencyError } from '../services/inventory/currency';
 import { patchSchema } from '../validators/patchSchema';
 import { GameSystem } from '../game-systems';
@@ -75,7 +76,7 @@ async function authorizeInventory(req: AuthenticatedRequest, res: Response, next
     const route: string = req.route.path;
     const { campaignId, characterId, containerId, slotId } = req.params;
     const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
-    if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
+    if (!character || !await characterInCampaign(character, campaignId!)) return res.status(404).json({ error: 'Character not found' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       (req.campaignMembership?.role === 'SPECTATOR' || (req.campaignMembership?.role !== 'GM' && character.userId !== req.session.userId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You cannot modify this character' });
@@ -146,7 +147,7 @@ async function requireDistribution(req: AuthenticatedRequest, res: Response, nex
       const characterId = req.body?.characterId;
       if (typeof characterId === 'string') {
         const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
-        if (!character || character.campaignId !== req.params.campaignId) return res.status(404).json({ error: 'Character not found' });
+        if (!character || !await characterInCampaign(character, req.params.campaignId!)) return res.status(404).json({ error: 'Character not found' });
         if (role !== 'GM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
       }
     }
@@ -300,7 +301,8 @@ function handleZodError(error: unknown, res: Response): boolean {
   return false;
 }
 
-type InventoryItem = Prisma.JsonObject & { id: string };
+// Older sheets have named items without IDs. Keep them intact on unrelated edits.
+type InventoryItem = Prisma.JsonObject & { id?: string };
 
 function characterInventory(value: Prisma.JsonValue): { data: Prisma.JsonObject; items: InventoryItem[] } {
   const data = value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -308,7 +310,8 @@ function characterInventory(value: Prisma.JsonValue): { data: Prisma.JsonObject;
     : {};
   const items = Array.isArray(data.inventory)
     ? data.inventory.filter((item): item is InventoryItem =>
-      item !== null && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string'
+      item !== null && typeof item === 'object' && !Array.isArray(item) &&
+      (typeof item.id === 'string' || (item.id == null && typeof item.name === 'string'))
     )
     : [];
   return { data, items };
@@ -1011,6 +1014,9 @@ router.post('/:campaignId/loot/:distributionId/complete', campaignGM, requireDis
     });
     return res.json(distribution);
   } catch (error) {
+    if (error instanceof Error && error.message === 'Loot recipient or GM is no longer eligible') {
+      return res.status(409).json({ error: error.message });
+    }
     console.error('Complete distribution error:', error);
     return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to complete distribution' });
   }

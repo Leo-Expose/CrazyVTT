@@ -17,6 +17,7 @@ export interface WallHistoryResult {
   walls: WallSegment[];
   /** Replace current walls and push to history (clears redo stack). */
   push: (next: WallSegment[]) => void;
+  recordBatch: (added: WallSegment[]) => void;
   /** Restore walls directly (e.g. from server sync) without pushing to history. */
   replace: (next: WallSegment[]) => void;
   /**
@@ -102,6 +103,22 @@ export function useWallHistory(initial: WallSegment[]): WallHistoryResult {
     });
   }, []);
 
+  // An HTTP batch can arrive before or after its socket echo. Record only
+  // the accepted additions as undoable, keeping concurrent edits in place.
+  const recordBatch = useCallback((added: WallSegment[]) => {
+    if (!added.length) return;
+    const ids = new Set(added.map(w => w.id));
+    setWs(prev => {
+      const current = prev.stack[prev.idx];
+      const held = new Set(current.map(w => w.id));
+      const next = [...current, ...added.filter(w => !held.has(w.id))];
+      const stack = prev.stack.slice(0, prev.idx + 1).map(entry => entry.filter(w => !ids.has(w.id)));
+      stack.push(next);
+      if (stack.length > MAX_HISTORY) stack.shift();
+      return { stack, idx: stack.length - 1 };
+    });
+  }, []);
+
   // Replace current entry without pushing — used for external sync (e.g. server broadcast).
   const replace = useCallback((next: WallSegment[]) => {
     setWs(prev => {
@@ -149,6 +166,7 @@ export function useWallHistory(initial: WallSegment[]): WallHistoryResult {
   return {
     walls: ws.stack[ws.idx] ?? initial,
     push,
+    recordBatch,
     replace,
     reset,
     carry,

@@ -24,7 +24,13 @@ if [[ -z "$BACKUP_FILE" ]]; then
   echo "Usage: $0 <backup-file.sql.gz>"
   echo ""
   echo "Available backups:"
-  ls -lh "${BACKUP_DIR:-./backups}"/cozyvtt_*.sql.gz 2>/dev/null || echo "  (none found in ./backups/)"
+  shopt -s nullglob
+  backups=("${BACKUP_DIR:-./backups}"/{crazyvtt,cozyvtt}_*.sql.gz)
+  if (( ${#backups[@]} )); then
+    ls -lh -- "${backups[@]}"
+  else
+    echo "  (none found in ${BACKUP_DIR:-./backups})"
+  fi
   exit 1
 fi
 

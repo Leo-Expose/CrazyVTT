@@ -33,6 +33,20 @@ describeOnPosix('backup.sh', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('lists current and legacy dumps without attempting a restore', async () => {
+    await fs.mkdir(backups);
+    const list = () => spawnSync('bash', [path.join(path.dirname(SCRIPT), 'restore.sh')], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, BACKUP_DIR: backups },
+    }).stdout;
+    expect(list()).toContain('none found');
+    await fs.writeFile(path.join(backups, 'crazyvtt_current.sql.gz'), '');
+    expect(list()).toContain('crazyvtt_current.sql.gz');
+    expect(list()).not.toContain('none found');
+    await fs.writeFile(path.join(backups, 'cozyvtt_legacy.sql.gz'), '');
+    expect(list()).toContain('cozyvtt_legacy.sql.gz');
+    expect(list()).toContain('crazyvtt_current.sql.gz');
+  });
+
   const run = () =>
     spawnSync('bash', [SCRIPT], {
       cwd: root,

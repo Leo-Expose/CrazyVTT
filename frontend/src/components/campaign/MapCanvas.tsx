@@ -29,7 +29,6 @@ import type {
   VibeUpdatedBroadcast,
   Character,
   MapPingedBroadcast,
-  MapLayer,
 } from '@/types';
 import { MovementMode, OverrideTargetType, TokenLayer } from '@/types';
 import type { WallSegment, FogState, LightSource } from '@/types/walls';
@@ -76,6 +75,7 @@ import { useDoorTool } from './map/tools/useDoorTool';
 import { useWallTool } from './map/tools/useWallTool';
 import { useDrawTool, DEFAULT_DRAW_SETTINGS, type DrawSettings, type DrawToolKind } from './map/tools/useDrawTool';
 import type { MapTool, PointerAt } from './map/tools/types';
+import { useMapLayers } from './map/useMapLayers';
 import TileStampTool from './map/TileStampTool';
 import RoomTool from './map/RoomTool';
 import CorridorTool from './map/CorridorTool';
@@ -342,26 +342,8 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
   // Fade-in transition state for spirit layer toggle
   const [spiritLayerOpacity, setSpiritLayerOpacity] = useState(1);
 
-  // Map Layers state
-  const [mapLayers, setMapLayers] = useState<MapLayer[]>([]);
-  const layerMapId = currentMap?.id;
-  const layerCampaignId = campaign?.id;
-
-  // Context providers can return a new object on each render. Loading layers
-  // must only follow map identity or a completed response can trigger another request.
-  useEffect(() => {
-    setMapLayers([]);
-    if (!layerMapId || !layerCampaignId) return;
-    let cancelled = false;
-    api.get<{ layers: MapLayer[] }>(`/api/campaigns/${layerCampaignId}/maps/${layerMapId}/layers`)
-      .then(res => {
-        if (!cancelled && res?.data?.layers) setMapLayers(res.data.layers);
-      })
-      .catch(() => {
-        // The base map can still be used while its extra layers are unavailable.
-      });
-    return () => { cancelled = true; };
-  }, [layerMapId, layerCampaignId]);
+  const { layers: mapLayers, loading: layersLoading, failed: layersFailed, refresh: refreshLayers, paintTiles } =
+    useMapLayers(campaign?.id, currentMap?.id);
 
   // Token state
   // Token pictures by token id, as they load (map/useTokenImages.ts).
@@ -520,9 +502,17 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
   });
 
   // Walls & Fog of War state — wall segments use undo/redo history hook
-  const { walls: wallSegments, push: pushWallHistory, replace: replaceWallHistory, reset: resetWallHistory, carry: carryWallHistory, undo: undoWalls, redo: redoWalls, index: wallHistoryIndex, stepBack: stepWallHistoryBack, canUndo: canUndoWalls, canRedo: canRedoWalls } = useWallHistory([]);
-  // Every wall and light edit this page sends carries an id, so the server's
-  // echo of it can be told from anyone else's change (map/ownEdits.ts).
+  const { walls: wallSegments, push: pushWallHistory, recordBatch, replace: replaceWallHistory, reset: resetWallHistory, carry: carryWallHistory, undo: undoWalls, redo: redoWalls, index: wallHistoryIndex, stepBack: stepWallHistoryBack, canUndo: canUndoWalls, canRedo: canRedoWalls } = useWallHistory([]);
+  const visibleMap = useRef(currentMap?.id);
+  useLayoutEffect(() => { visibleMap.current = currentMap?.id; }, [currentMap?.id]);
+  const addToolWalls = useCallback(async (segments: WallSegment[]) => {
+    if (!campaign?.id || !currentMap?.id) throw new Error('No active map');
+    const { added, skipped } = await api.addWalls(campaign.id, currentMap.id, segments);
+    if (visibleMap.current === currentMap.id) recordBatch(added);
+    if (skipped.length) throw new Error('Only ' + added.length + ' of ' + segments.length + ' walls added. ' + skipped[0].reason);
+  }, [campaign?.id, currentMap?.id, recordBatch]);
+
+  // Socket edits carry an id to distinguish this page's echo from other changes.
   const [ownEdits] = useState(() => createOwnEdits());
   const [fogState, setFogState] = useState<FogState | null>(null);
   // Player view: list of revealed fog cell indices (derived from server fog:cells event).
@@ -5039,6 +5029,7 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
           {/* Tile Stamp Tool */}
           <div className="border-t border-border pt-3">
             <TileStampTool
+              key={currentMap.id}
               mapId={currentMap.id}
               isGM={isGM}
               active={gmTool?.kind === 'tile'}
@@ -5050,14 +5041,14 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
               screenToGrid={toolScreenToGrid}
               gridToScreen={toolGridToScreen}
               layers={mapLayers}
-              setLayers={(layers) => setMapLayers(layers as unknown as MapLayer[])}
+              paintTiles={paintTiles}
               snapToGrid={snapToGrid}
             />
           </div>
           {/* Room Tool */}
           <div className="border-t border-border pt-3">
             <RoomTool
-              mapId={currentMap.id}
+              addWalls={addToolWalls}
               isGM={isGM}
               active={gmTool?.kind === 'room'}
               onDeactivate={() => setRoomMode()}
@@ -5068,9 +5059,8 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
               screenToGrid={toolScreenToGrid}
               gridToScreen={toolGridToScreen}
               wallSegments={wallSegments}
-              setWallSegments={pushWallHistory}
               layers={mapLayers}
-              setLayers={(layers) => setMapLayers(layers as unknown as MapLayer[])}
+              paintTiles={paintTiles}
               snapToGrid={snapToGrid}
               defaultWallThickness={1}
               defaultDoorWidth={1}
@@ -5079,7 +5069,7 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
           {/* Corridor Tool */}
           <div className="border-t border-border pt-3">
             <CorridorTool
-              mapId={currentMap.id}
+              addWalls={addToolWalls}
               isGM={isGM}
               active={gmTool?.kind === 'corridor'}
               onDeactivate={() => setCorridorMode()}
@@ -5090,9 +5080,8 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
               screenToGrid={toolScreenToGrid}
               gridToScreen={toolGridToScreen}
               wallSegments={wallSegments}
-              setWallSegments={pushWallHistory}
               layers={mapLayers}
-              setLayers={(layers) => setMapLayers(layers as unknown as MapLayer[])}
+              paintTiles={paintTiles}
               snapToGrid={snapToGrid}
               corridorWidth={2}
             />
@@ -5100,6 +5089,11 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
           {/* Layer Panel */}
           {showLayerPanel && <div className="border-t border-border pt-3">
             <LayerPanel
+              key={currentMap.id}
+              layers={mapLayers}
+              loading={layersLoading}
+              failed={layersFailed}
+              refresh={refreshLayers}
               mapId={currentMap.id}
               isGM={isGM}
               onClose={() => setShowLayerPanel(false)}

@@ -16560,7 +16560,12 @@ paths:
     put:
       tags: [Map editing]
       summary: Update a map layer
-      description: Requires the campaign DM role.
+      description: |
+        Requires the campaign DM role. For a terrain, structure or furniture layer,
+        send tileChanges to update individual cells without replacing concurrent
+        edits to other cells. Each of the 1 to 10000 entries contains tileId, x
+        and y, with optional rotation (0, 90, 180 or 270), flipH and flipV.
+        The existing full-layer data format is still accepted.
       responses:
         '200': { description: Success }
         '401': { $ref: '#/components/responses/Unauthorized' }

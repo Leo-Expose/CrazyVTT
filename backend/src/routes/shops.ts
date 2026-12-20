@@ -19,6 +19,7 @@ import {
 } from '../validators/shops';
 import { getSocketInstance } from '../websocket/utils';
 import { jsonOrNull, toJson } from '../utils/prisma-json';
+import { characterInCampaign } from '../utils/characterCampaign';
 import { shopTransactionLimiter } from '../middleware/phaseFeatureLimiters';
 
 const router = Router();
@@ -42,7 +43,7 @@ async function requireShopAccess(req: AuthenticatedRequest, res: Response, next:
       const characterId = typeof body.characterId === 'string' ? body.characterId : req.campaignMembership?.characterIds[0];
       if (characterId) {
         const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
-        if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
+        if (!character || !(await characterInCampaign(character, campaignId))) return res.status(404).json({ error: 'Character not found' });
         if (role !== 'GM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
         if (body.currencyContainerId != null && (typeof body.currencyContainerId !== 'string' ||
           !await prisma.currencyContainer.findFirst({ where: { id: body.currencyContainerId, characterId }, select: { id: true } }))) {

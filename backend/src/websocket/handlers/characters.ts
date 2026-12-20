@@ -12,6 +12,7 @@ import type { Character, Prisma } from '@prisma/client';
 import { AuthenticatedSocket } from '../auth';
 import { prisma } from '../../config/database';
 import logger from '../../utils/logger';
+import { extractCharacterHp, sameCharacterHp } from '../../utils/characterHp';
 import { toJson } from '../../utils/prisma-json';
 import { systemEntry } from '../../game-systems/registry';
 import { PACKAGE_SHEET_NUMBER_MAX } from '../../utils/rules/packageSheet';
@@ -151,6 +152,7 @@ function takeTemporaryHp(rules: SystemRules, stored: unknown, temporary: number)
  * `notYours` to a player on someone else's character, and the answer is null.
  */
 async function characterToChange(socket: AuthenticatedSocket, campaignId: string, characterId: string, notYours: string): Promise<Character | null> {
+  const { role, userId } = socket;
   const character = await prisma.character.findUnique({ where: { id: characterId } });
   if (!character) {
     socket.emit('error', { message: 'Character not found' });
@@ -163,11 +165,11 @@ async function characterToChange(socket: AuthenticatedSocket, campaignId: string
   // A spectator is watching, not playing: not even a character they own,
   // since a token bound to it follows the sheet on every screen. The GM
   // can still cover for them.
-  if (socket.role === 'SPECTATOR') {
+  if (role === 'SPECTATOR') {
     socket.emit('error', { message: 'Spectators cannot change a character' });
     return null;
   }
-  if (character.userId !== socket.userId && socket.role !== 'GM') {
+  if (character.userId !== userId && role !== 'GM') {
     socket.emit('error', { message: notYours });
     return null;
   }
@@ -187,18 +189,88 @@ async function characterToChange(socket: AuthenticatedSocket, campaignId: string
  * its package converted it to a Flexible sheet, which the change would
  * otherwise write a package's key into. Null when the character is gone.
  */
-async function lockedOnSystem(tx: Prisma.TransactionClient, character: Character): Promise<{ data: Prisma.JsonValue } | null> {
+async function lockedOnSystem(tx: Prisma.TransactionClient, character: Character, actorId: string): Promise<{ data: Prisma.JsonValue } | null> {
   await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${character.id} FOR UPDATE`;
-  const fresh = await tx.character.findUnique({ where: { id: character.id }, select: { data: true, gameSystem: true } });
-  if (fresh === null) return null;
+  const fresh = await tx.character.findUnique({ where: { id: character.id }, select: { data: true, gameSystem: true, userId: true, campaignId: true } });
+  if (!fresh || !fresh.campaignId || fresh.campaignId !== character.campaignId || fresh.userId !== character.userId) return null;
+  // A GM transfer, removal or reassignment can occur while the row lock is
+  // pending. Keep both memberships stable until this write commits.
+  const members = await tx.$queryRaw<{ userId: string; role: string }[]>`
+    SELECT "userId", "role" FROM "CampaignMembership"
+    WHERE "campaignId" = ${fresh.campaignId} AND "userId" IN (${actorId}, ${fresh.userId})
+    ORDER BY "userId" FOR SHARE
+  `;
+  const actor = members.find(member => member.userId === actorId);
+  if (!actor || !members.some(member => member.userId === fresh.userId)) return null;
+  if (actor.role !== 'GM' && (actor.role !== 'PLAYER' || actorId !== fresh.userId)) return null;
   if (fresh.gameSystem !== character.gameSystem) throw new GameSystemChanged();
   return fresh;
 }
 
+// Older sheets store the pool size inside "5d10". An unknown or
+// contradictory size must never cost the character dice they already have.
+function poolMaximum(pool: HitDiceEntry): number | null {
+  const packed = typeof pool?.total === 'string' ? /^\s*(\d+)\s*d\s*\d+\s*$/i.exec(pool.total) : null;
+  const max = pool?.maximum ?? (packed ? Number(packed[1]) : null);
+  const left = pool?.remaining ?? 0;
+  return typeof max === 'number' && Number.isSafeInteger(max) && typeof left === 'number' && max >= left && left >= 0
+    ? max : null;
+}
+
+function restedSheet(sheet: CharacterHpData, long: boolean): CharacterHpData {
+  const result = { ...sheet };
+  if (long) {
+    if (isSheet(sheet.hp) && typeof sheet.hp.maximum === 'number') {
+      result.hp = { ...sheet.hp, current: sheet.hp.maximum, temporary: 0 };
+    }
+    if (sheet.deathSaves) result.deathSaves = { successes: 0, failures: 0 };
+    if (typeof sheet.exhaustionLevel === 'number' && sheet.exhaustionLevel > 0) result.exhaustionLevel = sheet.exhaustionLevel - 1;
+    if (Array.isArray(sheet.hitDice)) {
+      const pools: HitDiceEntry[] = sheet.hitDice;
+      const maxima = pools.map(poolMaximum);
+      const total = maxima.reduce<number>((sum, max) => sum + (max ?? 0), 0);
+      // Classic recovery is one allowance for the character, in sheet order.
+      let budget = sheet.rulesetVersion === '2024' ? total : Math.max(1, Math.floor(total / 2));
+      result.hitDice = pools.map((pool, index) => {
+        const max = maxima[index];
+        if (max == null) return pool;
+        const left = typeof pool.remaining === 'number' ? pool.remaining : 0;
+        const gain = Math.min(budget, max - left);
+        budget -= gain;
+        return gain ? { ...pool, remaining: left + gain } : pool;
+      });
+    }
+  }
+  // Pact Magic recharges on either rest. Do not refill other casters'
+  // slots on a short rest, or create slots on a cantrip-only sheet.
+  const caster = sheet.spellcasting;
+  if (isSheet(caster) && isSheet(caster.slots) &&
+      (long || /^warlock$/i.test(String(caster.class || sheet.class || '').trim()))) {
+    const slots = { ...caster.slots };
+    for (const [level, slot] of Object.entries(slots)) {
+      if (isSheet(slot) && typeof slot.total === 'number') slots[level] = { total: slot.total, expended: 0 };
+    }
+    result.spellcasting = { ...caster, slots };
+  }
+  if (Array.isArray(sheet.inventory)) {
+    result.inventory = sheet.inventory.map((item: unknown) => {
+      if (!isSheet(item) || !isSheet(item.charges)) return item;
+      const { max, recharge } = item.charges;
+      const when = typeof recharge === 'string' ? recharge.trim().toLowerCase() : '';
+      if (typeof max !== 'number' || !(when === 'short rest' || (long && when === 'long rest'))) return item;
+      return { ...item, charges: { ...item.charges, current: max } };
+    });
+  }
+  return result;
+}
+
 export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocket): void {
+  // A socket may authenticate to another table while a transaction waits.
+  // Capture the sender and destination before the first await in each handler.
   socket.on('character.hp.update', async (data: { characterId: string; delta: number }) => {
     try {
-      if (!socket.campaignId) {
+      const { campaignId, userId } = socket;
+      if (!campaignId || !userId) {
         socket.emit('error', { message: 'Not authenticated to a campaign' });
         return;
       }
@@ -209,7 +281,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
 
       const { characterId, delta } = data;
 
-      if (!characterId || typeof delta !== 'number' || !Number.isFinite(delta)) {
+      if (typeof characterId !== 'string' || !characterId || typeof delta !== 'number' || !Number.isFinite(delta)) {
         socket.emit('error', { message: 'characterId (string) and delta (number) are required' });
         return;
       }
@@ -221,14 +293,14 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       }
 
       // The character's owner, or the GM.
-      const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to update this character\'s HP');
+      const character = await characterToChange(socket, campaignId, characterId, 'You do not have permission to update this character\'s HP');
       if (!character) return;
 
       // Read and written under the row's lock, afresh. Reading before the
       // lock and writing the whole sheet back undid any save that landed in
       // between; a save arriving now waits for this one instead.
       const outcome = await prisma.$transaction(async (tx) => {
-        const fresh = await lockedOnSystem(tx, character);
+        const fresh = await lockedOnSystem(tx, character, userId);
         if (!fresh) return { error: 'Character not found' } as const;
         // A Horror d100 sheet still in the shape before 1.7.0 is converted,
         // and stored converted with its hit points changed.
@@ -249,7 +321,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       const { current, max, temp } = outcome.hp;
 
       // Broadcast updated HP to all campaign members
-      io.to(socket.campaignId!).emit('character.hp.updated', {
+      io.to(campaignId).emit('character.hp.updated', {
         characterId,
         hp: { current, max, temp },
       });
@@ -273,7 +345,8 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
    */
   socket.on('character.hp.temporary', async (data: unknown) => {
     try {
-      if (!socket.campaignId) {
+      const { campaignId, userId } = socket;
+      if (!campaignId || !userId) {
         socket.emit('error', { message: 'Not authenticated to a campaign' });
         return;
       }
@@ -287,13 +360,13 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       }
       const { characterId, temporary } = parsed.data;
 
-      const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to update this character\'s HP');
+      const character = await characterToChange(socket, campaignId, characterId, 'You do not have permission to update this character\'s HP');
       if (!character) return;
 
       // Under the row's lock and read afresh, for the reason given for hit
       // points above.
       const outcome = await prisma.$transaction(async (tx) => {
-        const fresh = await lockedOnSystem(tx, character);
+        const fresh = await lockedOnSystem(tx, character, userId);
         if (!fresh) return { error: 'Character not found' } as const;
         const entry = systemEntry(character.gameSystem);
         const taken = takeTemporaryHp(entry.rules, fresh.data, temporary);
@@ -307,7 +380,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         return;
       }
 
-      io.to(socket.campaignId).emit('character.hp.updated', { characterId, hp: outcome.hp });
+      io.to(campaignId).emit('character.hp.updated', { characterId, hp: outcome.hp });
     } catch (error) {
       if (error instanceof GameSystemChanged) {
         socket.emit('error', { message: GAME_SYSTEM_CHANGED.message });
@@ -328,7 +401,8 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
    */
   socket.on('character.hitdice.spend', async (data: { characterId: string; index: number }) => {
     try {
-      if (!socket.campaignId) {
+      const { campaignId, userId } = socket;
+      if (!campaignId || !userId) {
         socket.emit('error', { message: 'Not authenticated to a campaign' });
         return;
       }
@@ -337,13 +411,13 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
 
       const { characterId, index } = data ?? {};
 
-      if (!characterId || typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+      if (typeof characterId !== 'string' || !characterId || typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
         socket.emit('error', { message: 'characterId (string) and index (integer) are required' });
         return;
       }
 
       // As for hit points: the character's owner, or the GM.
-      const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to spend this character\'s hit dice');
+      const character = await characterToChange(socket, campaignId, characterId, 'You do not have permission to spend this character\'s hit dice');
       if (!character) return;
 
       if (!systemEntry(character.gameSystem).rules.hitDice) {
@@ -354,7 +428,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // Under the row's lock and read afresh, for the reason given for hit
       // points above.
       const outcome = await prisma.$transaction(async (tx) => {
-        const fresh = await lockedOnSystem(tx, character);
+        const fresh = await lockedOnSystem(tx, character, userId);
         if (!fresh) return { error: 'Character not found' } as const;
         const spent = spendHitDie(fresh.data, index);
         if ('error' in spent) return spent;
@@ -371,9 +445,9 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // narrow one of its own that nothing would listen to. No token art or
       // name changed, so nothing needs to repaint the map.
       // The sheet as each member may read it: the GM's Notes to the GM alone.
-      await emitCharacterUpdated(socket.campaignId, updated, {
+      await emitCharacterUpdated(campaignId, updated, {
         characterId,
-        userId: socket.userId,
+        userId,
         tokensChanged: false,
       });
 
@@ -394,7 +468,8 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
    */
   socket.on('character.rest', async (data: { characterId: string; restType: 'short' | 'long' }) => {
     try {
-      if (!socket.campaignId) {
+      const { campaignId, userId } = socket;
+      if (!campaignId || !userId) {
         socket.emit('error', { message: 'Not authenticated to a campaign' });
         return;
       }
@@ -402,14 +477,14 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       if (!withinCeiling(socket, 'character.rest')) return;
 
       const { characterId, restType } = data && typeof data === 'object' && !Array.isArray(data) ? data : { characterId: '', restType: undefined };
-      if (!characterId || (restType !== 'short' && restType !== 'long')) {
+      if (typeof characterId !== 'string' || !characterId || (restType !== 'short' && restType !== 'long')) {
         socket.emit('error', { message: 'characterId and valid restType ("short" | "long") are required' });
         return;
       }
 
       const character = await characterToChange(
         socket,
-        socket.campaignId,
+        campaignId,
         characterId,
         'You do not have permission to rest this character',
       );
@@ -421,57 +496,19 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       }
 
       const outcome = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
-        const fresh = await tx.character.findUnique({ where: { id: characterId }, select: { data: true } });
+        const fresh = await lockedOnSystem(tx, character, userId);
         if (!fresh) return { error: 'Character not found' } as const;
 
-        const sheetData = { ...(fresh.data as Record<string, unknown>) };
-
-        if (restType === 'long') {
-          // 1. Long Rest restores 100% of maximum HP and clears temporary HP
-          const rawHp = sheetData.hp && typeof sheetData.hp === 'object'
-            ? (sheetData.hp as { current?: unknown; maximum?: unknown; temporary?: unknown })
-            : null;
-          if (rawHp && typeof rawHp.maximum === 'number' && Number.isFinite(rawHp.maximum)) {
-            sheetData.hp = { ...rawHp, current: rawHp.maximum, temporary: 0 };
-          }
-
-          // 2. Clear death saves
-          sheetData.deathSaves = { successes: 0, failures: 0 };
-
-          // 3. Reset spell slots: reset expended count to 0 for all tiers
-          if (sheetData.spellcasting && typeof sheetData.spellcasting === 'object') {
-            const spellcasting = { ...(sheetData.spellcasting as Record<string, unknown>) };
-            const slots = (spellcasting.slots && typeof spellcasting.slots === 'object'
-              ? spellcasting.slots
-              : {}) as Record<string, { total?: unknown; expended?: unknown; used?: unknown }>;
-            const refreshedSlots: Record<string, { total: number; expended: number }> = {};
-            for (const [lvl, val] of Object.entries(slots)) {
-              const total = typeof val?.total === 'number' && Number.isFinite(val.total) ? Math.max(0, val.total) : 0;
-              refreshedSlots[lvl] = { total, expended: 0 };
-            }
-            spellcasting.slots = refreshedSlots;
-            sheetData.spellcasting = spellcasting;
-          }
-
-          // The 2024 rules restore all hit dice. The 2014 rules restore half, minimum one.
-          if (Array.isArray(sheetData.hitDice)) {
-            sheetData.hitDice = sheetData.hitDice.map((hd: { maximum?: unknown; remaining?: unknown; class?: string; total?: string; die?: string }) => {
-              const max = typeof hd.maximum === 'number' && Number.isFinite(hd.maximum) && hd.maximum > 0 ? hd.maximum : 1;
-              const rem = typeof hd.remaining === 'number' && Number.isFinite(hd.remaining) && hd.remaining >= 0 ? hd.remaining : 0;
-              const regained = sheetData.rulesetVersion === '2024' ? max : Math.max(1, Math.floor(max / 2));
-              return { ...hd, remaining: Math.min(max, rem + regained) };
-            });
-          }
-        }
-
-        const updated = await tx.character.update({
-          where: { id: characterId },
-          data: { data: toJson(sheetData) },
-        });
-
-        return { updated, hp: sheetData.hp };
+        if (!isSheet(fresh.data)) return { error: 'Invalid character sheet' } as const;
+        const sheetData = restedSheet(fresh.data, restType === 'long');
+        if (JSON.stringify(sheetData) === JSON.stringify(fresh.data)) return null;
+        const { rules } = systemEntry(character.gameSystem);
+        const before = extractCharacterHp(rules, fresh.data);
+        const hp = extractCharacterHp(rules, sheetData);
+        const updated = await tx.character.update({ where: { id: characterId }, data: { data: toJson(sheetData) } });
+        return { updated, hp: sameCharacterHp(before, hp) ? null : hp };
       });
+      if (!outcome) return;
 
       if ('error' in outcome) {
         socket.emit('error', { message: outcome.error });
@@ -479,14 +516,14 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       }
 
       // Broadcast character updated to table
-      await emitCharacterUpdated(socket.campaignId, outcome.updated, {
+      await emitCharacterUpdated(campaignId, outcome.updated, {
         characterId,
-        userId: socket.userId,
+        userId,
         tokensChanged: false,
       });
 
-      io.to(socket.campaignId).emit('character.hp.updated', { characterId, hp: outcome.hp });
-      logger.info('character.rest applied', { characterId, restType, userId: socket.userId });
+      if (outcome.hp) io.to(campaignId).emit('character.hp.updated', { characterId, hp: outcome.hp });
+      logger.info('character.rest applied', { characterId, restType, userId });
     } catch (error) {
       logger.error('character.rest failed', { err: error });
       socket.emit('error', { message: 'Failed to process character rest' });
@@ -498,7 +535,8 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
    */
   socket.on('character.spellslot.use', async (data: { characterId: string; level: number; delta: number }) => {
     try {
-      if (!socket.campaignId) {
+      const { campaignId, userId } = socket;
+      if (!campaignId || !userId) {
         socket.emit('error', { message: 'Not authenticated to a campaign' });
         return;
       }
@@ -509,7 +547,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         ? data
         : { characterId: '', level: NaN, delta: NaN };
       if (
-        !characterId ||
+        typeof characterId !== 'string' || !characterId ||
         typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > 9 ||
         typeof delta !== 'number' || !Number.isInteger(delta) || Math.abs(delta) > 100
       ) {
@@ -519,7 +557,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
 
       const character = await characterToChange(
         socket,
-        socket.campaignId,
+        campaignId,
         characterId,
         'You do not have permission to modify this character\'s spell slots',
       );
@@ -531,8 +569,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       }
 
       const outcome = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
-        const fresh = await tx.character.findUnique({ where: { id: characterId }, select: { data: true } });
+        const fresh = await lockedOnSystem(tx, character, userId);
         if (!fresh) return { error: 'Character not found' } as const;
 
         const sheetData = { ...(fresh.data as Record<string, unknown>) };
@@ -544,7 +581,10 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         const slots = { ...(spellcasting.slots as Record<string, { total?: unknown; expended?: unknown; used?: unknown }>) };
         const lvlKey = String(level);
         const slot = slots[lvlKey];
-        const total = typeof slot?.total === 'number' && Number.isFinite(slot.total) ? Math.max(0, slot.total) : 0;
+        if (!slot || typeof slot.total !== 'number' || slot.total <= 0) {
+          return { error: 'No spell slots at this level' } as const;
+        }
+        const total = slot.total;
         const currentExpended = typeof slot?.expended === 'number' && Number.isFinite(slot.expended)
           ? slot.expended
           : (typeof slot?.used === 'number' && Number.isFinite(slot.used) ? slot.used : 0);
@@ -567,9 +607,9 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         return;
       }
 
-      await emitCharacterUpdated(socket.campaignId, outcome.updated, {
+      await emitCharacterUpdated(campaignId, outcome.updated, {
         characterId,
-        userId: socket.userId,
+        userId,
         tokensChanged: false,
       });
 
