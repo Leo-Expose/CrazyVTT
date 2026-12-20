@@ -8,6 +8,7 @@
  */
 
 import type { SheetChrome } from './sheetChrome';
+import type { PriceOverride } from '../shop';
 import type { FeatureEntry } from '@/utils/featureEntries';
 import type { FifthEditionCustomSkill } from '@/utils/rules/fifthEdition';
 
@@ -199,6 +200,8 @@ export interface FifthEditionInventoryItem {
   magical?: boolean;
   charges?: { max: number; current: number; recharge?: string };
   value?: number | { amount: number; currency?: 'CP' | 'SP' | 'EP' | 'GP' | 'PP' };
+  /** Shop price retained for resale, independent of the displayed value. */
+  price?: number | { amount: number; currency?: string } | PriceOverride;
   valueLegacy?: number;
 }
 

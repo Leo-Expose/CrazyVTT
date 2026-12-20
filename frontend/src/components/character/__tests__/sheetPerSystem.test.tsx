@@ -32,7 +32,7 @@ vi.mock('@/hooks/queries', () => ({ useServerConfigQuery: () => ({ data: undefin
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: () => undefined }) }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'owner', platformRole: 'USER' } }) }));
 vi.mock('@/contexts/WebSocketContext', () => ({
-  useOptionalWebSocket: () => ({ socket: { rollDice: vi.fn(), emitHitDiceSpend: vi.fn(), on: vi.fn(), off: vi.fn() } }),
+  useOptionalWebSocket: () => ({ socket: { rollDice: vi.fn(), emitHitDiceSpend: vi.fn(), emitCharacterRest: vi.fn(), on: vi.fn(), off: vi.fn() } }),
 }));
 vi.mock('@/services/api', () => ({ api: {} }));
 
@@ -73,11 +73,12 @@ describe('the sheet a character is read on', () => {
     expect(last().props.onEdit).toBeTypeOf('function');
   });
 
-  it('is handed, in 5E, the roll, the roll mode and the spending of a hit die', () => {
+  it('receives the 5E roll mode, roll, rest and hit die controls', () => {
     open('FIFTH_EDITION');
-    expect(handed()).toEqual(['character', 'onEdit', 'onRoll', 'onSpendHitDie', 'rollMode']);
+    expect(handed()).toEqual(['character', 'onEdit', 'onRest', 'onRoll', 'onSpendHitDie', 'rollMode']);
     expect(last().props).toMatchObject({ rollMode: 'normal' });
     expect(last().props.onRoll).toBeTypeOf('function');
+    expect(last().props.onRest).toBeTypeOf('function');
     expect(last().props.onSpendHitDie).toBeTypeOf('function');
   });
 

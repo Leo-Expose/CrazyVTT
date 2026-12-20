@@ -4,8 +4,8 @@
  *
  * The server decides what initiative rolls, from the sheet of the character a
  * token is bound to, so the sheet's box has to reach the roll here and not
- * only the label the roll menu shows. Advantage and disadvantage together
- * cancel to one d20, so a level of exhaustion on the sheet cancels it.
+ * only the label the roll menu shows. Exhaustion cancels advantage in 2014.
+ * On a 2024 sheet it reduces the modifier and preserves advantage.
  *
  * Requires PostgreSQL at DATABASE_URL.
  */
@@ -33,6 +33,7 @@ let gmCookie: string;
 const WITH_ADVANTAGE = 'with-advantage';
 const WITHOUT_FIELD = 'without-field';
 const EXHAUSTED = 'exhausted';
+const EXHAUSTED_2024 = 'exhausted-2024';
 
 type Rolled = {
   expression: string;
@@ -64,10 +65,11 @@ beforeAll(async () => {
 
   const make = (name: string, data: Record<string, unknown>) =>
     prisma.character.create({ data: { userId: gmId, campaignId, gameSystem: 'FIFTH_EDITION', name, data: toJson(data) } });
-  const [quick, plain, tired] = await Promise.all([
+  const [quick, plain, tired, revised] = await Promise.all([
     make('Wren Quickstep', sheet({ initiativeAdvantage: true })),
     make('Odo Plainfield', sheet()),
-    make('Mags Weary', sheet({ initiativeAdvantage: true, exhaustionLevel: 1 })),
+    make('Mags Weary', sheet({ rulesetVersion: '2014', initiativeAdvantage: true, exhaustionLevel: 1 })),
+    make('Robin Weary', sheet({ rulesetVersion: '2024', initiativeAdvantage: true, exhaustionLevel: 1 })),
   ]);
 
   const base = { imageUrl: '', size: { width: 1, height: 1 }, layer: 'token', rotation: 0, conditions: [], metadata: {}, visible: true, controlledBy: null };
@@ -79,6 +81,7 @@ beforeAll(async () => {
         { ...base, id: WITH_ADVANTAGE, name: 'Wren', position: { x: 1, y: 1 }, characterId: quick.id },
         { ...base, id: WITHOUT_FIELD, name: 'Odo', position: { x: 2, y: 2 }, characterId: plain.id },
         { ...base, id: EXHAUSTED, name: 'Mags', position: { x: 3, y: 3 }, characterId: tired.id },
+        { ...base, id: EXHAUSTED_2024, name: 'Robin', position: { x: 4, y: 4 }, characterId: revised.id },
       ],
     },
   });
@@ -137,7 +140,14 @@ describe('initiative.roll and advantage on initiative', () => {
     expectOneD20PlusTwo(await rollFor(WITHOUT_FIELD));
   });
 
-  it('rolls one d20 when a level of exhaustion cancels the advantage', async () => {
+  it('rolls one d20 when 2014 exhaustion cancels advantage', async () => {
     expectOneD20PlusTwo(await rollFor(EXHAUSTED));
+  });
+
+  it('keeps advantage and reduces the initiative modifier for 2024 exhaustion', async () => {
+    const roll = await rollFor(EXHAUSTED_2024);
+    expect(roll.expression).toBe('2d20kh1+0');
+    expect(roll.breakdown.rolls[0]).toMatchObject({ type: 'dice', results: [5, 17], kept: [17] });
+    expect(roll.result).toBe(17);
   });
 });

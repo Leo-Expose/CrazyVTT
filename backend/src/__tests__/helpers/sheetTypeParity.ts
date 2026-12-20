@@ -185,7 +185,7 @@ function compare(checker: ts.TypeChecker, client: ts.Type, server: ts.Type, at: 
  * Flexible sections. Whether each side accepts the other is too weak a test
  * here: an optional field on one side only passes it. So the other members
  * must accept the same values, and the objects are compared field by field,
- * paired by the literal field they all have (`type`) when there are several.
+ * paired by a shared literal field or by unique, identical sets of field names.
  */
 function compareUnion(
   checker: ts.TypeChecker,
@@ -215,6 +215,20 @@ function compareUnion(
   }
   const key = discriminant(checker, [...clientObjects, ...serverObjects]);
   if (!key) {
+    // Older shop prices have no tag. Match an amount and a coin breakdown
+    // only when each shape has exactly one counterpart, then check every field.
+    const byFields = (members: ts.Type[]) => new Map(members.map(member => [
+      JSON.stringify(checker.getPropertiesOfType(member).map(field => field.name).sort()), member,
+    ] as const));
+    const left = byFields(clientObjects);
+    const right = byFields(serverObjects);
+    if (left.size === clientObjects.length && right.size === serverObjects.length &&
+        left.size === right.size && [...right.keys()].every(fields => left.has(fields))) {
+      for (const [fields, member] of right) {
+        compare(checker, left.get(fields)!, member, at, out, seen);
+      }
+      return;
+    }
     out.push(`${here}: a union of ${clientObjects.length} and ${serverObjects.length} objects with no shared literal field to pair them by`);
     return;
   }

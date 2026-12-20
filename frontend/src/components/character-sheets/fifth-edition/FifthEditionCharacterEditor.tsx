@@ -1551,7 +1551,7 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
           {Object.prototype.hasOwnProperty.call(DND5E_BACKGROUNDS, formData.background?.replace(/\s+/g, '_') ?? '') && (
             <button
               type="button"
-              className="mt-1 text-sm text-brand hover:underline"
+              className="mt-1 text-sm text-brand-ink hover:underline"
               onClick={() => {
                 const grants = applyBackgroundToSheet(formData as FifthEditionCharacterData, formData.background || '');
                 for (const [key, value] of Object.entries(grants)) updateField(key, value);

@@ -310,7 +310,7 @@ const inventoryItemSchema = z.object({
     z.number().nonnegative(),
     z.object({
       amount: z.number().nonnegative(),
-      currency: z.string().regex(/^(cp|sp|ep|gp|pp|nuyen|cash)$/i).optional(),
+      currency: shortText.regex(/^(cp|sp|ep|gp|pp|nuyen|cash)$/i).optional(),
     }),
     z.object({
       cp: z.number().nonnegative().optional(),
