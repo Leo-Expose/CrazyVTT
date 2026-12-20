@@ -9,6 +9,7 @@ import api from '@/services/api';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import { apiErrorMessage } from '@/utils/errors';
+import { useCampaign } from '@/contexts/CampaignContext';
 import { formatPoolCurrency } from '@/utils/currency';
 import type { PartyResourcePool, PartyResourceTransaction, PoolTransactionType } from '@/types';
 
@@ -27,14 +28,15 @@ const TRANSACTION_TYPE_LABELS: Record<PoolTransactionType, string> = {
 };
 
 const TRANSACTION_TYPE_COLORS: Record<PoolTransactionType, string> = {
-  CONTRIBUTE: 'text-moss-green',
-  WITHDRAW: 'text-warm-amber',
-  DM_ADJUST: 'text-blue-600',
+  CONTRIBUTE: 'text-brand-ink',
+  WITHDRAW: 'text-accent-ink',
+  DM_ADJUST: 'text-info-ink',
   SPEND: 'text-danger-ink',
-  LOOT_DEPOSIT: 'text-purple-600',
+  LOOT_DEPOSIT: 'text-spirit-ink',
 };
 
 export default function PartyPoolTransactionLog({ isOpen, onClose, pool }: PartyPoolTransactionLogProps) {
+  const { campaign } = useCampaign();
   const [transactions, setTransactions] = useState<PartyResourceTransaction[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,9 +89,13 @@ export default function PartyPoolTransactionLog({ isOpen, onClose, pool }: Party
       cp: tx.cp, sp: tx.sp, ep: tx.ep, gp: tx.gp, pp: tx.pp,
       nuyen: tx.nuyen, cash: tx.cash, custom: tx.custom || undefined,
     };
-    // For DM_ADJUST, we don't know direction from amounts alone
-    // We could infer from description or just show absolute
-    const formatted = formatPoolCurrency(amounts, 'DND_5E');
+    if (tx.type === 'DM_ADJUST') {
+      const { custom, ...standard } = amounts;
+      return [...Object.entries(standard), ...Object.entries(custom ?? {})]
+        .filter(([, value]) => value !== 0)
+        .map(([key, value]) => `${value > 0 ? '+' : ''}${value} ${key}`).join(', ') || '—';
+    }
+    const formatted = formatPoolCurrency(amounts, campaign?.gameSystem ?? 'DND_5E');
     return formatted.display;
   };
 

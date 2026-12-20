@@ -102,6 +102,7 @@ src/
 │   │                  campaignMember, campaignDM
 │   ├── setup.ts       The setup gate: everything but /api/setup and /health is refused
 │   │                  until setup has run; asks the database only until it hears it has
+│   ├── phaseFeatureLimiters.ts  Request limits for shop trades and loot changes
 │   ├── passwordChange.ts  Gates every route until an admin-issued password is replaced
 │   ├── adminMfa.ts        Gates an administrator without MFA past their deadline (services/adminMfaPolicy.ts);
 │   │                      re-reads the admin's role on every request
@@ -691,6 +692,248 @@ erDiagram
         datetime expire
     }
 
+    MapTile {
+        string id PK
+        string campaignId FK
+        string name
+        string assetId FK
+        string createdById FK
+    }
+    MapLayer {
+        string id PK
+        string mapId FK
+        string name
+        layertype type
+        datetime createdAt
+    }
+    CharacterDraft {
+        string id PK
+        string characterId FK
+        int version
+    }
+    CharacterChange {
+        string id PK
+        string characterId FK
+        datetime createdAt
+    }
+    CharacterLock {
+        string id PK
+        string characterId FK
+        datetime createdAt
+    }
+    CharacterConflict {
+        string id PK
+        string characterId FK
+    }
+    Rulebook {
+        string id PK
+        string campaignId FK
+        string title
+        rulebookstatus status
+        datetime createdAt
+    }
+    RulebookChunk {
+        string id PK
+        string rulebookId FK
+        chunktype contentType
+        datetime createdAt
+    }
+    RulebookActivation {
+        string id PK
+        string campaignId FK
+        string rulebookId FK
+        chunktype contentType
+    }
+    ExtractedContent {
+        string id PK
+        chunktype contentType
+        string name
+        datetime createdAt
+    }
+    CharacterAction {
+        string id PK
+        string characterId FK
+        string name
+        actiontype type
+    }
+    ActionResolution {
+        string id PK
+        string campaignId FK
+        resolutionstatus status
+        datetime createdAt
+    }
+    InventoryContainer {
+        string id PK
+        string characterId FK
+        string name
+        containertype type
+        datetime createdAt
+    }
+    CurrencyContainer {
+        string id PK
+        string characterId FK
+        string name
+        datetime createdAt
+    }
+    CurrencyTransaction {
+        string id PK
+        string characterId FK
+        transactiontype type
+        string createdById FK
+        datetime createdAt
+    }
+    LootDistribution {
+        string id PK
+        string campaignId FK
+        string name
+        lootstatus status
+        string createdById FK
+    }
+    LootAssignment {
+        string id PK
+        string distributionId FK
+        string characterId FK
+        datetime createdAt
+    }
+    PartyResourcePool {
+        string id PK
+        string campaignId FK
+        string name
+        datetime createdAt
+        string createdById FK
+    }
+    PartyResourceTransaction {
+        string id PK
+        string poolId FK
+        string characterId FK
+        pooltransactiontype type
+        string createdById FK
+    }
+    AttunementSlot {
+        string id PK
+        string characterId FK
+        string itemId
+        datetime createdAt
+    }
+    CharacterAdvancement {
+        string id PK
+        string characterId FK
+        int level
+        datetime createdAt
+    }
+    JournalFolder {
+        string id PK
+        string campaignId FK
+        string name
+        datetime createdAt
+    }
+    JournalEntry {
+        string id PK
+        string campaignId FK
+        string title
+        string folderId FK
+        string createdById FK
+    }
+    JournalImage {
+        string id PK
+        string entryId FK
+        string assetId FK
+        datetime createdAt
+    }
+    Shop {
+        string id PK
+        string campaignId FK
+        string name
+        shoptype type
+        string mapId FK
+    }
+    ShopItem {
+        string id PK
+        string shopId FK
+    }
+    ShopVisit {
+        string id PK
+        string shopId FK
+        string userId FK
+    }
+    ShopTransaction {
+        string id PK
+        string shopId FK
+        string userId FK
+        shoptransactiontype type
+        datetime createdAt
+    }
+    SpellTemplate {
+        string id PK
+        string campaignId FK
+        string name
+        string createdById FK
+        datetime createdAt
+    }
+    DMOverride {
+        string id PK
+        string campaignId FK
+    }
+    DiceDeck {
+        string id PK
+        string campaignId FK
+        string expression
+        datetime createdAt
+    }
+
+    Campaign ||--o{ MapTile : "campaign"
+    Asset ||--o{ MapTile : "asset"
+    Map ||--o{ MapLayer : "map"
+    Character ||--o| CharacterDraft : "character"
+    User ||--o{ CharacterDraft : "lastEditedBy"
+    Character ||--o{ CharacterChange : "character"
+    User ||--o{ CharacterChange : "author"
+    Character ||--o{ CharacterLock : "character"
+    User ||--o{ CharacterLock : "lockedBy"
+    Character ||--o{ CharacterConflict : "character"
+    User o|--o{ CharacterConflict : "resolvedBy"
+    Campaign ||--o{ Rulebook : "campaign"
+    User ||--o{ Rulebook : "uploadedBy"
+    Rulebook ||--o{ RulebookChunk : "rulebook"
+    Campaign ||--o{ RulebookActivation : "campaign"
+    Rulebook ||--o{ RulebookActivation : "rulebook"
+    Character ||--o{ CharacterAction : "character"
+    Campaign ||--o{ ActionResolution : "campaign"
+    User o|--o{ ActionResolution : "resolvedBy"
+    Character ||--o{ InventoryContainer : "character"
+    InventoryContainer o|--o{ InventoryContainer : "parent"
+    Character ||--o{ CurrencyContainer : "character"
+    InventoryContainer o|--o{ CurrencyContainer : "container"
+    Character ||--o{ CurrencyTransaction : "character"
+    CurrencyContainer o|--o{ CurrencyTransaction : "fromContainer"
+    Campaign ||--o{ LootDistribution : "campaign"
+    User ||--o{ LootDistribution : "createdBy"
+    LootDistribution ||--o{ LootAssignment : "distribution"
+    Character ||--o{ LootAssignment : "character"
+    Campaign ||--o{ PartyResourcePool : "campaign"
+    User ||--o{ PartyResourcePool : "createdBy"
+    PartyResourcePool ||--o{ PartyResourceTransaction : "pool"
+    Character o|--o{ PartyResourceTransaction : "character"
+    Character ||--o{ AttunementSlot : "character"
+    Character ||--o| CharacterAdvancement : "character"
+    Campaign ||--o{ JournalFolder : "campaign"
+    JournalFolder o|--o{ JournalFolder : "parent"
+    Campaign ||--o{ JournalEntry : "campaign"
+    JournalFolder o|--o{ JournalEntry : "folder"
+    JournalEntry ||--o{ JournalImage : "entry"
+    Asset ||--o{ JournalImage : "asset"
+    Campaign ||--o{ Shop : "campaign"
+    Map o|--o{ Shop : "map"
+    Shop ||--o{ ShopItem : "shop"
+    Shop ||--o{ ShopVisit : "shop"
+    User ||--o{ ShopVisit : "user"
+    Shop ||--o{ ShopTransaction : "shop"
+    User ||--o{ ShopTransaction : "user"
+    Campaign o|--o{ SpellTemplate : "campaign"
+    User o|--o{ SpellTemplate : "createdBy"
+    Campaign ||--o{ DMOverride : "campaign"
+    User ||--o{ DMOverride : "overriddenBy"
+    Campaign ||--o{ DiceDeck : "campaign"
     User ||--o{ Campaign : "owns"
     User ||--o{ CampaignMembership : "belongs to"
     Campaign ||--o{ CampaignMembership : "has"
@@ -766,10 +1009,10 @@ sequenceDiagram
     DB-->>S: User record
     S->>S: Verify the argon2id hash
     S->>DB: Create session record (session store)
-    S-->>C: Set-Cookie: crazyvtt.sid (httpOnly, sameSite=lax, Secure over HTTPS)
+    S-->>C: Set-Cookie: cozyvtt.sid (httpOnly, sameSite=lax, Secure over HTTPS)
 
     Note over C,S: Subsequent requests
-    C->>S: GET /api/campaigns (Cookie: crazyvtt.sid)
+    C->>S: GET /api/campaigns (Cookie: cozyvtt.sid)
     S->>DB: Look up session
     DB-->>S: Session + user id
     S->>S: req.session.userId names the user

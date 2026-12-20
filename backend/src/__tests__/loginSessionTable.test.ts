@@ -19,7 +19,7 @@ import { createIsolatedSchema, type IsolatedSchema } from './helpers/isolatedSch
 jest.setTimeout(60000);
 
 const BACKEND = path.resolve(__dirname, '../..');
-const PRISMA = path.join(BACKEND, 'node_modules', '.bin', process.platform === 'win32' ? 'prisma.cmd' : 'prisma');
+const PRISMA = path.join(BACKEND, 'node_modules', 'prisma', 'build', 'index.js');
 const MIGRATIONS = path.join(BACKEND, 'prisma', 'migrations');
 const MIGRATION = fs.readdirSync(MIGRATIONS).find((name) => name.endsWith('_add_login_session_table'));
 const TABLE_SQL = path.join(path.dirname(require.resolve('connect-pg-simple/package.json')), 'table.sql');
@@ -90,7 +90,7 @@ it('is laid out by db push exactly as connect-pg-simple makes it', async () => {
 
 it('is kept, with its rows, when db push runs again', async () => {
   await client.query(`INSERT INTO "${PUSHED}"."session" (sid, sess, expire) VALUES ('kept', '{}', NOW() + interval '1 hour')`);
-  execFileSync(PRISMA, ['db', 'push'], {
+  execFileSync(process.execPath, [PRISMA, 'db', 'push'], {
     cwd: BACKEND,
     env: { ...process.env, DATABASE_URL: pushed.url },
     stdio: ['ignore', 'pipe', 'pipe'],

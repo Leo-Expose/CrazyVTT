@@ -21,6 +21,7 @@ import {
   Printer,
   ArrowRightLeft,
 } from 'lucide-react';
+import { apiErrorMessage } from '@/utils/errors';
 import type { ShopItem, ShopTransaction, ShopVisit, Currency } from '../../types/shop';
 import { formatCurrency, addCurrency, compareCurrency } from '../../utils/currency';
 
@@ -33,9 +34,9 @@ interface ShopInterfaceProps {
 
 export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId, characterId, onClose }) => {
   const { showToast } = useToast();
-  const { shops, loading: shopLoading, buyItems, sellItems, getTransactions, getVisits } = useShop(campaignId);
-  const { currency, loading: currencyLoading } = useCharacter(characterId);
-  const { inventory, getInventory } = useInventory(characterId);
+  const { shops, loading: shopLoading, fetchShops, buyItems, sellItems, getTransactions, getVisits } = useShop(campaignId);
+  const { currency, loading: currencyLoading, getCurrencySummary } = useCharacter(characterId, campaignId);
+  const { inventory, getInventory } = useInventory(characterId, campaignId);
 
   const [activeTab, setActiveTab] = useState<'browse' | 'cart' | 'sell' | 'history'>('browse');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -48,6 +49,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
   const [_visits, setVisits] = useState<ShopVisit[]>([]);
   const [loadingTransactions, setLoadingTransactions] = useState(false);
   const [showReceipt, setShowReceipt] = useState<ShopTransaction | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [buyError, setBuyError] = useState<string | null>(null);
   const [sellError, setSellError] = useState<string | null>(null);
   const [itemToRemoveFromCart, setItemToRemoveFromCart] = useState<string | null>(null);
@@ -57,11 +59,16 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
   const items = useMemo(() => currentShop?.items || [], [currentShop]);
   const currencySummary = useMemo(() => currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }, [currency]);
 
-  const multiplyPrice = useCallback((price: Currency, multiplier: number): Currency => {
+  const multiplyPrice = useCallback((input: Currency | number | { amount: number; currency?: string }, multiplier: number): Currency => {
+    const price: Partial<Currency> = typeof input === 'number' ? { gp: input }
+      : 'amount' in input ? { [(input.currency ?? 'gp').toLowerCase()]: input.amount } : input;
     const result: Currency = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
     (['cp', 'sp', 'ep', 'gp', 'pp', 'nuyen', 'cash'] as const).forEach(key => {
-      result[key] = Math.round(price[key] * multiplier);
+      result[key] = Math.round((price[key] ?? 0) * multiplier);
     });
+    if (price.custom) result.custom = Object.fromEntries(
+      Object.entries(price.custom).map(([key, value]) => [key, Math.round(value * multiplier)])
+    );
     return result;
   }, []);
 
@@ -96,13 +103,13 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
       if (searchQuery && !item.itemName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
 
-      const price = (item.priceOverride || item.itemData?.price || { gp: 0 }) as Currency;
+      const price = (item.priceOverride ?? item.itemData?.price ?? item.itemData?.value ?? { gp: 0 }) as Currency;
       const gpValue = (price.gp || 0) + (price.pp || 0) * 10 + (price.sp || 0) * 0.1 + (price.cp || 0) * 0.01;
       const [min, max] = priceRange;
       if (gpValue < min || gpValue > max) return false;
 
       if (showOnlyAffordable) {
-        const totalPrice = multiplyPrice(price, currentShop?.buyModifier || 1);
+        const totalPrice = multiplyPrice(price, currentShop?.buyModifier ?? 1);
         if (!canAfford(currencySummary, totalPrice)) return false;
       }
 
@@ -191,8 +198,8 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
   const getTotalCartPrice = useCallback((): Currency => {
     let total: Currency = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
     cart.forEach(({ item, quantity }) => {
-      const price = (item.priceOverride || item.itemData?.price || { gp: 0 }) as Currency;
-      const unitPrice = multiplyPrice(price, currentShop?.buyModifier || 1);
+      const price = (item.priceOverride ?? item.itemData?.price ?? item.itemData?.value ?? { gp: 0 }) as Currency;
+      const unitPrice = multiplyPrice(price, currentShop?.buyModifier ?? 1);
       const itemTotal = multiplyPrice(unitPrice, quantity);
       total = addCurrency(total, itemTotal);
     });
@@ -203,7 +210,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
     let total: Currency = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
     sellItemsList.forEach(({ item, quantity }) => {
       const price = (item.price || item.value || { gp: 0 }) as Currency;
-      const unitPrice = multiplyPrice(price, currentShop?.sellModifier || 0.5);
+      const unitPrice = multiplyPrice(price, currentShop?.sellModifier ?? 0.5);
       const itemTotal = multiplyPrice(unitPrice, quantity);
       total = addCurrency(total, itemTotal);
     });
@@ -214,8 +221,16 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
   const sellTotal = useMemo(() => getTotalSellPrice(), [getTotalSellPrice]);
   const canAffordCart = useMemo(() => canAfford(currencySummary, cartTotal), [canAfford, currencySummary, cartTotal]);
 
+  const refreshAfterTrade = () => {
+    void loadHistory();
+    void getInventory(characterId);
+    void getCurrencySummary(characterId);
+    void fetchShops(campaignId);
+  };
+
   const handleBuy = async () => {
-    if (cart.size === 0) return;
+    if (submitting || cart.size === 0) return;
+    setSubmitting(true);
     setBuyError(null);
     try {
       const itemsToBuy = Array.from(cart.values()).map(({ item, quantity }) => ({
@@ -231,17 +246,20 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
         if (result.transaction) {
           setShowReceipt(result.transaction);
         }
-        loadHistory();
+        refreshAfterTrade();
       } else {
         setBuyError(result.error || 'Purchase failed');
       }
-    } catch {
-      setBuyError('An error occurred during purchase');
+    } catch (err) {
+      setBuyError(apiErrorMessage(err) ?? 'An error occurred during purchase');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleSell = async () => {
-    if (sellItemsList.size === 0) return;
+    if (submitting || sellItemsList.size === 0) return;
+    setSubmitting(true);
     setSellError(null);
     try {
       const itemsToSell = Array.from(sellItemsList.values()).map(({ item, quantity }) => ({
@@ -257,17 +275,18 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
         if (result.transaction) {
           setShowReceipt(result.transaction);
         }
-        loadHistory();
-        getInventory(characterId);
+        refreshAfterTrade();
       } else {
         setSellError(result.error || 'Sale failed');
       }
-    } catch {
-      setSellError('An error occurred during sale');
+    } catch (err) {
+      setSellError(apiErrorMessage(err) ?? 'An error occurred during sale');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  if (shopLoading) {
+  if (shopLoading && !currentShop) {
     return (
       <Modal open={true} onClose={onClose} title="Loading Shop..." size="md">
         <div className="p-8 text-center text-ink-muted">Loading shop details...</div>
@@ -435,8 +454,8 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {filteredItems.map((item) => {
-                      const price = (item.priceOverride || item.itemData?.price || { gp: 0 }) as Currency;
-                      const displayPrice = multiplyPrice(price, currentShop.buyModifier || 1);
+                      const price = (item.priceOverride ?? item.itemData?.price ?? item.itemData?.value ?? { gp: 0 }) as Currency;
+                      const displayPrice = multiplyPrice(price, currentShop.buyModifier ?? 1);
                       const inStock = item.stock === -1 || item.currentStock > 0;
                       const inCart = cart.get(item.id);
                       const maxQty = item.stock === -1 ? 999 : item.currentStock;
@@ -555,8 +574,8 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                       </thead>
                       <tbody className="divide-y divide-ink-muted/10">
                         {Array.from(cart.values()).map(({ item, quantity }) => {
-                          const price = (item.priceOverride || item.itemData?.price || { gp: 0 }) as Currency;
-                          const unitPrice = multiplyPrice(price, currentShop.buyModifier || 1);
+                          const price = (item.priceOverride ?? item.itemData?.price ?? item.itemData?.value ?? { gp: 0 }) as Currency;
+                          const unitPrice = multiplyPrice(price, currentShop.buyModifier ?? 1);
                           const total = multiplyPrice(unitPrice, quantity);
                           const maxQty = item.stock === -1 ? 999 : item.currentStock;
 
@@ -630,7 +649,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                         variant="primary"
                         size="sm"
                         icon={Check}
-                        disabled={!canAffordCart}
+                        disabled={submitting || !canAffordCart}
                         onClick={handleBuy}
                       >
                         Complete Purchase
@@ -648,7 +667,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
               <div className="flex items-center justify-between text-xs text-ink-secondary">
                 <span>Select items from your inventory to sell to {currentShop.name}.</span>
                 <span className="font-semibold text-brand-ink">
-                  Payout: {Math.round((currentShop.sellModifier || 0.5) * 100)}% of base value
+                  Payout: {Math.round((currentShop.sellModifier ?? 0.5) * 100)}% of base value
                 </span>
               </div>
 
@@ -668,7 +687,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                     <tbody className="divide-y divide-ink-muted/10">
                       {Array.from(sellItemsList.values()).map(({ item, quantity }) => {
                         const price = (item.price || item.value || { gp: 0 }) as Currency;
-                        const unitOffer = multiplyPrice(price, currentShop.sellModifier || 0.5);
+                        const unitOffer = multiplyPrice(price, currentShop.sellModifier ?? 0.5);
                         const offerTotal = multiplyPrice(unitOffer, quantity);
 
                         return (
@@ -705,7 +724,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {inventory.map((invItem) => {
                       const price = (invItem.price || invItem.value || { gp: 0 }) as Currency;
-                      const offer = multiplyPrice(price, currentShop.sellModifier || 0.5);
+                      const offer = multiplyPrice(price, currentShop.sellModifier ?? 0.5);
                       const inSell = sellItemsList.get(invItem.id);
 
                       return (
@@ -749,7 +768,7 @@ export const ShopInterface: React.FC<ShopInterfaceProps> = ({ campaignId, shopId
                       {formatCurrency(sellTotal)}
                     </span>
                   </div>
-                  <Button variant="primary" size="sm" icon={Coins} onClick={handleSell}>
+                  <Button variant="primary" size="sm" icon={Coins} disabled={submitting} onClick={handleSell}>
                     Confirm Sale
                   </Button>
                 </div>

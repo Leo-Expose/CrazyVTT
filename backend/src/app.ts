@@ -243,7 +243,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api/campaigns', campaignDocumentRoutes);
 
   // Shops (nested under campaigns)
-  app.use('/api/campaigns/:campaignId/shops', shopRoutes);
+  app.use('/api/campaigns', shopRoutes);
 
   // Inventory (nested under campaigns)
   app.use('/api/campaigns', inventoryRoutes);

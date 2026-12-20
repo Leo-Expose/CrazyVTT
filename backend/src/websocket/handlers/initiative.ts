@@ -684,7 +684,11 @@ export function registerInitiativeHandlers(io: Server, socket: AuthenticatedSock
       if (!withinCeiling(socket, 'initiative.next')) return;
       if (socket.role !== 'DM') { socket.emit('error', { message: 'Only the DM can advance the turn' }); return; }
 
-      const state = getCombatState(socket.campaignId);
+      const campaignId = socket.campaignId;
+      const version = getVersion(campaignId);
+      // Movement updates yield to other commands. Do not revive an ended
+      // fight or overwrite a newer turn after the awaits.
+      const state = { ...getCombatState(campaignId) };
       if (!state.active || state.combatants.length === 0) { socket.emit('error', { message: 'Combat is not active' }); return; }
 
       const currentIndex = state.combatants.findIndex((c) => c.tokenId === state.currentTokenId);
@@ -693,9 +697,10 @@ export function registerInitiativeHandlers(io: Server, socket: AuthenticatedSock
       // Reset movement for the combatant whose turn is ending
       const endingCombatant = state.combatants[currentIndex];
       if (endingCombatant) {
-        await resetTokenMovement(socket.campaignId, endingCombatant.tokenId, endingCombatant.mapId);
+        await resetTokenMovement(campaignId, endingCombatant.tokenId, endingCombatant.mapId);
       }
 
+      if (getVersion(campaignId) !== version) return;
       let newRound = false;
       if (nextIndex >= state.combatants.length) {
         // Wrap around — new round
@@ -709,11 +714,12 @@ export function registerInitiativeHandlers(io: Server, socket: AuthenticatedSock
       // Reset movement for the new combatant whose turn is starting
       const startingCombatant = state.combatants.find(c => c.tokenId === state.currentTokenId);
       if (startingCombatant) {
-        await resetTokenMovement(socket.campaignId, startingCombatant.tokenId, startingCombatant.mapId, true);
+        await resetTokenMovement(campaignId, startingCombatant.tokenId, startingCombatant.mapId, true);
       }
 
-      setCombatState(socket.campaignId, state);
-      await broadcastInitiativeState(socket.campaignId);
+      if (getVersion(campaignId) !== version) return;
+      setCombatState(campaignId, state);
+      await broadcastInitiativeState(campaignId);
       logger.debug('initiative.next', { round: state.round, current: state.currentTokenId, campaignId: socket.campaignId, newRound });
     } catch (error) {
       logger.error('initiative.next failed', { err: error });

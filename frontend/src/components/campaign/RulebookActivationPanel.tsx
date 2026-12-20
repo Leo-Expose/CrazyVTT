@@ -74,7 +74,7 @@ export default function RulebookActivationPanel({
     try {
       const [activationsRes, chunksRes] = await Promise.all([
         api.getRulebookActivations(rulebook.id),
-        api.getRulebookChunks({ rulebookId: rulebook.id, limit: 500 }),
+        api.getRulebookChunks({ rulebookId: rulebook.id, limit: 100 }),
       ]);
       setActivations(activationsRes);
       setChunks(chunksRes.data);

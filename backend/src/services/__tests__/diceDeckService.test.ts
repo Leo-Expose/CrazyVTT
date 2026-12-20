@@ -146,6 +146,8 @@ describe('shuffleDeck', () => {
 
 jest.mock('../../config/database', () => ({
   prisma: {
+    $transaction: jest.fn((run: (tx: typeof prisma) => unknown) => run(mockedPrisma)),
+    $queryRaw: jest.fn(),
     diceDeck: {
       findUnique: jest.fn(),
       create: jest.fn(),
@@ -214,7 +216,7 @@ describe('DiceDeckService', () => {
       expect(draw.outcome.total).toBeGreaterThanOrEqual(1);
       expect(draw.outcome.total).toBeLessThanOrEqual(6);
       expect(mockedPrisma.diceDeck.update).toHaveBeenCalledWith({
-        where: { campaignId_expression: { campaignId: 'campaign-1', expression: '1d6' } },
+        where: { id: dbDeck.id },
         data: { position: 1 },
       });
     });
@@ -224,18 +226,16 @@ describe('DiceDeckService', () => {
       const shuffled = shuffleDeck(deckData, 'seed-exhausted');
       // Deck at position = length (fully exhausted)
       const exhaustedDeck = makeDeck(6, shuffled);
-      const freshDeck = makeDeck(0, shuffleDeck(deckData, 'seed-fresh'));
-
-      // First findUnique returns exhausted deck, second returns fresh deck
-      (mockedPrisma.diceDeck.findUnique as jest.Mock)
-        .mockResolvedValueOnce(exhaustedDeck)
-        .mockResolvedValueOnce(freshDeck);
-      (mockedPrisma.diceDeck.upsert as jest.Mock).mockResolvedValue(freshDeck);
-      (mockedPrisma.diceDeck.update as jest.Mock).mockResolvedValue({ ...freshDeck, position: 1 });
+      (mockedPrisma.diceDeck.findUnique as jest.Mock).mockResolvedValue(exhaustedDeck);
 
       const draw = await service.draw('campaign-1', '1d6');
 
-      expect(mockedPrisma.diceDeck.upsert).toHaveBeenCalledTimes(1); // reshuffle
+      expect(mockedPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockedPrisma.diceDeck.update).toHaveBeenCalledTimes(1);
+      expect(mockedPrisma.diceDeck.update).toHaveBeenCalledWith({
+        where: { id: exhaustedDeck.id },
+        data: { deck: expect.arrayContaining(deckData), seed: expect.any(String), position: 1 },
+      });
       expect(draw.deckPosition).toBe(1);
     });
   });

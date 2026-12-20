@@ -25,7 +25,7 @@ const router = Router();
 /**
  * Rate limiter for rulebook uploads
  */
-const rulebookUploadLimiter = rateLimit({
+export const rulebookUploadLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 5, // 5 uploads per minute
   standardHeaders: true,

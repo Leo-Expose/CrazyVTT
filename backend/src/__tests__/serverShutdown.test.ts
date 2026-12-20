@@ -33,10 +33,16 @@ interface Ended {
 /** Starts the server, waits until it listens, sends the signal, and reports how it ended. */
 function startAndStop(signal: NodeJS.Signals): Promise<Ended> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-r', 'ts-node/register/transpile-only', 'src/server.ts'], {
+    // On Windows child.kill() terminates the process without delivering a
+    // signal. Forward it over IPC to exercise the real shutdown handler.
+    const windows = process.platform === 'win32';
+    const entry = windows
+      ? ['-e', "process.once('message', signal => process.emit(signal)); require('./src/server.ts')"]
+      : ['src/server.ts'];
+    const child = spawn(process.execPath, ['-r', 'ts-node/register/transpile-only', ...entry], {
       cwd: backend,
       env: { ...process.env, NODE_ENV: 'test', PORT: '0', LOG_LEVEL: 'info' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: windows ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
     let sentAt = 0;
@@ -44,11 +50,12 @@ function startAndStop(signal: NodeJS.Signals): Promise<Ended> {
       output += chunk.toString();
       if (!sentAt && output.includes('CrazyVTT Backend running on port')) {
         sentAt = Date.now();
-        child.kill(signal);
+        if (windows) child.send(signal);
+        else child.kill(signal);
       }
     };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
+    child.stdout!.on('data', onData);
+    child.stderr!.on('data', onData);
     const giveUp = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error(`the server did not stop:\n${output}`));

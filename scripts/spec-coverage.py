@@ -187,15 +187,38 @@ def address(text, i):
 
 
 def client_calls():
-    """
-    (requests, problems): every method and path frontend/src/services/api.ts
-    sends a request to, through its axios client or fetch, and every request
-    whose address is not a literal this can read.
-    """
-    text = read(CLIENT)
+    """Check the service's own requests and the callers of its HTTP helpers."""
+    calls, problems = requests_in(CLIENT, True)
+    source = os.path.dirname(CLIENT)
+    if os.path.basename(source) == 'services':
+        source = os.path.dirname(source)
+    for folder, dirs, files in os.walk(source):
+        dirs[:] = [d for d in dirs if d not in ('__tests__', 'node_modules', '.git')]
+        for name in files:
+            if not name.endswith(('.ts', '.tsx')) or '.test.' in name:
+                continue
+            path = os.path.join(folder, name)
+            if path == CLIENT:
+                continue
+            found, unread = requests_in(path, False)
+            calls.update(found)
+            problems.extend(unread)
+    return calls, problems
+
+
+def requests_in(filename, service):
+    text = read(filename)
+    if not service and ('services/api' not in text or 'api.' not in text):
+        return set(), []
     code = masked(text, keep_strings=True)
     calls, problems = set(), []
-    for m in re.finditer(r'\bthis\.client\.(get|post|put|patch|delete)\b|\bfetch\b', code):
+    if service:
+        pattern = r'\bthis\.client\.(get|post|put|patch|delete)\b|\bfetch\b'
+    else:
+        if not re.search(r"""import\s*\{[^}]*\bapi\b[^}]*\}\s*from\s*['"][^'"]*services/api['"]""", code):
+            return calls, problems
+        pattern = r'\bapi\.(get|post|put|patch|delete)\b'
+    for m in re.finditer(pattern, code):
         i = m.end()
         while i < len(code) and code[i].isspace():
             i += 1
@@ -215,14 +238,28 @@ def client_calls():
         start = i + 1
         while start < len(code) and code[start].isspace():
             start += 1
+        # A forwarding method carries the caller's URL through unchanged.
+        # Only accept a wrapper whose name and verb match and whose parameter
+        # is the same variable. Other computed addresses remain errors.
+        if service and m.group(1) and re.match(r'url\s*[,)]', code[start:]):
+            signature = r'\b' + m.group(1) + r'<T = unknown>\(url: string,[^()]*\)\s*\{\s*return\s*$'
+            if re.search(signature, code[:m.start()]):
+                continue
         path = address(text, start)
+        if not service and path is None:
+            identifier = re.match(r'(\w+)\s*[,)]', code[start:])
+            if identifier:
+                declaration = r'\bconst\s+' + identifier.group(1) + r'\s*=\s*'
+                matches = list(re.finditer(declaration, code[:m.start()]))
+                if len(matches) == 1:
+                    path = address(text, matches[0].end())
         if m.group(1):
             method = m.group(1).upper()
         else:
             options = re.search(r"""method:\s*['"](\w+)['"]""", code[start:closing(code, i)])
             method = options.group(1).upper() if options else 'GET'
         if path is None or not path.startswith('/api/'):
-            problems.append(where(CLIENT, text, m.start()))
+            problems.append(where(filename, text, m.start()))
         else:
             calls.add(norm(f'{method} {path}'))
     return calls, problems
@@ -298,7 +335,7 @@ def main():
         print('  complete, and nothing documented that is not routed')
 
     requests, unread = client_calls()
-    print(f'\nfrontend/src/services/api.ts — {len(requests)} requests')
+    print(f'\nFrontend HTTP client — {len(requests)} requests')
     unknown = requests - spec
     if unread:
         failed = True

@@ -123,7 +123,10 @@ describe('POST /api/campaigns/import/preview', () => {
   });
 
   it('refuses a visitor who is not signed in', async () => {
-    const res = await request(app).post('/api/campaigns/import/preview').attach('file', exported);
+    // Submit the same archive in one write. A file stream can still be
+    // writing when the authentication middleware closes the connection.
+    const res = await request(app).post('/api/campaigns/import/preview')
+      .attach('file', fs.readFileSync(exported), path.basename(exported));
     expect(res.status).toBe(401);
   });
 

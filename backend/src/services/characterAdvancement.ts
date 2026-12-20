@@ -6,10 +6,18 @@
 import { CharacterAdvancement, GameSystem, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
+type HitDice = { total: number; used: number; sides: number }
+  | Array<{ class: string; die: string; maximum: number; remaining: number }>;
+
 interface CharacterData {
+  class?: string;
+  level?: number;
+  experiencePoints?: number;
+  stats?: { constitution?: { score?: number } };
+  hp?: { current: number; maximum: number };
   classLevels?: Record<string, number>;
   abilities?: Record<string, number>;
-  hitDice?: { total: number; used: number; sides: number };
+  hitDice?: HitDice;
   advancement?: { proficiencyBonus?: number };
   [key: string]: unknown;
 }
@@ -51,16 +59,11 @@ export interface CharacterAdvancementData {
   xpToNextLevel: number;
   progressPercent: number;
   classLevels?: Record<string, number>;
-  hitDice?: { total: number; used: number; sides: number };
+  hitDice?: HitDice;
   proficiencyBonus: number;
   pendingLevelUp: boolean;
   pendingChoices?: {
     newLevel: number;
-    hpOptions: { roll: string; average: number };
-    classFeatures: string[];
-    featOptions: string[];
-    asiOptions: string[];
-    spellOptions: string[];
   };
   advancementLog: Array<{
     level: number;
@@ -86,32 +89,39 @@ export interface HPOptions {
   conMod: number;
 }
 
+function sheetProgress(data: CharacterData) {
+  const level = data.level && Number.isInteger(data.level) && data.level >= 1 && data.level <= 20 ? data.level : 1;
+  const xp = data.experiencePoints && Number.isSafeInteger(data.experiencePoints) && data.experiencePoints > 0 ? data.experiencePoints : 0;
+  return { level, currentXp: BigInt(xp), lifetimeXp: BigInt(xp) };
+}
+
+function classInfo(data: CharacterData) {
+  const name = Object.entries(data.classLevels ?? {}).sort((a, b) => b[1] - a[1])[0]?.[0] || data.class || 'fighter';
+  const primaryClass = name.toLowerCase();
+  const constitution = data.stats?.constitution?.score ?? data.abilities?.con ?? 10;
+  return { name, primaryClass, hitDie: HIT_DICE_BY_CLASS[primaryClass] ?? 8, conMod: Math.floor((constitution - 10) / 2) };
+}
+
 /**
  * Get advancement data for a character
  */
 export async function getAdvancement(characterId: string): Promise<CharacterAdvancementData | null> {
-  const advancement = await prisma.characterAdvancement.findUnique({
-    where: { characterId },
-  });
-
-  if (!advancement) return null;
-
   const character = await prisma.character.findUnique({
     where: { id: characterId },
-    select: { gameSystem: true, data: true },
+    select: { gameSystem: true, data: true, advancement: true },
   });
-
   if (!character) return null;
 
+  const charData = (character.data as CharacterData | null) ?? {};
+  const advancement = character.advancement ?? {
+    ...sheetProgress(charData), pendingLevelUp: false, pendingChoices: null, advancementLog: [],
+  };
   const gameSystem = character.gameSystem || GameSystem.DND_5E;
   const currentXp = Number(advancement.currentXp);
   const level = advancement.level;
   const { xpToNextLevel, progressPercent } = calculateXpProgress(currentXp, level, gameSystem);
 
-  // Parse character data for class levels, hit dice
-  const charData = character.data as Record<string, unknown> | null;
-  const classLevels = (charData?.classLevels as Record<string, number>) || {};
-  const hitDice = charData?.hitDice as { total: number; used: number; sides: number } | undefined;
+  const { classLevels = {}, hitDice } = charData;
 
   return {
     currentXp,
@@ -132,6 +142,7 @@ export async function getAdvancement(characterId: string): Promise<CharacterAdva
  * Calculate XP progress to next level
  */
 function calculateXpProgress(currentXp: number, level: number, gameSystem: GameSystem): { xpToNextLevel: number; progressPercent: number } {
+  if (level >= 20) return { xpToNextLevel: 0, progressPercent: 100 };
   let xpForCurrentLevel: number;
   let xpForNextLevel: number;
 
@@ -176,149 +187,96 @@ function calculateProficiencyBonus(level: number, gameSystem: GameSystem): numbe
   return 2;
 }
 
-/**
- * Award XP to a character, check for level up
- */
-export async function awardXp(
-  characterId: string,
-  amount: number,
-  reason: string,
-  _userId: string
-): Promise<CharacterAdvancement> {
-  const advancement = await prisma.characterAdvancement.findUnique({
-    where: { characterId },
-  });
+export class AdvancementError extends Error {}
 
-  if (!advancement) {
-    throw new Error('Character advancement not found');
-  }
-
-  const character = await prisma.character.findUnique({
-    where: { id: characterId },
-    select: { gameSystem: true },
-  });
-
-  if (!character) throw new Error('Character not found');
-
-  const gameSystem = character.gameSystem || GameSystem.DND_5E;
-  const newCurrentXp = Number(advancement.currentXp) + amount;
-  const newLifetimeXp = Number(advancement.lifetimeXp) + amount;
-
-  // Check for level up (D&D 5e only for now)
-  let pendingLevelUp = advancement.pendingLevelUp;
-  let newLevel = advancement.level;
-
-  if (gameSystem === GameSystem.DND_5E) {
-    // Find new level based on XP
-    for (let l = advancement.level + 1; l < DND5E_XP_THRESHOLDS.length; l++) {
-      if (newCurrentXp >= DND5E_XP_THRESHOLDS[l - 1]) {
-        newLevel = l;
-      } else {
-        break;
-      }
-    }
-
-    if (newLevel > advancement.level && !advancement.pendingLevelUp) {
-      pendingLevelUp = true;
-    }
-  }
-
-  const updated = await prisma.characterAdvancement.update({
-    where: { characterId },
-    data: {
-      currentXp: newCurrentXp,
-      lifetimeXp: newLifetimeXp,
-      level: newLevel,
-      pendingLevelUp,
-      advancementLog: {
-        push: {
-          type: 'xp_award',
-          amount,
-          reason,
-          date: new Date().toISOString(),
-          xpAfter: newCurrentXp,
-          levelAfter: newLevel,
-        } as Prisma.JsonObject,
-      },
-    },
-  });
-
-  // Log to character's change history
-  await prisma.characterAction.create({
-    data: {
-      characterId,
-      name: 'XP Awarded',
-      type: 'FEATURE',
-      cost: 'FREE',
-      data: { amount, reason, newXp: newCurrentXp, newLevel },
-      source: 'FEAT',
-    },
-  });
-
-  return updated;
+function serialize(row: CharacterAdvancement) {
+  return { ...row, currentXp: Number(row.currentXp), lifetimeXp: Number(row.lifetimeXp) };
 }
 
-/**
- * Award milestone level (bypass XP)
- */
-export async function awardMilestone(
-  characterId: string,
-  newLevel: number,
-  reason: string,
-  _userId: string
-): Promise<CharacterAdvancement> {
-  const advancement = await prisma.characterAdvancement.findUnique({
-    where: { characterId },
+function append(history: Prisma.JsonValue, entry: Prisma.JsonObject) {
+  return [...(Array.isArray(history) ? history : []), entry];
+}
+
+function targetLevel(row: CharacterAdvancement): number {
+  const choices = row.pendingChoices as { newLevel?: number } | null;
+  return Math.max(row.level, choices?.newLevel ?? row.level);
+}
+
+// The character row exists even before the first award. Lock it before
+// reading either JSON document so two awards cannot overwrite each other.
+async function lockCharacter(tx: Prisma.TransactionClient, characterId: string) {
+  await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
+  return tx.character.findUniqueOrThrow({
+    where: { id: characterId }, select: { gameSystem: true, data: true },
   });
+}
 
-  if (!advancement) throw new Error('Character advancement not found');
-
-  if (newLevel <= advancement.level) {
-    throw new Error('New level must be higher than current level');
+async function grant(
+  tx: Prisma.TransactionClient, characterId: string, award: { amount: number } | { newLevel: number },
+  reason: string, userId: string
+) {
+  const character = await lockCharacter(tx, characterId);
+  const sheet = (character.data as CharacterData | null) ?? {};
+  const row = await tx.characterAdvancement.upsert({
+    where: { characterId }, create: { characterId, ...sheetProgress(sheet) }, update: {},
+  });
+  const date = new Date().toISOString();
+  let newLevel = targetLevel(row);
+  const data: Prisma.CharacterAdvancementUpdateInput = {};
+  let entry: Prisma.JsonObject;
+  if ('amount' in award) {
+    const xpAfter = Number(row.currentXp) + award.amount;
+    data.currentXp = xpAfter;
+    data.lifetimeXp = row.lifetimeXp + BigInt(award.amount);
+    const system = character.gameSystem ?? GameSystem.DND_5E;
+    if (system === GameSystem.PATHFINDER_2E) {
+      newLevel = Math.max(newLevel, Math.min(20, 1 + Math.floor(xpAfter / PF2E_XP_PER_LEVEL)));
+    } else if (system === GameSystem.DND_5E || system === GameSystem.DND_5E_2024) {
+      while (newLevel < DND5E_XP_THRESHOLDS.length && xpAfter >= DND5E_XP_THRESHOLDS[newLevel]) newLevel++;
+    }
+    if (system === GameSystem.DND_5E || system === GameSystem.DND_5E_2024 || system === GameSystem.PATHFINDER_2E) {
+      await tx.character.update({ where: { id: characterId }, data: {
+        data: { ...sheet, experiencePoints: xpAfter } as Prisma.InputJsonValue,
+      } });
+    }
+    entry = { type: 'xp_award', amount: award.amount, xpAfter, levelAfter: row.level, reason, date, userId };
+  } else {
+    if (award.newLevel <= newLevel) throw new AdvancementError('New level must exceed the current or pending level');
+    newLevel = award.newLevel;
+    data.milestones = append(row.milestones, { name: `Level ${newLevel}`, description: reason, date, xpAwarded: 0 });
+    entry = { type: 'milestone', newLevel, reason, date, userId };
   }
 
-  // Check if level up is pending
-  let pendingLevelUp = advancement.pendingLevelUp;
-  if (newLevel > advancement.level && !advancement.pendingLevelUp) {
-    pendingLevelUp = true;
-  }
-
-  const updated = await prisma.characterAdvancement.update({
+  // Only confirmation applies a level and its choices to the sheet.
+  const pendingLevelUp = newLevel > row.level;
+  return serialize(await tx.characterAdvancement.update({
     where: { characterId },
     data: {
-      level: newLevel,
-      pendingLevelUp,
-      milestones: {
-        push: {
-          name: `Level ${newLevel}`,
-          description: reason,
-          date: new Date().toISOString(),
-          xpAwarded: 0,
-        } as Prisma.JsonObject,
-      },
-      advancementLog: {
-        push: {
-          type: 'milestone',
-          newLevel,
-          reason,
-          date: new Date().toISOString(),
-        } as Prisma.JsonObject,
-      },
+      ...data, pendingLevelUp, pendingChoices: pendingLevelUp ? { newLevel } : Prisma.DbNull,
+      advancementLog: append(row.advancementLog, entry),
     },
-  });
+  }));
+}
 
-  await prisma.characterAction.create({
-    data: {
-      characterId,
-      name: 'Milestone Level Up',
-      type: 'FEATURE',
-      cost: 'FREE',
-      data: { newLevel, reason },
-      source: 'FEAT',
-    },
-  });
+export function awardXp(characterId: string, amount: number, reason: string, userId: string) {
+  return prisma.$transaction(tx => grant(tx, characterId, { amount }, reason, userId));
+}
 
-  return updated;
+export function awardXpBatch(awards: Array<{ characterId: string; amount: number }>, reason: string, userId: string) {
+  return prisma.$transaction(async tx => {
+    // Use a consistent lock order across overlapping batches.
+    const ids = awards.map(award => award.characterId).sort();
+    await tx.$queryRaw`SELECT id FROM "Character" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+    const results = [];
+    for (const { characterId, amount } of awards) {
+      results.push(await grant(tx, characterId, { amount }, reason, userId));
+    }
+    return results;
+  });
+}
+
+export function awardMilestone(characterId: string, newLevel: number, reason: string, userId: string) {
+  return prisma.$transaction(tx => grant(tx, characterId, { newLevel }, reason, userId));
 }
 
 /**
@@ -342,18 +300,11 @@ export async function getLevelUpPreview(characterId: string): Promise<LevelUpPre
   const newLevel = advancement.level + 1;
 
   const charData = (character.data as CharacterData) || {};
-  const classLevels = charData.classLevels || {};
-
-  // Determine primary class (highest level)
-  const primaryClass = Object.entries(classLevels).sort((a, b) => b[1] - a[1])[0]?.[0] || 'fighter';
-
-  // Get HP options
-  const conMod = Math.floor(((charData.abilities?.con as number) || 10) - 10) / 2;
-  const hitDie = HIT_DICE_BY_CLASS[primaryClass] || 8;
+  const { primaryClass, hitDie, conMod } = classInfo(charData);
   const hpOptions: HPOptions = {
     roll: `1d${hitDie}`,
     average: Math.ceil(hitDie / 2) + 1,
-    conMod: Math.floor(conMod),
+    conMod,
   };
 
   // Get class features for new level
@@ -391,78 +342,77 @@ export async function confirmLevelUp(
     asi?: { ability1?: string; ability2?: string; feat?: string };
     spells?: string[];
   },
-  _userId: string
-): Promise<CharacterAdvancement> {
-  const advancement = await prisma.characterAdvancement.findUnique({
-    where: { characterId },
-  });
+  userId: string
+) {
+  return prisma.$transaction(async tx => {
+    const character = await lockCharacter(tx, characterId);
+    const advancement = await tx.characterAdvancement.findUnique({ where: { characterId } });
+    if (!advancement?.pendingLevelUp) throw new AdvancementError('No pending level up');
 
-  if (!advancement || !advancement.pendingLevelUp) {
-    throw new Error('No pending level up');
-  }
+    const gameSystem = character.gameSystem || GameSystem.DND_5E;
+    const newLevel = advancement.level + 1;
+    const charData = character.data as Record<string, unknown> | null;
 
-  const character = await prisma.character.findUnique({
-    where: { id: characterId },
-    select: { gameSystem: true, data: true },
-  });
+    const { name, primaryClass, hitDie, conMod } = classInfo(charData ?? {});
+    const dnd = gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024;
+    if (dnd && choices.hpRoll && choices.hpRoll > hitDie) {
+      throw new AdvancementError('Roll exceeds the hit die for this class');
+    }
+    const hpGain = dnd ? Math.max(1, (choices.hpRoll ?? hitDie / 2 + 1) + conMod) : (choices.hpRoll ?? 0);
 
-  if (!character) throw new Error('Character not found');
+    // Build advancement log entry
+    const logEntry = {
+      type: 'level_up',
+      userId,
+      xpAtLevel: Number(advancement.currentXp),
+      level: newLevel,
+      date: new Date().toISOString(),
+      choices: {
+        hpGain,
+        classFeatures: choices.classFeatures || [],
+        feats: choices.feats || [],
+        asi: choices.asi || {},
+        spells: choices.spells || [],
+      },
+    } as Prisma.JsonObject;
 
-  const gameSystem = character.gameSystem || GameSystem.DND_5E;
-  const newLevel = advancement.level + 1;
-  const charData = character.data as Record<string, unknown> | null;
+    // Update character data with new level info
+    const updatedCharData: CharacterData = { ...charData, level: newLevel };
+    if (updatedCharData.classLevels) {
+      updatedCharData.classLevels[name] = (updatedCharData.classLevels[name] || 1) + 1;
+    }
+    if (dnd) {
+      updatedCharData.proficiencyBonus = calculateProficiencyBonus(newLevel, gameSystem);
+      const hp = updatedCharData.hp;
+      if (hp && typeof hp.current === 'number' && typeof hp.maximum === 'number') {
+        updatedCharData.hp = { ...hp, current: hp.current + hpGain, maximum: hp.maximum + hpGain };
+      }
+      const dice = updatedCharData.hitDice;
+      if (Array.isArray(dice)) {
+        const pool = dice.find(die => die.class?.toLowerCase() === primaryClass);
+        if (pool) {
+          pool.maximum = (pool.maximum ?? 0) + 1;
+          pool.remaining += 1;
+        }
+      } else if (dice) {
+        dice.total += 1;
+        dice.sides = hitDie;
+      }
+    }
 
-  // Apply HP
-  let hpGain = 0;
-  if (choices.hpRoll) {
-    hpGain = choices.hpRoll;
-  }
+    // Update proficiency bonus
+    if (updatedCharData.advancement) {
+      updatedCharData.advancement.proficiencyBonus = calculateProficiencyBonus(newLevel, gameSystem);
+    }
 
-  // Build advancement log entry
-  const logEntry = {
-    type: 'level_up',
-    level: newLevel,
-    date: new Date().toISOString(),
-    choices: {
-      hpGain,
-      classFeatures: choices.classFeatures || [],
-      feats: choices.feats || [],
-      asi: choices.asi || {},
-      spells: choices.spells || [],
-    },
-  } as Prisma.JsonObject;
-
-  // Update character data with new level info
-  const updatedCharData: CharacterData = { ...charData };
-  if (updatedCharData.classLevels) {
-    // Increment primary class level
-    const primaryClass = Object.entries(updatedCharData.classLevels)
-      .sort((a, b) => b[1] - a[1])[0]?.[0] || 'fighter';
-    updatedCharData.classLevels[primaryClass] = (updatedCharData.classLevels[primaryClass] || 1) + 1;
-  }
-  if (updatedCharData.hitDice) {
-    updatedCharData.hitDice.total += 1;
-    const primaryClassForHitDice = Object.entries(updatedCharData.classLevels || {})
-      .sort((a, b) => b[1] - a[1])[0]?.[0] || 'fighter';
-    updatedCharData.hitDice.sides = HIT_DICE_BY_CLASS[primaryClassForHitDice] || 8;
-  }
-
-  // Update proficiency bonus
-  if (updatedCharData.advancement) {
-    updatedCharData.advancement.proficiencyBonus = calculateProficiencyBonus(newLevel, gameSystem);
-  }
-
-  const updated = await prisma.$transaction(async (tx) => {
-    // Update advancement
+    const pendingLevelUp = targetLevel(advancement) > newLevel;
     const updatedAdvancement = await tx.characterAdvancement.update({
       where: { characterId },
       data: {
         level: newLevel,
-        pendingLevelUp: false,
-        pendingChoices: undefined,
-        advancementLog: {
-          push: logEntry,
-        },
+        pendingLevelUp,
+        pendingChoices: pendingLevelUp ? undefined : Prisma.DbNull,
+        advancementLog: append(advancement.advancementLog, logEntry),
       },
     });
 
@@ -474,21 +424,8 @@ export async function confirmLevelUp(
       },
     });
 
-    return updatedAdvancement;
+    return serialize(updatedAdvancement);
   });
-
-  await prisma.characterAction.create({
-    data: {
-      characterId,
-      name: 'Level Up',
-      type: 'FEATURE',
-      cost: 'FREE',
-      data: { newLevel, choices },
-      source: 'FEAT',
-    },
-  });
-
-  return updated;
 }
 
 /**
@@ -609,7 +546,7 @@ function getAbilityScoreOptions(): string[] {
 function getSpellOptionsForLevel(_className: string, level: number, gameSystem: GameSystem): string[] {
   // This would query the spell compendium for spells of appropriate level
   const spellLevels = new Set<number>();
-  if (gameSystem === GameSystem.DND_5E) {
+  if (gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) {
     // Spell slot progression
     if (level >= 1) spellLevels.add(1);
     if (level >= 3) spellLevels.add(2);

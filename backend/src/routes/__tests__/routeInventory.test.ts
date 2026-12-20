@@ -15,14 +15,52 @@
  */
 
 import fs from 'fs';
+import request from 'supertest';
+import { DM_ONLY, ANY_MEMBER } from '../../__tests__/helpers/campaignRouteRoles';
 import path from 'path';
 import { createTestApp } from '../../__tests__/helpers/test-app';
 import { mountedRoutes, routeKey } from '../../__tests__/helpers/routeInventory';
 
 const SRC = path.resolve(__dirname, '../..');
 
+// Newly mounted routes without a dedicated end-to-end suite yet. Exercise
+// the real router stack without a session. A missing route or a validation
+// error in place of an authentication check must fail this test.
+const protectedRoutes = [
+  'GET /api/characters/:id/draft',
+  'POST /api/characters/:id/draft/patch',
+  'POST /api/characters/:id/draft/lock',
+  'POST /api/characters/:id/draft/unlock',
+  'POST /api/characters/:id/draft/suggest',
+  'POST /api/characters/:id/draft/override',
+  'POST /api/characters/:id/draft/resolve',
+  'GET /api/characters/:id/draft/history',
+  'GET /api/characters/:id/draft/locks',
+  'GET /api/characters/:id/draft/conflicts',
+  'POST /api/rulebooks/upload',
+  'GET /api/rulebooks',
+  'GET /api/rulebooks/:id',
+  'GET /api/rulebooks/:id/chunks',
+  'POST /api/rulebooks/:id/process',
+  'GET /api/rulebooks/:id/processing-status',
+  'POST /api/rulebooks/:id/activate',
+  'GET /api/rulebooks/:id/activations',
+  'DELETE /api/rulebooks/:id/activations/:activationId',
+  'DELETE /api/rulebooks/:id',
+];
+
+const app = createTestApp();
+it.each(protectedRoutes)('requires sign-in for %s', async (route) => {
+  const [method, pattern] = route.split(' ');
+  const url = pattern.replace(/:\w+/g, '11111111-1111-4111-8111-111111111111');
+  const verb = method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+  await request(app)[verb](url).expect(401);
+});
+
 /** Route, and a test file under backend/src that sends a request to it. */
 const TESTED: Record<string, string> = {
+  ...Object.fromEntries([...DM_ONLY, ...ANY_MEMBER].map(route => [route, 'routes/__tests__/campaignRoleGuards.e2e.test.ts'])),
+  ...Object.fromEntries(protectedRoutes.map(route => [route, 'routes/__tests__/routeInventory.test.ts'])),
   'GET /health': 'routes/__tests__/auth.e2e.test.ts',
   'GET /api/config': 'routes/__tests__/uploadLimitsConfig.e2e.test.ts',
   'POST /api/auth/register': 'routes/__tests__/registrationApproval.e2e.test.ts',
@@ -197,7 +235,7 @@ const TESTED: Record<string, string> = {
 /** Routes no test sends a request to yet. Shrink this list; do not grow it. */
 const UNTESTED: string[] = [];
 
-const mounted = mountedRoutes(createTestApp()).map(routeKey);
+const mounted = mountedRoutes(app).map(routeKey);
 
 it('reads the routes from the routers', () => {
   // A sanity floor, so a walk that silently found nothing cannot pass.

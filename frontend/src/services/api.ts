@@ -1724,7 +1724,8 @@ class ApiClient {
     page?: number;
     limit?: number;
   }): Promise<{ data: RulebookChunk[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
-    const response = await this.client.get('/api/rulebooks/:id/chunks', { params });
+    const { rulebookId, ...query } = params;
+    const response = await this.client.get(`/api/rulebooks/${rulebookId}/chunks`, { params: query });
     return response.data;
   }
 

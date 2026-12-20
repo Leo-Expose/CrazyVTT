@@ -3,8 +3,10 @@
  * API endpoints for campaign journal entries, folders, and images
  */
 
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
+import { canReadAssetById } from '../services/permissions';
 import { z } from 'zod';
+import { patchSchema } from '../validators/patchSchema';
 import { requireAuth } from '../middleware/auth';
 import { campaignMember, campaignDM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
@@ -31,7 +33,12 @@ const router = Router();
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
 // All routes require authentication
-router.use(requireAuth);
+router.use('/:campaignId/journal', requireAuth);
+
+function requireWriter(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.campaignMembership?.role === 'SPECTATOR') return res.status(403).json({ error: 'Forbidden' });
+  return next();
+}
 
 // Validation schemas
 const createFolderSchema = z.object({
@@ -41,7 +48,7 @@ const createFolderSchema = z.object({
   sortOrder: z.number().int().default(0),
 });
 
-const updateFolderSchema = createFolderSchema.partial();
+const updateFolderSchema = patchSchema(createFolderSchema);
 
 const createEntrySchema = z.object({
   title: z.string().min(1, 'Title is required').max(200),
@@ -52,7 +59,7 @@ const createEntrySchema = z.object({
   tags: z.array(z.string()).default([]),
 });
 
-const updateEntrySchema = createEntrySchema.partial();
+const updateEntrySchema = patchSchema(createEntrySchema);
 
 const createImageSchema = z.object({
   assetId: uuidSchema,
@@ -85,7 +92,7 @@ function handleZodError(error: unknown, res: Response): boolean {
 router.get('/:campaignId/journal/folders', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
-    const folders = await getJournalFolders(campaignId);
+    const folders = await getJournalFolders(campaignId, req.session.userId!, req.campaignMembership!.role);
     return res.json({ folders });
   } catch (error) {
     console.error('Get journal folders error:', error);
@@ -130,7 +137,7 @@ router.patch('/:campaignId/journal/folders/:folderId', campaignDM, async (req: A
     const { folderId } = req.params;
     const validated = updateFolderSchema.parse(req.body);
 
-    const folder = await updateJournalFolder(folderId, validated);
+    const folder = await updateJournalFolder(req.params.campaignId, folderId, validated);
     if (!folder) {
       return res.status(404).json({ error: 'Folder not found' });
     }
@@ -141,6 +148,9 @@ router.patch('/:campaignId/journal/folders/:folderId', campaignDM, async (req: A
     return res.json({ folder });
   } catch (error) {
     if (handleZodError(error, res)) return;
+    if (error instanceof Error && (error.message.includes('own ancestor') || error.message.includes('Parent folder'))) {
+      return res.status(400).json({ error: 'Invalid folder', message: error.message });
+    }
     console.error('Update journal folder error:', error);
     return res.status(500).json({ error: 'Failed to update folder' });
   }
@@ -156,7 +166,9 @@ router.delete('/:campaignId/journal/folders/:folderId', campaignDM, async (req: 
     const { folderId } = req.params;
     const cascade = req.query.cascade === 'true';
 
-    await deleteJournalFolder(folderId, cascade);
+    if (!await deleteJournalFolder(req.params.campaignId, folderId, cascade)) {
+      return res.status(404).json({ error: 'Folder not found' });
+    }
 
     // Broadcast folder deleted
     broadcastToCampaign(req.params.campaignId, 'journal.folder.deleted', { folderId });
@@ -226,7 +238,7 @@ router.get('/:campaignId/journal/tree', campaignMember, async (req: Authenticate
  * Create a journal entry
  * Requires: Campaign membership (any role - players can create own, DM can create any)
  */
-router.post('/:campaignId/journal', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/journal', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = createEntrySchema.parse(req.body);
@@ -257,8 +269,8 @@ router.post('/:campaignId/journal', campaignMember, async (req: AuthenticatedReq
       createdById: userId,
     });
 
-    // Broadcast entry created
-    broadcastToCampaign(campaignId, 'journal.created', { entry });
+    // Clients re-fetch using their own membership. Never send private contents to the entire room.
+    broadcastToCampaign(campaignId, 'journal.created', { entryId: entry.id });
 
     return res.status(201).json({ entry });
   } catch (error) {
@@ -301,21 +313,21 @@ router.get('/:campaignId/journal/:entryId', campaignMember, async (req: Authenti
  * Update a journal entry
  * Requires: Campaign membership, and authorship (or DM)
  */
-router.patch('/:campaignId/journal/:entryId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/journal/:entryId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { entryId } = req.params;
     const validated = updateEntrySchema.parse(req.body);
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Players can only update their own entries, and cannot change visibility to DM_ONLY
-    if (userRole !== 'DM') {
-      const entry = await prisma.journalEntry.findUnique({
-        where: { id: entryId },
-        select: { createdById: true, visibility: true },
-      });
+    const entryBefore = await prisma.journalEntry.findUnique({
+      where: { id: entryId, campaignId: req.params.campaignId },
+      select: { createdById: true, visibility: true, allowedPlayerIds: true },
+    });
+    if (!entryBefore) return res.status(404).json({ error: 'Entry not found' });
 
-      if (!entry || entry.createdById !== userId) {
+    if (userRole !== 'DM') {
+      if (entryBefore.createdById !== userId || entryBefore.visibility === 'DM_ONLY') {
         return res.status(403).json({ error: 'Forbidden', message: 'You can only edit your own entries' });
       }
 
@@ -323,8 +335,8 @@ router.patch('/:campaignId/journal/:entryId', campaignMember, async (req: Authen
         return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can create DM-only entries' });
       }
 
-      if (validated.visibility === 'PLAYER_SPECIFIC') {
-        const allowedIds = validated.allowedPlayerIds ?? [];
+      if ((validated.visibility ?? entryBefore.visibility) === 'PLAYER_SPECIFIC') {
+        const allowedIds = validated.allowedPlayerIds ?? entryBefore.allowedPlayerIds;
         const hasOthers = allowedIds.some(id => id !== userId);
         if (hasOthers) {
           return res.status(403).json({ error: 'Forbidden', message: 'You can only share with yourself' });
@@ -341,7 +353,7 @@ router.patch('/:campaignId/journal/:entryId', campaignMember, async (req: Authen
     }
 
     // Broadcast entry updated
-    broadcastToCampaign(req.params.campaignId, 'journal.updated', { entry });
+    broadcastToCampaign(req.params.campaignId, 'journal.updated', { entryId });
 
     return res.json({ entry });
   } catch (error) {
@@ -356,7 +368,7 @@ router.patch('/:campaignId/journal/:entryId', campaignMember, async (req: Authen
  * Delete a journal entry
  * Requires: Campaign membership, and authorship (or DM)
  */
-router.delete('/:campaignId/journal/:entryId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/journal/:entryId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { entryId } = req.params;
     const userId = req.session.userId!;
@@ -400,7 +412,7 @@ router.delete('/:campaignId/journal/:entryId', campaignMember, async (req: Authe
  * Add image to journal entry
  * Requires: Campaign membership, and authorship (or DM)
  */
-router.post('/:campaignId/journal/:entryId/images', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/journal/:entryId/images', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, entryId } = req.params;
     const validated = createImageSchema.parse(req.body);
@@ -424,10 +436,12 @@ router.post('/:campaignId/journal/:entryId/images', campaignMember, async (req: 
       return res.status(403).json({ error: 'Forbidden', message: 'Only the author or DM can add images' });
     }
 
+    if (!await canReadAssetById(validated.assetId, userId, req.session.platformRole === 'ADMIN')) {
+      return res.status(404).json({ error: 'Asset not found' });
+    }
     const image = await addJournalImage({ ...validated, entryId });
 
-    // Broadcast image added (could send full entry or just image)
-    broadcastToCampaign(campaignId, 'journal.image.added', { entryId, image });
+    broadcastToCampaign(campaignId, 'journal.image.added', { entryId });
 
     return res.status(201).json({ image });
   } catch (error) {
@@ -442,7 +456,7 @@ router.post('/:campaignId/journal/:entryId/images', campaignMember, async (req: 
  * Remove image from journal entry
  * Requires: Campaign membership, and authorship (or DM)
  */
-router.delete('/:campaignId/journal/:entryId/images/:imageId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/journal/:entryId/images/:imageId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, entryId, imageId } = req.params;
     const userId = req.session.userId!;
@@ -465,10 +479,12 @@ router.delete('/:campaignId/journal/:entryId/images/:imageId', campaignMember, a
       return res.status(403).json({ error: 'Forbidden', message: 'Only the author or DM can remove images' });
     }
 
-    await removeJournalImage(imageId);
+    if (!await removeJournalImage(entryId, imageId)) {
+      return res.status(404).json({ error: 'Image not found' });
+    }
 
     // Broadcast image removed
-    broadcastToCampaign(campaignId, 'journal.image.removed', { entryId, imageId });
+    broadcastToCampaign(campaignId, 'journal.image.removed', { entryId });
 
     return res.json({ message: 'Image removed successfully' });
   } catch (error) {

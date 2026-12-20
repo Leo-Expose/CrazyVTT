@@ -42,7 +42,7 @@ const addCurrencySchema = z.object({
   pp: z.number().int().min(0).default(0),
   nuyen: z.number().int().min(0).default(0),
   cash: z.number().min(0).default(0),
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
   description: z.string(),
   sourceType: z.enum(['SHOP', 'LOOT', 'TRADE', 'MANUAL', 'CONVERSION']).default('MANUAL'),
   sourceId: z.string().optional(),
@@ -60,7 +60,7 @@ const transferCurrencySchema = z.object({
   pp: z.number().int().min(0).default(0),
   nuyen: z.number().int().min(0).default(0),
   cash: z.number().min(0).default(0),
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
   description: z.string(),
   createdById: z.string().uuid(),
 });
@@ -145,247 +145,87 @@ export async function getContainerCurrency(containerId: string): Promise<Currenc
   };
 }
 
-/**
- * Add currency to a container (or default)
- */
-export async function addCurrency(data: z.infer<typeof addCurrencySchema>) {
-  const validated = addCurrencySchema.parse(data);
-
-  const foundContainer = validated.containerId
-    ? await prisma.currencyContainer.findUnique({
-      where: { id: validated.containerId },
-    })
-    : await prisma.currencyContainer.findFirst({
-      where: { characterId: validated.characterId, isDefault: true },
-    });
-
-  if (validated.containerId) {
-    if (!foundContainer) {
-      throw new Error('Container not found');
-    }
-    if (foundContainer.characterId !== validated.characterId) {
-      throw new Error('Container belongs to different character');
-    }
-  }
-
-  const container = foundContainer ?? await prisma.currencyContainer.create({
-        data: {
-          characterId: validated.characterId,
-          name: 'Main Purse',
-          isDefault: true,
-          sortOrder: 0,
-        },
-      });
-
-  // Update container currency
-  const updatedContainer = await prisma.currencyContainer.update({
-    where: { id: container.id },
-    data: {
-      cp: { increment: validated.cp },
-      sp: { increment: validated.sp },
-      ep: { increment: validated.ep },
-      gp: { increment: validated.gp },
-      pp: { increment: validated.pp },
-      nuyen: { increment: validated.nuyen },
-      cash: { increment: validated.cash },
-      custom: validated.custom 
-        ? { ...(container.custom as Record<string, number> || {}), ...validated.custom }
-        : undefined,
-    },
-  });
-
-  // Record transaction
-  await recordTransaction({
-    characterId: validated.characterId,
-    toContainerId: container.id,
-    type: TransactionType.ADD,
-    cp: validated.cp,
-    sp: validated.sp,
-    ep: validated.ep,
-    gp: validated.gp,
-    pp: validated.pp,
-    nuyen: validated.nuyen,
-    cash: validated.cash,
-    custom: validated.custom,
-    description: validated.description,
-    sourceType: validated.sourceType,
-    sourceId: validated.sourceId,
-    createdById: validated.createdById,
-  });
-
-  // Auto-convert if over thresholds
-  await autoConvertCurrency(container.id, container.characterId, undefined, validated.createdById);
-
-  return updatedContainer;
+// All purse changes use the same lock order as party pool transfers. Lock
+// the character first so creating a first purse is serialized as well.
+async function lockPurses(tx: Prisma.TransactionClient, characterId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${characterId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "CurrencyContainer" WHERE "characterId" = ${characterId} ORDER BY "id" FOR UPDATE`;
 }
 
-/**
- * Remove currency from a container
- */
-export async function removeCurrency(data: z.infer<typeof addCurrencySchema>) {
-  const validated = addCurrencySchema.parse(data);
+export class CurrencyError extends Error {}
 
-  const container = validated.containerId
-    ? await prisma.currencyContainer.findUnique({
-      where: { id: validated.containerId },
-    })
-    : await prisma.currencyContainer.findFirst({
-      where: { characterId: validated.characterId, isDefault: true },
-    });
-
-  if (!container) {
-    throw new Error('Container not found');
-  }
-
-  // Check sufficient funds
-  if (container.cp < validated.cp || container.sp < validated.sp || 
-      container.ep < validated.ep || container.gp < validated.gp ||
-      container.pp < validated.pp || container.nuyen < validated.nuyen ||
-      container.cash < validated.cash) {
-    throw new Error('Insufficient funds in container');
-  }
-
-  const updatedContainer = await prisma.currencyContainer.update({
-    where: { id: container.id },
-    data: {
-      cp: { decrement: validated.cp },
-      sp: { decrement: validated.sp },
-      ep: { decrement: validated.ep },
-      gp: { decrement: validated.gp },
-      pp: { decrement: validated.pp },
-      nuyen: { decrement: validated.nuyen },
-      cash: { decrement: validated.cash },
-    },
+async function findPurse(tx: Prisma.TransactionClient, characterId: string, id?: string, createDefault = false) {
+  const purse = await tx.currencyContainer.findFirst({
+    where: { characterId, ...(id ? { id } : { isDefault: true }) },
   });
-
-  // Record transaction
-  await recordTransaction({
-    characterId: validated.characterId,
-    fromContainerId: container.id,
-    type: TransactionType.REMOVE,
-    cp: validated.cp,
-    sp: validated.sp,
-    ep: validated.ep,
-    gp: validated.gp,
-    pp: validated.pp,
-    nuyen: validated.nuyen,
-    cash: validated.cash,
-    custom: validated.custom,
-    description: validated.description,
-    sourceType: validated.sourceType,
-    sourceId: validated.sourceId,
-    createdById: validated.createdById,
-  });
-
-  return updatedContainer;
+  if (purse) return purse;
+  if (id || !createDefault) throw new CurrencyError('Container not found');
+  return tx.currencyContainer.create({ data: { characterId, name: 'Main Purse', isDefault: true } });
 }
 
-/**
- * Transfer currency between containers
- */
+const denominations = ['cp', 'sp', 'ep', 'gp', 'pp', 'nuyen', 'cash'] as const;
+
+async function changeBalance(tx: Prisma.TransactionClient, purse: CurrencyContainer, amount: CurrencyAmount, direction: 1 | -1) {
+  const data: Prisma.CurrencyContainerUpdateInput = {};
+  for (const key of denominations) {
+    const value = purse[key] + direction * amount[key];
+    if (value < 0) throw new CurrencyError('Insufficient funds in container');
+    if (amount[key]) data[key] = value;
+  }
+  if (amount.custom) {
+    const custom = { ...(purse.custom as Record<string, number> | null) };
+    for (const [key, value] of Object.entries(amount.custom)) {
+      const next = (Object.hasOwn(custom, key) ? custom[key] : 0) + direction * value;
+      if (next < 0) throw new CurrencyError('Insufficient funds in container');
+      if (next === 0) delete custom[key];
+      else custom[key] = next;
+    }
+    data.custom = custom;
+  }
+  return tx.currencyContainer.update({ where: { id: purse.id }, data });
+}
+
+type CurrencyChange = z.infer<typeof addCurrencySchema>;
+
+async function changeCurrency(tx: Prisma.TransactionClient, data: CurrencyChange, direction: 1 | -1) {
+  const change = addCurrencySchema.parse(data);
+  const { characterId, containerId, createdById } = change;
+  await lockPurses(tx, characterId);
+  const purse = await findPurse(tx, characterId, containerId, direction === 1);
+  const updated = await changeBalance(tx, purse, change, direction);
+  await recordTransaction(tx, {
+    ...change,
+    ...(direction === 1 ? { type: TransactionType.ADD, toContainerId: purse.id }
+      : { type: TransactionType.REMOVE, fromContainerId: purse.id }),
+  });
+  if (direction === -1) return updated;
+  const system = await getCharacterGameSystem(characterId, tx);
+  return (await autoConvertCurrency(purse.id, characterId, system, createdById, tx)) ?? updated;
+}
+
+export function addCurrency(data: CurrencyChange, tx?: Prisma.TransactionClient) {
+  return tx ? changeCurrency(tx, data, 1) : prisma.$transaction(client => changeCurrency(client, data, 1));
+}
+
+export function removeCurrency(data: CurrencyChange, tx?: Prisma.TransactionClient) {
+  return tx ? changeCurrency(tx, data, -1) : prisma.$transaction(client => changeCurrency(client, data, -1));
+}
+
 export async function transferCurrency(data: z.infer<typeof transferCurrencySchema>) {
-  const validated = transferCurrencySchema.parse(data);
-
-  const fromContainer = await prisma.currencyContainer.findUnique({
-    where: { id: validated.fromContainerId },
+  const change = transferCurrencySchema.parse(data);
+  const { characterId, fromContainerId, toContainerId } = change;
+  return prisma.$transaction(async tx => {
+    await lockPurses(tx, characterId);
+    const source = await findPurse(tx, characterId, fromContainerId);
+    const target = await findPurse(tx, characterId, toContainerId, true);
+    if (source.id === target.id) throw new CurrencyError('Choose a different destination container');
+    const fromContainer = await changeBalance(tx, source, change, -1);
+    const toContainer = await changeBalance(tx, target, change, 1);
+    await recordTransaction(tx, {
+      ...change, toContainerId: target.id, type: TransactionType.TRANSFER, sourceType: 'MANUAL',
+    });
+    return { fromContainer, toContainer };
   });
-
-  if (!fromContainer) {
-    throw new Error('Source container not found');
-  }
-
-  if (fromContainer.characterId !== validated.characterId) {
-    throw new Error('Source container belongs to different character');
-  }
-
-  // Check sufficient funds
-  if (fromContainer.cp < validated.cp || fromContainer.sp < validated.sp || 
-      fromContainer.ep < validated.ep || fromContainer.gp < validated.gp ||
-      fromContainer.pp < validated.pp || fromContainer.nuyen < validated.nuyen ||
-      fromContainer.cash < validated.cash) {
-    throw new Error('Insufficient funds in source container');
-  }
-
-  let toContainer: CurrencyContainer | null = null;
-
-  if (validated.toContainerId) {
-    toContainer = await prisma.currencyContainer.findUnique({
-      where: { id: validated.toContainerId },
-    });
-    if (!toContainer) {
-      throw new Error('Target container not found');
-    }
-    if (toContainer.characterId !== validated.characterId) {
-      throw new Error('Target container belongs to different character');
-    }
-  } else {
-    // Transfer to default/main pool
-    toContainer = await prisma.currencyContainer.findFirst({
-      where: { characterId: validated.characterId, isDefault: true },
-    });
-    if (!toContainer) {
-      toContainer = await prisma.currencyContainer.create({
-        data: {
-          characterId: validated.characterId,
-          name: 'Main Purse',
-          isDefault: true,
-          sortOrder: 0,
-        },
-      });
-    }
-  }
-
-  // Perform transfer
-  await prisma.$transaction(async (tx) => {
-    // Decrement from source
-    await tx.currencyContainer.update({
-      where: { id: fromContainer.id },
-      data: {
-        cp: { decrement: validated.cp },
-        sp: { decrement: validated.sp },
-        ep: { decrement: validated.ep },
-        gp: { decrement: validated.gp },
-        pp: { decrement: validated.pp },
-        nuyen: { decrement: validated.nuyen },
-        cash: { decrement: validated.cash },
-      },
-    });
-
-    // Increment to target
-    await tx.currencyContainer.update({
-      where: { id: toContainer!.id },
-      data: {
-        cp: { increment: validated.cp },
-        sp: { increment: validated.sp },
-        ep: { increment: validated.ep },
-        gp: { increment: validated.gp },
-        pp: { increment: validated.pp },
-        nuyen: { increment: validated.nuyen },
-        cash: { increment: validated.cash },
-      },
-    });
-  });
-
-  // Record transaction
-  await recordTransaction({
-    characterId: validated.characterId,
-    fromContainerId: fromContainer.id,
-    toContainerId: toContainer.id,
-    type: TransactionType.TRANSFER,
-    cp: validated.cp,
-    sp: validated.sp,
-    ep: validated.ep,
-    gp: validated.gp,
-    pp: validated.pp,
-    nuyen: validated.nuyen,
-    cash: validated.cash,
-    custom: validated.custom,
-    description: validated.description,
-    sourceType: 'MANUAL',
-    createdById: validated.createdById,
-  });
-
-  return { fromContainer, toContainer };
 }
 
 /**
@@ -395,10 +235,11 @@ export async function autoConvertCurrency(
   containerId: string,
   characterId: string,
   gameSystem: GameSystem = GameSystem.DND_5E,
-  createdById?: string
+  createdById?: string,
+  tx: Prisma.TransactionClient = prisma
 ) {
-  const container = await prisma.currencyContainer.findUnique({
-    where: { id: containerId },
+  const container = await tx.currencyContainer.findUnique({
+    where: { id: containerId, characterId },
   });
 
   if (!container) return;
@@ -416,7 +257,7 @@ export async function autoConvertCurrency(
   }
 
   // Convert SP to EP (D&D only)
-  if (gameSystem === GameSystem.DND_5E && rates.EP && rates.SP && sp >= rates.EP / rates.SP) {
+  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && rates.EP && rates.SP && sp >= rates.EP / rates.SP) {
     const step = rates.EP / rates.SP;
     const epGained = Math.floor(sp / step);
     sp -= epGained * step;
@@ -435,7 +276,7 @@ export async function autoConvertCurrency(
     }
   }
 
-  if (gameSystem === GameSystem.DND_5E && rates.GP && rates.EP) {
+  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && rates.GP && rates.EP) {
     const step = rates.GP / rates.EP;
     const gpFromEp = Math.floor(ep / step);
     if (gpFromEp > 0) {
@@ -458,13 +299,13 @@ export async function autoConvertCurrency(
 
   if (!converted) return;
 
-  await prisma.currencyContainer.update({
+  const updated = await tx.currencyContainer.update({
     where: { id: containerId },
     data: { cp, sp, ep, gp, pp },
   });
 
   if (createdById) {
-    await recordTransaction({
+    await recordTransaction(tx, {
       characterId,
       toContainerId: containerId,
       type: TransactionType.CONVERT,
@@ -473,6 +314,7 @@ export async function autoConvertCurrency(
       createdById,
     });
   }
+  return updated;
 }
 
 /**
@@ -481,57 +323,28 @@ export async function autoConvertCurrency(
 export async function convertCurrency(data: z.infer<typeof convertCurrencySchema>) {
   const validated = convertCurrencySchema.parse(data);
 
-  const container = validated.containerId
-    ? await prisma.currencyContainer.findUnique({ where: { id: validated.containerId } })
-    : await prisma.currencyContainer.findFirst({ 
-        where: { characterId: validated.characterId, isDefault: true } 
-      });
-
-  if (!container) {
-    throw new Error('Container not found');
-  }
-
-  const rates = getConversionRates(
-    await getCharacterGameSystem(validated.characterId)
-  );
-
-  const fromValue = rates[validated.fromCurrency] || 1;
-  const toValue = rates[validated.toCurrency] || 1;
-
-  // Calculate total value in lowest denomination
-  const totalValue = validated.amount * fromValue;
-  const convertedAmount = Math.floor(totalValue / toValue);
-  const remainder = totalValue % toValue;
-
-  // Check if we have enough
-  const currentAmount = getContainerCurrencyValue(container, validated.fromCurrency, rates);
-  if (currentAmount < validated.amount) {
-    throw new Error(`Insufficient ${validated.fromCurrency} to convert`);
-  }
-
-  await prisma.$transaction(async (tx) => {
-    // Decrement from currency
-    await decrementCurrency(tx, container.id, validated.fromCurrency, validated.amount);
-    
-    // Increment to currency
-    await incrementCurrency(tx, container.id, validated.toCurrency, convertedAmount);
-    
-    // Add remainder back to from currency (if any)
-    if (remainder > 0) {
-      await incrementCurrency(tx, container.id, validated.fromCurrency, remainder / fromValue);
+  const { characterId, containerId, fromCurrency, toCurrency, amount, createdById } = validated;
+  return prisma.$transaction(async tx => {
+    await lockPurses(tx, characterId);
+    const container = await findPurse(tx, characterId, containerId);
+    const rates = getConversionRates(await getCharacterGameSystem(characterId, tx));
+    const fromValue = rates[fromCurrency];
+    const toValue = rates[toCurrency];
+    if (!fromValue || !toValue || fromCurrency === toCurrency) throw new CurrencyError('Invalid currency conversion');
+    if (getContainerCurrencyValue(container, fromCurrency, rates) < amount) {
+      throw new CurrencyError(`Insufficient ${fromCurrency} to convert`);
     }
+    const convertedAmount = Math.floor(amount * fromValue / toValue);
+    const remainder = amount * fromValue % toValue;
+    await decrementCurrency(tx, container.id, fromCurrency, amount - remainder / fromValue);
+    await incrementCurrency(tx, container.id, toCurrency, convertedAmount);
+    await recordTransaction(tx, {
+      characterId, toContainerId: container.id, type: TransactionType.CONVERT,
+      description: `Converted ${amount} ${fromCurrency} to ${convertedAmount} ${toCurrency}`,
+      sourceType: 'CONVERSION', createdById,
+    });
+    return { convertedAmount, remainder };
   });
-
-  await recordTransaction({
-    characterId: validated.characterId,
-    toContainerId: container.id,
-    type: TransactionType.CONVERT,
-    description: `Converted ${validated.amount} ${validated.fromCurrency} to ${convertedAmount} ${validated.toCurrency}`,
-    sourceType: 'CONVERSION',
-    createdById: validated.createdById,
-  });
-
-  return { convertedAmount, remainder };
 }
 
 /**
@@ -544,7 +357,7 @@ export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = 
   const parts: string[] = [];
   const shortParts: string[] = [];
 
-  if (gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.PATHFINDER_2E) {
+  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) || gameSystem === GameSystem.PATHFINDER_2E) {
     // D&D 5e / PF2e format
     if (amount.pp > 0) {
       parts.push(`${amount.pp.toLocaleString()} pp`);
@@ -556,7 +369,7 @@ export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = 
       shortParts.push(`${amount.gp}gp`);
       totalInLowest += amount.gp * rates.GP;
     }
-    if (gameSystem === GameSystem.DND_5E && amount.ep > 0) {
+    if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && amount.ep > 0) {
       parts.push(`${amount.ep.toLocaleString()} ep`);
       shortParts.push(`${amount.ep}ep`);
       totalInLowest += amount.ep * rates.EP;
@@ -717,8 +530,8 @@ export async function createCurrencyContainer(
 /**
  * Get character's game system
  */
-async function getCharacterGameSystem(characterId: string): Promise<GameSystem> {
-  const character = await prisma.character.findUnique({
+async function getCharacterGameSystem(characterId: string, tx: Prisma.TransactionClient): Promise<GameSystem> {
+  const character = await tx.character.findUnique({
     where: { id: characterId },
     select: { gameSystem: true },
   });
@@ -730,6 +543,7 @@ async function getCharacterGameSystem(characterId: string): Promise<GameSystem> 
  */
 export function getConversionRates(gameSystem: GameSystem): Record<string, number> {
   switch (gameSystem) {
+    case GameSystem.DND_5E_2024:
     case GameSystem.DND_5E:
       return DND_CONVERSION_RATES;
     case GameSystem.PATHFINDER_2E:
@@ -754,7 +568,7 @@ export function convertFromLowest(
   let remaining = totalInLowest;
   const result: CurrencyAmount = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
 
-  if (gameSystem === GameSystem.DND_5E) {
+  if (gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) {
     result.pp = Math.floor(remaining / rates.PP);
     remaining %= rates.PP;
     result.gp = Math.floor(remaining / rates.GP);
@@ -860,7 +674,7 @@ async function incrementCurrency(
 /**
  * Record a currency transaction
  */
-async function recordTransaction(data: {
+async function recordTransaction(tx: Prisma.TransactionClient, data: {
   characterId: string;
   fromContainerId?: string;
   toContainerId?: string;
@@ -878,7 +692,7 @@ async function recordTransaction(data: {
   sourceId?: string;
   createdById: string;
 }) {
-  await prisma.currencyTransaction.create({
+  await tx.currencyTransaction.create({
     data: {
       characterId: data.characterId,
       fromContainerId: data.fromContainerId,

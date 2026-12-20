@@ -3,9 +3,8 @@
 // Inventory Hook (Phase 5/7)
 // ============================================
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { api } from '../services/api';
-import { errorSummary } from '@/utils/errors';
 
 interface InventoryItem {
   id: string;
@@ -32,62 +31,79 @@ interface UseInventoryReturn {
   moveItem: (characterId: string, itemId: string, toContainerId: string) => Promise<void>;
 }
 
-export const useInventory = (characterId?: string): UseInventoryReturn => {
+export const useInventory = (characterId?: string, campaignId?: string): UseInventoryReturn => {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [containers, setContainers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchInventory = useCallback(async (cid: string) => {
+  const lastRead = useRef<symbol | null>(null);
+
+  const getInventory = useCallback(async (cid: string): Promise<InventoryItem[]> => {
+    const request = Symbol();
+    lastRead.current = request;
     setLoading(true);
     setError(null);
     try {
-      const response = await api.get<{ inventory: InventoryItem[]; containers: any[] }>(`/campaigns/${cid}/inventory`);
-      setInventory(response.data.inventory);
-      setContainers(response.data.containers);
+      if (!campaignId) throw new Error('Campaign is required');
+      const response = await api.get<InventoryItem[]>(`/api/campaigns/${campaignId}/characters/${cid}/inventory`);
+      if (lastRead.current === request) setInventory(response.data);
+      return response.data;
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to fetch inventory');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const getInventory = useCallback(async (cid: string): Promise<InventoryItem[]> => {
-    try {
-      const response = await api.get<{ inventory: InventoryItem[] }>(`/campaigns/${cid}/inventory`);
-      setInventory(response.data.inventory);
-      return response.data.inventory;
-    } catch (err) {
-      console.error('Failed to fetch inventory:', errorSummary(err));
+      if (lastRead.current === request) setError(err.response?.data?.message || 'Failed to fetch inventory');
       return [];
+    } finally {
+      if (lastRead.current === request) setLoading(false);
     }
-  }, []);
+  }, [campaignId]);
+
+  const fetchInventory = useCallback(async (cid: string) => {
+    await getInventory(cid);
+  }, [getInventory]);
 
   const addItem = useCallback(async (cid: string, item: InventoryItem) => {
-    await api.post(`/campaigns/${cid}/inventory`, item);
+    if (!campaignId) throw new Error('Campaign is required');
+    await api.post(`/api/campaigns/${campaignId}/characters/${cid}/inventory`, item);
     await fetchInventory(cid);
-  }, [fetchInventory]);
+  }, [campaignId, fetchInventory]);
 
   const removeItem = useCallback(async (cid: string, itemId: string, quantity: number) => {
-    await api.delete(`/campaigns/${cid}/inventory/${itemId}?quantity=${quantity}`);
+    if (!campaignId) throw new Error('Campaign is required');
+    if (!Number.isInteger(quantity) || quantity <= 0) throw new Error('Quantity must be a positive integer');
+    const items = await getInventory(cid);
+    const item = items.find((entry) => entry.id === itemId);
+    if (!item) throw new Error('Item not found');
+    const path = `/api/campaigns/${campaignId}/characters/${cid}/inventory/${itemId}`;
+    if (quantity > item.quantity) throw new Error('Not enough items in stack');
+    if (quantity < item.quantity) await api.patch(path, { quantity: item.quantity - quantity });
+    else await api.delete(path);
     await fetchInventory(cid);
-  }, [fetchInventory]);
+  }, [campaignId, fetchInventory, getInventory]);
 
   const updateItem = useCallback(async (cid: string, itemId: string, updates: Partial<InventoryItem>) => {
-    await api.patch(`/campaigns/${cid}/inventory/${itemId}`, updates);
+    if (!campaignId) throw new Error('Campaign is required');
+    await api.patch(`/api/campaigns/${campaignId}/characters/${cid}/inventory/${itemId}`, updates);
     await fetchInventory(cid);
-  }, [fetchInventory]);
+  }, [campaignId, fetchInventory]);
 
   const moveItem = useCallback(async (cid: string, itemId: string, toContainerId: string) => {
-    await api.post(`/campaigns/${cid}/inventory/move`, { itemId, toContainerId });
+    if (!campaignId) throw new Error('Campaign is required');
+    const items = await getInventory(cid);
+    const item = items.find((entry) => entry.id === itemId);
+    if (!item) throw new Error('Item not found');
+    await api.post(`/api/campaigns/${campaignId}/characters/${cid}/inventory/move`, {
+      itemId, fromContainerId: item.containerId ?? null, toContainerId, newLocation: 'CONTAINER',
+    });
     await fetchInventory(cid);
-  }, [fetchInventory]);
+  }, [campaignId, fetchInventory, getInventory]);
 
   useEffect(() => {
-    if (characterId) {
-      fetchInventory(characterId);
-    }
-  }, [characterId, fetchInventory]);
+    setInventory([]);
+    setContainers([]);
+    setLoading(false);
+    if (characterId && campaignId) void fetchInventory(characterId);
+    return () => { lastRead.current = null; };
+  }, [characterId, campaignId, fetchInventory]);
 
   return {
     inventory,

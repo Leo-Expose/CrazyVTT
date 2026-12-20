@@ -125,6 +125,9 @@ about; the list is not exhaustive.
   and change nothing, and no one is signed out. A new install gets it from
   the migrations. With the table described in the schema, `prisma db push` and
   `migrate dev` no longer offer to drop it.
+- `20261111090100_rebrand_default_instance_name` runs automatically on upgrade.
+  It changes the instance name from `CozyVTT` to `CrazyVTT` only when the old
+  default is still in use. Custom names are preserved.
 - `20261015033738_creature_template_author_set_null` - `CreatureTemplate.createdById`
   gets a foreign key to `User` that sets it to null when the author's account
   is deleted, and an index. This one changes rows, and like every migration it

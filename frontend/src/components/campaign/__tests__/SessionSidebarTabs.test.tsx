@@ -21,6 +21,8 @@ vi.mock('../InitiativeTracker', nothing);
 vi.mock('../SessionControls', nothing);
 vi.mock('../SessionHistory', nothing);
 vi.mock('../PersonalNotes', nothing);
+vi.mock('../PartyPoolPanel', nothing);
+vi.mock('../JournalPanel', nothing);
 
 import SessionSidebar from '../SessionSidebar';
 
@@ -29,7 +31,7 @@ const label = (name: string) => screen.getByRole('tab', { name }).querySelector(
 it('names every tab, and shows only the open tab\'s label in a narrow rail', () => {
   render(<SessionSidebar />);
 
-  for (const name of ['Chat', 'Dice', 'Initiative', 'Notes', 'Session']) {
+  for (const name of ['Chat', 'Dice', 'Initiative', 'Notes', 'Session', 'Resources', 'Journal']) {
     expect(screen.getByRole('tab', { name }).getAttribute('title')).toBe(name);
   }
   expect(label('Chat').className).not.toMatch(/sr-only/);

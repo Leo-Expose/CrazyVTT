@@ -5,6 +5,7 @@
 
 import { JournalEntry, JournalFolder, JournalImage, JournalVisibility, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { patchSchema } from '../validators/patchSchema';
 import { prisma } from '../config/database';
 
 // Validation schemas
@@ -17,7 +18,7 @@ const createFolderSchema = z.object({
   createdById: z.string().uuid(),
 });
 
-const updateFolderSchema = createFolderSchema.partial().omit({ campaignId: true, createdById: true });
+const updateFolderSchema = patchSchema(createFolderSchema.omit({ campaignId: true, createdById: true }));
 
 const createEntrySchema = z.object({
   campaignId: z.string().uuid(),
@@ -30,7 +31,7 @@ const createEntrySchema = z.object({
   createdById: z.string().uuid(),
 });
 
-const updateEntrySchema = createEntrySchema.partial().omit({ campaignId: true, createdById: true });
+const updateEntrySchema = patchSchema(createEntrySchema.omit({ campaignId: true, createdById: true }));
 
 const createImageSchema = z.object({
   entryId: z.string().uuid(),
@@ -59,7 +60,17 @@ export interface JournalTree {
 /**
  * Get journal folder tree for a campaign
  */
-export async function getJournalFolders(campaignId: string): Promise<JournalFolderWithChildren[]> {
+function visibleEntries(userId: string, userRole: 'DM' | 'PLAYER' | 'SPECTATOR'): Prisma.JournalEntryWhereInput {
+  if (userRole === 'DM') return {};
+  return {
+    OR: [
+      { visibility: 'PUBLIC' },
+      { visibility: 'PLAYER_SPECIFIC', allowedPlayerIds: { has: userId } },
+    ],
+  };
+}
+
+export async function getJournalFolders(campaignId: string, userId: string, userRole: 'DM' | 'PLAYER' | 'SPECTATOR'): Promise<JournalFolderWithChildren[]> {
   const folders = await prisma.journalFolder.findMany({
     where: { campaignId },
     orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],
@@ -85,7 +96,7 @@ export async function getJournalFolders(campaignId: string): Promise<JournalFold
   // Count entries per folder
   const entryCounts = await prisma.journalEntry.groupBy({
     by: ['folderId'],
-    where: { campaignId, folderId: { not: null } },
+    where: { campaignId, folderId: { not: null }, ...visibleEntries(userId, userRole) },
     _count: { id: true },
   });
 
@@ -113,28 +124,12 @@ export async function getJournalEntries(
 ): Promise<JournalEntryWithRelations[]> {
   const { folderId, userId, userRole, visibility } = options;
 
-  // Build visibility filter
-  const visibilityFilter: Prisma.JournalEntryWhereInput = {};
-  if (visibility) {
-    visibilityFilter.visibility = visibility;
-  } else {
-    // Default visibility logic based on role
-    if (userRole === 'DM') {
-      // DM sees everything
-    } else {
-      // Players see PUBLIC and PLAYER_SPECIFIC where they're listed
-      visibilityFilter.OR = [
-        { visibility: 'PUBLIC' },
-        { visibility: 'PLAYER_SPECIFIC', allowedPlayerIds: { has: userId } },
-      ];
-    }
-  }
-
   const entries = await prisma.journalEntry.findMany({
     where: {
       campaignId,
-      folderId: folderId ?? undefined,
-      ...visibilityFilter,
+      folderId,
+      visibility,
+      ...visibleEntries(userId, userRole),
     },
     include: {
       createdBy: { select: { id: true, displayName: true } },
@@ -337,28 +332,30 @@ export async function createJournalFolder(data: z.infer<typeof createFolderSchem
  * Update a journal folder (DM only)
  */
 export async function updateJournalFolder(
+  campaignId: string,
   folderId: string,
   data: z.infer<typeof updateFolderSchema>
 ): Promise<JournalFolder | null> {
   const validated = updateFolderSchema.parse(data);
 
   // Get the folder to check campaign
-  const folder = await prisma.journalFolder.findUnique({ where: { id: folderId } });
+  const folder = await prisma.journalFolder.findUnique({ where: { id: folderId, campaignId } });
   if (!folder) return null;
 
-  if (validated.parentId) {
-    const parent = await prisma.journalFolder.findUnique({ where: { id: validated.parentId } });
-    if (!parent || parent.campaignId !== folder.campaignId) {
-      throw new Error('Parent folder not found in this campaign');
-    }
-    // Prevent circular reference
-    if (validated.parentId === folderId) {
-      throw new Error('Folder cannot be its own parent');
-    }
+  const visited = new Set([folderId]);
+  let parentId = validated.parentId;
+  while (parentId) {
+    if (visited.has(parentId)) throw new Error('Folder cannot be its own ancestor');
+    visited.add(parentId);
+    const parent: { parentId: string | null } | null = await prisma.journalFolder.findUnique({
+      where: { id: parentId, campaignId }, select: { parentId: true },
+    });
+    if (!parent) throw new Error('Parent folder not found in this campaign');
+    parentId = parent.parentId;
   }
 
   return prisma.journalFolder.update({
-    where: { id: folderId },
+    where: { id: folderId, campaignId },
     data: validated,
   });
 }
@@ -367,11 +364,12 @@ export async function updateJournalFolder(
  * Delete a journal folder (DM only)
  */
 export async function deleteJournalFolder(
+  campaignId: string,
   folderId: string,
   cascade: boolean = false
 ): Promise<boolean> {
   const folder = await prisma.journalFolder.findUnique({
-    where: { id: folderId },
+    where: { id: folderId, campaignId },
     include: { _count: { select: { children: true, entries: true } } },
   });
 
@@ -382,14 +380,7 @@ export async function deleteJournalFolder(
   }
 
   await prisma.$transaction(async (tx) => {
-    // Move entries to unassigned (null folder) if cascade, or they'll be deleted with the folder
-    if (!cascade) {
-      await tx.journalEntry.updateMany({
-        where: { folderId },
-        data: { folderId: null },
-      });
-    }
-
+    // JournalEntry.folder uses ON DELETE SET NULL, including for descendants.
     // Delete children recursively
     await deleteFolderRecursive(tx, folderId);
 
@@ -429,8 +420,8 @@ export async function addJournalImage(data: z.infer<typeof createImageSchema>): 
 /**
  * Remove image from journal entry
  */
-export async function removeJournalImage(imageId: string): Promise<boolean> {
-  const result = await prisma.journalImage.deleteMany({ where: { id: imageId } });
+export async function removeJournalImage(entryId: string, imageId: string): Promise<boolean> {
+  const result = await prisma.journalImage.deleteMany({ where: { id: imageId, entryId } });
   return result.count > 0;
 }
 
@@ -443,7 +434,7 @@ export async function getJournalTree(
   userRole: 'DM' | 'PLAYER' | 'SPECTATOR'
 ): Promise<JournalTree> {
   const [folders, unassignedEntries] = await Promise.all([
-    getJournalFolders(campaignId),
+    getJournalFolders(campaignId, userId, userRole),
     getJournalEntries(campaignId, { folderId: null, userId, userRole }),
   ]);
 

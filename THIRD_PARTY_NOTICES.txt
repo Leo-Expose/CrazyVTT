@@ -147,6 +147,101 @@ are in frontend/package-lock.json.
   License: MIT
   https://github.com/TanStack/query
 
+date-fns 4.x
+  Copyright (c) 2021 Sasha Koss and Lesha Koss https://kossnocorp.net
+  License: MIT
+  https://github.com/date-fns/date-fns
+
+@tiptap/extension-color 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-highlight 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-image 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-link 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-placeholder 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-subscript 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-superscript 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-table 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-table-cell 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-table-header 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-table-row 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-task-item 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-task-list 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-text-align 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-text-style 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/extension-underline 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/react 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
+@tiptap/starter-kit 3.x
+  Copyright (c) 2025, Tiptap GmbH
+  License: MIT
+  https://github.com/ueberdosis/tiptap
+
 axios 1.x
   Copyright (c) Matt Zabriskie & Collaborators
   License: MIT

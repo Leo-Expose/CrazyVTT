@@ -37,7 +37,7 @@ CrazyVTT uses **session-based authentication**. The session cookie is set on log
 
 ### Session Cookie
 
-- **Cookie name:** `crazyvtt.sid`, always. It is signed with `SESSION_SECRET`, which does not change the name
+- **Cookie name:** `cozyvtt.sid`, always. It is signed with `SESSION_SECRET`, which does not change the name
 - **Flags:** `httpOnly` and `sameSite: lax`. `Secure` is added only when the request reached the server over HTTPS, directly or through a proxy that sends `X-Forwarded-Proto: https`, so an install served over plain HTTP sends the cookie without it. The bundled nginx passes that header on only from a proxy listed in `NGINX_TRUSTED_PROXIES` in `.env`
 - **Duration:** the session ends after `SESSION_MAX_AGE` (default 1 hour) with no request, and every request starts that count again. With "remember me" the window is `REMEMBER_ME_MAX_AGE` (default 30 days). Every session also ends `REMEMBER_ME_MAX_AGE` after it was made, however active, with 401 "Your sign-in has reached its 30-day limit. Sign in again." and `code: "SIGN_IN_EXPIRED"`; an account keeps at most 20 live sessions, and each sign-in ends those beyond 20 that are due to end soonest
 
@@ -723,7 +723,7 @@ Upload a `.crazyvtt` archive and return its manifest preview without creating an
   "preview": {
     "formatVersion": 1,
     "exportedAt": "2026-04-18T12:00:00.000Z",
-    "exportedFrom": "CrazyVTT v1.5.4",
+    "exportedFrom": "CrazyVTT v1.6.0",
     "campaignName": "The Lost Mines",
     "gameSystem": "DND_5E",
     "mapCount": 5,
@@ -1783,10 +1783,10 @@ List all accessible rulebooks for the active user/campaign.
 - **Access:** Authenticated member
 - **Response:** `200 OK` with array of `{ id, title, system, pageCount, isProcessed }`
 
-### `GET /api/rulebooks/:id/search`
-Query parsed rulebook sections, spells, monsters, and items by keyword.
-- **Parameters:** `?q=fireball&type=spell`
-- **Response:** `200 OK` with matching entities and rulebook citation page numbers.
+### `GET /api/rulebooks/:id/chunks`
+List parsed rulebook chunks. The optional `contentType`, `page`, and `limit` query parameters filter and paginate the results.
+- **Access:** Campaign member
+- **Response:** `200 OK` with `data` and `pagination`.
 
 ---
 
@@ -1819,16 +1819,16 @@ Sell items from player inventory to the shop.
 
 ## Inventory & Currency Endpoints
 
-### `GET /api/campaigns/:campaignId/inventory`
-Get inventory and container list for campaign characters.
+### `GET /api/campaigns/:campaignId/characters/:characterId/inventory`
+Get inventory items for a character in the campaign.
 - **Access:** Campaign Member
 
-### `POST /api/characters/:characterId/currency/add`
+### `POST /api/campaigns/:campaignId/characters/:characterId/currency/add`
 Add currency denominations (cp, sp, ep, gp, pp) to character wallet/containers.
 - **Access:** Character Owner or Campaign DM
 
-### `POST /api/characters/:characterId/currency/spend`
-Deduct currency with automatic denomination conversion.
+### `POST /api/campaigns/:campaignId/characters/:characterId/currency/remove`
+Remove the specified currency denominations from a character's containers.
 - **Access:** Character Owner or Campaign DM
 
 ---

@@ -60,6 +60,7 @@ function applyHpDelta(
   const charData = stored as CharacterHpData;
   switch (gameSystem) {
     case 'DND_5E':
+    case 'DND_5E_2024':
     case 'PATHFINDER_2E': {
       if (!charData?.hp || typeof charData.hp.maximum !== 'number') {
         return { error: 'Character does not have HP tracking' };
@@ -289,7 +290,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to spend this character\'s hit dice');
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E') {
+      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
         socket.emit('error', { message: 'Hit dice are not tracked for this game system' });
         return;
       }
@@ -355,7 +356,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       );
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E') {
+      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
         socket.emit('error', { message: 'Automated rest recovery is only supported for D&D 5e characters' });
         return;
       }
@@ -394,12 +395,12 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
             sheetData.spellcasting = spellcasting;
           }
 
-          // 4. Regain up to half total hit dice (min 1)
+          // The 2024 rules restore all hit dice. The 2014 rules restore half, minimum one.
           if (Array.isArray(sheetData.hitDice)) {
             sheetData.hitDice = sheetData.hitDice.map((hd: { maximum?: unknown; remaining?: unknown; class?: string; total?: string; die?: string }) => {
               const max = typeof hd.maximum === 'number' && Number.isFinite(hd.maximum) && hd.maximum > 0 ? hd.maximum : 1;
               const rem = typeof hd.remaining === 'number' && Number.isFinite(hd.remaining) && hd.remaining >= 0 ? hd.remaining : 0;
-              const regained = Math.max(1, Math.floor(max / 2));
+              const regained = character.gameSystem === 'DND_5E_2024' ? max : Math.max(1, Math.floor(max / 2));
               return { ...hd, remaining: Math.min(max, rem + regained) };
             });
           }
@@ -465,7 +466,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       );
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E') {
+      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
         socket.emit('error', { message: 'Spell slot tracking is only supported for D&D 5e characters' });
         return;
       }

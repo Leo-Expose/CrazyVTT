@@ -116,6 +116,38 @@ const REACHES_TABLE_AS: Record<string, string> = {
   'walls:replace': 'walls:replaced',
 };
 
+// These commands can depend on a pending action, an undo stack, or an
+// existing layer. Some reply privately. Verify the role refusal directly,
+// without assuming a successful command would broadcast to everyone.
+const COMMANDS: Record<string, () => unknown> = {
+  'action:dmReview': () => ({ resolutionId: randomUUID(), action: 'approve' }),
+  'dice.audit': () => ({}),
+  'dice.reshuffleDeck': () => ({ expression: '1d20' }),
+  'dice.setMode': () => ({ mode: 'random' }),
+  'erase': () => ({ mapId, layerId: wallId, x: 1, y: 1, radius: 1 }),
+  'fog:reveal_shape': () => ({ mapId, shape: { type: 'circle', x: 1, y: 1, radius: 1 } }),
+  'fog:toggle_party_vision': () => ({ mapId, enabled: true }),
+  'image:upload': () => ({ mapId, assetId: wallId }),
+  'layer:create': () => ({ mapId, name: 'Scenery', type: 'TILE' }),
+  'layer:data:update': () => ({ mapId, layerId: wallId, data: {} }),
+  'layer:merge-down': () => ({ mapId, layerId: wallId }),
+  'layer:reorder': () => ({ mapId, layerIds: [wallId] }),
+  'layer:update': () => ({ mapId, layerId: wallId, changes: { name: 'Scenery' } }),
+  'map:redo': () => ({ mapId }),
+  'map:undo': () => ({ mapId }),
+  'movement:dm_override': () => ({ mapId, tokenId: tokenA, x: 1, y: 1 }),
+  'movement:mode_change': () => ({ mapId, tokenId: tokenA, movementMode: 'walk' }),
+  'override:issue': () => ({ campaignId, reason: 'Review' }),
+  'override:revert': () => ({ campaignId, overrideId: wallId }),
+  'shape:delete': () => ({ mapId, layerId: wallId, shapeId: lightId }),
+  'shape:draw': () => ({ mapId, layerId: wallId, shape: { type: 'circle' } }),
+  'shape:update': () => ({ mapId, layerId: wallId, shapeId: lightId, updates: {} }),
+  'spell:resolve': () => ({ castId: wallId, spellName: 'Light', results: [] }),
+  'tile:place': () => ({ mapId, layerId: wallId, x: 0, y: 0, tileId: lightId }),
+  'tile:rectangle': () => ({ mapId, layerId: wallId, x: 0, y: 0, width: 1, height: 1 }),
+  'tile:remove': () => ({ mapId, layerId: wallId, x: 0, y: 0 }),
+};
+
 /** What the guide's event table marks "DM only". */
 function dmOnlyInGuide(): string[] {
   const guide = fs.readFileSync(path.resolve(__dirname, '../../../docs/WEBSOCKET_DOCUMENTATION.md'), 'utf8');
@@ -191,7 +223,7 @@ afterAll(async () => {
 });
 
 it('has a payload for every event the guide marks DM only, and none for any other', () => {
-  expect(Object.keys(PAYLOADS).sort()).toEqual(dmOnlyInGuide().sort());
+  expect([...Object.keys(PAYLOADS), ...Object.keys(COMMANDS)].sort()).toEqual(dmOnlyInGuide().sort());
 });
 
 it('knows what the table hears from the DM for every one of those events', () => {
@@ -213,6 +245,11 @@ describe.each(['PLAYER', 'SPECTATOR'] as const)('a %s', (role) => {
       const told = waitForEvent<{ message: string }>(sender, 'error', 2000).then(() => true, () => false);
       sender.emit(event, payload());
       if (!(await told)) notRefused.push(event);
+    }
+    for (const [event, payload] of Object.entries(COMMANDS)) {
+      const refusal = waitForEvent<{ message: string }>(sender, 'error', 3000);
+      sender.emit(event, payload());
+      expect({ event, message: (await refusal).message }).toEqual({ event, message: expect.stringMatching(/DM|Dungeon Master/i) });
     }
     // Long enough for a broadcast that a refusal let through to arrive.
     await expectNoEvent(dm, 'never-sent', 400);

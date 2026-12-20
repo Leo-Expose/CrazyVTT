@@ -75,8 +75,8 @@ describe('isPlainTextFile', () => {
 
   describe('refuses what only claims to be text', () => {
     it('an executable renamed .md', async () => {
-      const elf = await fs.readFile('/bin/ls');
-      expect(await isPlainTextFile(await write('ls.md', elf))).toBe(false);
+      const executable = await fs.readFile(process.platform === 'win32' ? path.join(process.env.SystemRoot!, 'System32', 'where.exe') : '/bin/ls');
+      expect(await isPlainTextFile(await write('ls.md', executable))).toBe(false);
     });
 
     it('NUL bytes anywhere, including after a long text preamble', async () => {

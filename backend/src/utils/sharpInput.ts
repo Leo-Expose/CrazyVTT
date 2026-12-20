@@ -39,6 +39,10 @@ export const ALLOWED_LIBVIPS_READERS: readonly string[] = [
   'VipsForeignLoadNsgifBuffer',
 ];
 
+// Cached libvips operations can keep files locked after metadata() resolves.
+// On Windows this prevents rejecting, replacing or moving an upload.
+if (process.platform === 'win32') sharp.cache(false);
+
 sharp.block({ operation: ['VipsForeignLoad'] });
 sharp.unblock({ operation: [...ALLOWED_LIBVIPS_READERS] });
 

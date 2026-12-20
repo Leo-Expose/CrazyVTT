@@ -20,7 +20,7 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 
 const BACKEND = path.resolve(__dirname, '../../..');
-const PRISMA = path.join(BACKEND, 'node_modules', '.bin', process.platform === 'win32' ? 'prisma.cmd' : 'prisma');
+const PRISMA = path.join(BACKEND, 'node_modules', 'prisma', 'build', 'index.js');
 
 export interface IsolatedSchema {
   /** DATABASE_URL for the schema. */
@@ -40,7 +40,7 @@ export function createIsolatedSchema(name: string): IsolatedSchema {
 
   const drop = (): void => {
     // prisma.config.ts gives the command-line tools DATABASE_URL.
-    execFileSync(PRISMA, ['db', 'execute', '--stdin'], {
+    execFileSync(process.execPath, [PRISMA, 'db', 'execute', '--stdin'], {
       cwd: BACKEND,
       env: { ...process.env, DATABASE_URL: base },
       input: `DROP SCHEMA IF EXISTS "${name}" CASCADE;`,
@@ -51,7 +51,7 @@ export function createIsolatedSchema(name: string): IsolatedSchema {
   drop();
   // The schema is empty, so the push has nothing to lose; one that would
   // lose data stops with an error.
-  execFileSync(PRISMA, ['db', 'push'], {
+  execFileSync(process.execPath, [PRISMA, 'db', 'push'], {
     cwd: BACKEND,
     env: { ...process.env, DATABASE_URL: url },
     stdio: ['ignore', 'pipe', 'pipe'],

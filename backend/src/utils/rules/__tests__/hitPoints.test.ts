@@ -34,7 +34,7 @@ describe('grantTemporaryHitPoints', () => {
   // Checked against the D&D 5e Basic Rules and the Pathfinder 2e Core
   // Rulebook: temporary hit points never add together, and a creature that
   // already has some keeps them or takes the new ones.
-  it.each(['DND_5E', 'PATHFINDER_2E'])('in %s offers keeping what a creature has or taking the new ones, never both added', (system) => {
+  it.each(['DND_5E', 'DND_5E_2024', 'PATHFINDER_2E'])('in %s offers keeping what a creature has or taking the new ones, never both added', (system) => {
     expect(grantTemporaryHitPoints(10, 12, system)).toEqual({ keep: 10, take: 12 });
     expect(grantTemporaryHitPoints(10, 4, system)).toEqual({ keep: 10, take: 4 });
   });

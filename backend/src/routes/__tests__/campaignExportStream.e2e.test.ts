@@ -13,6 +13,7 @@
 
 import crypto from 'crypto';
 import fs from 'fs';
+import files from 'fs/promises';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -152,12 +153,15 @@ describe('a campaign export', () => {
     expect(call?.[1]).toMatchObject({ archiveSize: res.body.length });
   }, 60_000);
 
-  // Root reads a file whatever its mode, so the refusal below cannot be set
-  // up for it.
-  const asAnAccount = process.getuid?.() === 0 ? it.skip : it;
-  asAnAccount('ends the download unfinished when a picture cannot be read, and the server carries on', async () => {
+  it('ends the download unfinished when a picture cannot be read, and the server carries on', async () => {
     await mapWithPicture('Locked Keep', 2 * MB);
-    fs.chmodSync(path.join(UPLOAD_DIR, 'Locked Keep.png'), 0o000);
+    const original = files.open.bind(files);
+    const refused = jest.spyOn(files, 'open').mockImplementation(async (file, flags, mode) => {
+      if (file === path.join(UPLOAD_DIR, 'Locked Keep.png')) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return original(file, flags, mode);
+    });
     const failed = jest.spyOn(logger, 'error');
     try {
       const ended = await new Promise<string>((resolve) => {
@@ -172,10 +176,16 @@ describe('a campaign export', () => {
       });
 
       expect(ended).toBe('cut off');
+      // The socket close can reach the client before the pipeline callback.
+      const deadline = Date.now() + 2000;
+      while (!failed.mock.calls.length && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
       expect(failed.mock.calls.some((call) => (call as unknown[])[0] === 'Campaign export stopped part-way')).toBe(true);
       expect((await agent.get('/api/auth/me')).status).toBe(200);
     } finally {
-      fs.chmodSync(path.join(UPLOAD_DIR, 'Locked Keep.png'), 0o600);
+      failed.mockRestore();
+      refused.mockRestore();
     }
   }, 60_000);
 

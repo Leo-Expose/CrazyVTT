@@ -42,7 +42,7 @@ describe('generateThumbnail', () => {
   ])('makes one from a %s picture, at most 512 pixels on its longer side', async (_format, make, ext) => {
     const file = await write(`picture.${ext}`, await make());
     const thumbnail = await generateThumbnail(file);
-    expect(thumbnail).toBe(path.join(dir, `thumb_picture.${ext}`));
+    expect(path.normalize(thumbnail!)).toBe(path.join(dir, `thumb_picture.${ext}`));
     const meta = await sharp(thumbnail!).metadata();
     expect([meta.width, meta.height]).toEqual([512, 341]);
   });

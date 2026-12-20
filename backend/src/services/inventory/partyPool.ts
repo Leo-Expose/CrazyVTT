@@ -6,6 +6,7 @@
 
 import { PartyResourcePool, PartyResourceTransaction, GameSystem, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { patchSchema } from '../../validators/patchSchema';
 import { prisma } from '../../config/database';
 
 // Validation schemas
@@ -31,7 +32,9 @@ const createPoolSchema = z.object({
   createdById: z.string().uuid(),
 });
 
-const updatePoolSchema = createPoolSchema.partial().omit({ campaignId: true, createdById: true });
+const updatePoolSchema = patchSchema(createPoolSchema.pick({
+  name: true, description: true, isDefault: true, allowPlayerWithdraw: true,
+}));
 
 export interface PoolCurrencyAmount {
   cp: number;
@@ -219,6 +222,9 @@ async function removeCurrencyFromCharacter(
   description: string
 ): Promise<void> {
   {
+    // Serialize contributions that debit the same character's containers.
+    await tx.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${characterId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "CurrencyContainer" WHERE "characterId" = ${characterId} ORDER BY "id" FOR UPDATE`;
     const containers = await tx.currencyContainer.findMany({
       where: { characterId },
       orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }],
@@ -236,14 +242,15 @@ async function removeCurrencyFromCharacter(
         cash: acc.cash + c.cash,
         custom: mergeCustom(acc.custom, c.custom as Record<string, number> | undefined),
       }),
-      { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0, custom: {} }
+      { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0, custom: {} as Record<string, number> }
     );
 
     // Check sufficient funds
     if (totalAvailable.cp < amounts.cp || totalAvailable.sp < amounts.sp ||
         totalAvailable.ep < amounts.ep || totalAvailable.gp < amounts.gp ||
         totalAvailable.pp < amounts.pp || totalAvailable.nuyen < amounts.nuyen ||
-        totalAvailable.cash < amounts.cash) {
+        totalAvailable.cash < amounts.cash ||
+        Object.entries(amounts.custom ?? {}).some(([key, value]) => (totalAvailable.custom[key] ?? 0) < value)) {
       throw new Error('Insufficient funds in character\'s containers');
     }
 
@@ -323,13 +330,15 @@ async function addCurrencyToCharacter(
   createdById: string,
   description: string
 ): Promise<void> {
-  const container = await tx.currencyContainer.findFirst({
+  await tx.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${characterId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "CurrencyContainer" WHERE "characterId" = ${characterId} ORDER BY "id" FOR UPDATE`;
+  let container = await tx.currencyContainer.findFirst({
     where: { characterId, isDefault: true },
   });
 
   if (!container) {
     // Create default container if it doesn't exist
-    await tx.currencyContainer.create({
+    container = await tx.currencyContainer.create({
       data: {
         characterId,
         name: 'Main Purse',
@@ -357,7 +366,7 @@ async function addCurrencyToCharacter(
       cash: { increment: amounts.cash },
     };
     if (amounts.custom) {
-      updateData.custom = { ...existingCustom, ...amounts.custom };
+      updateData.custom = mergeCustom(existingCustom, amounts.custom);
     }
     await tx.currencyContainer.update({
       where: { id: container.id },
@@ -369,7 +378,7 @@ async function addCurrencyToCharacter(
   await tx.currencyTransaction.create({
     data: {
       characterId,
-      toContainerId: container?.id,
+      toContainerId: container.id,
       type: 'ADD' as const,
       cp: amounts.cp,
       sp: amounts.sp,
@@ -401,6 +410,9 @@ export async function contributeToPool(
   if (!pool) throw new Error('Pool not found');
 
   await prisma.$transaction(async (tx) => {
+    // Acquire pool before character locks, as withdrawals do, to avoid
+    // opposite-order transfers deadlocking each other.
+    await tx.$queryRaw`SELECT "id" FROM "PartyResourcePool" WHERE "id" = ${poolId} FOR UPDATE`;
     // Remove from character
     await removeCurrencyFromCharacter(tx, characterId, amounts, userId, description);
 
@@ -415,7 +427,8 @@ export async function contributeToPool(
       cash: { increment: amounts.cash },
     };
     if (amounts.custom) {
-      updateData.custom = { ...(pool.custom as Record<string, number> || {}), ...amounts.custom };
+      const current = await lockPoolCustom(tx, poolId);
+      updateData.custom = mergeCustom(current, amounts.custom);
     }
     await tx.partyResourcePool.update({
       where: { id: poolId },
@@ -484,6 +497,14 @@ export async function withdrawFromPool(
     });
     if (debit.count !== 1) throw new Error('Insufficient funds in pool');
 
+    if (amounts.custom) {
+      const current = await lockPoolCustom(tx, poolId);
+      if (Object.entries(amounts.custom).some(([key, value]) => (current[key] ?? 0) < value)) {
+        throw new Error('Insufficient funds in pool');
+      }
+      await tx.partyResourcePool.update({ where: { id: poolId }, data: { custom: subtractCustom(current, amounts.custom) } });
+    }
+
     // Add to character
     await addCurrencyToCharacter(tx, characterId, amounts, userId, description);
 
@@ -522,17 +543,16 @@ export async function adjustPool(
   sourceType?: string,
   sourceId?: string
 ): Promise<PartyResourcePool> {
-  const pool = await prisma.partyResourcePool.findUnique({ where: { id: poolId } });
-  if (!pool) throw new Error('Pool not found');
-
-  // Check if adjustment would make any currency negative
-  if (pool.cp + amounts.cp < 0 || pool.sp + amounts.sp < 0 || pool.ep + amounts.ep < 0 ||
-      pool.gp + amounts.gp < 0 || pool.pp + amounts.pp < 0 || pool.nuyen + amounts.nuyen < 0 ||
-      pool.cash + amounts.cash < 0) {
-    throw new Error('Adjustment would make pool balance negative');
-  }
-
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "PartyResourcePool" WHERE "id" = ${poolId} FOR UPDATE`;
+    const pool = await tx.partyResourcePool.findUnique({ where: { id: poolId } });
+    if (!pool) throw new Error('Pool not found');
+    if (pool.cp + amounts.cp < 0 || pool.sp + amounts.sp < 0 || pool.ep + amounts.ep < 0 ||
+        pool.gp + amounts.gp < 0 || pool.pp + amounts.pp < 0 || pool.nuyen + amounts.nuyen < 0 ||
+        pool.cash + amounts.cash < 0) {
+      throw new Error('Adjustment would make pool balance negative');
+    }
+
     const updateData: Prisma.PartyResourcePoolUpdateInput = {};
     if (amounts.cp !== 0) updateData.cp = { increment: amounts.cp };
     if (amounts.sp !== 0) updateData.sp = { increment: amounts.sp };
@@ -542,7 +562,9 @@ export async function adjustPool(
     if (amounts.nuyen !== 0) updateData.nuyen = { increment: amounts.nuyen };
     if (amounts.cash !== 0) updateData.cash = { increment: amounts.cash };
     if (amounts.custom) {
-      updateData.custom = { ...(pool.custom as Record<string, number> || {}), ...amounts.custom };
+      const next = mergeCustom(pool.custom as Record<string, number> | undefined, amounts.custom);
+      if (Object.values(next).some(value => value < 0)) throw new Error('Adjustment would make pool balance negative');
+      updateData.custom = next;
     }
 
     await tx.partyResourcePool.update({
@@ -550,19 +572,19 @@ export async function adjustPool(
       data: updateData,
     });
 
-    // Record pool transaction (use absolute amounts for the transaction record)
+    // Keep signs so the log distinguishes credits from deductions.
     await tx.partyResourceTransaction.create({
       data: {
         poolId,
         characterId: null, // DM adjustment
         type: 'DM_ADJUST',
-        cp: Math.abs(amounts.cp),
-        sp: Math.abs(amounts.sp),
-        ep: Math.abs(amounts.ep),
-        gp: Math.abs(amounts.gp),
-        pp: Math.abs(amounts.pp),
-        nuyen: Math.abs(amounts.nuyen),
-        cash: Math.abs(amounts.cash),
+        cp: amounts.cp,
+        sp: amounts.sp,
+        ep: amounts.ep,
+        gp: amounts.gp,
+        pp: amounts.pp,
+        nuyen: amounts.nuyen,
+        cash: amounts.cash,
         custom: amounts.custom,
         description,
         sourceType,
@@ -612,6 +634,14 @@ export async function spendFromPool(
       },
     });
     if (debit.count !== 1) throw new Error('Insufficient funds in pool');
+
+    if (amounts.custom) {
+      const current = await lockPoolCustom(tx, poolId);
+      if (Object.entries(amounts.custom).some(([key, value]) => (current[key] ?? 0) < value)) {
+        throw new Error('Insufficient funds in pool');
+      }
+      await tx.partyResourcePool.update({ where: { id: poolId }, data: { custom: subtractCustom(current, amounts.custom) } });
+    }
 
     // Record pool transaction
     await tx.partyResourceTransaction.create({
@@ -666,6 +696,14 @@ export async function depositLootToPool(
   }).parse(distribution.currency || {});
 
   await prisma.$transaction(async (tx) => {
+    // A distribution can be deposited only once, even if requests race or
+    // target different pools. Serialize on the distribution row first.
+    await tx.$queryRaw`SELECT "id" FROM "LootDistribution" WHERE "id" = ${distributionId} FOR UPDATE`;
+    const previous = await tx.partyResourceTransaction.findFirst({
+      where: { sourceType: 'LOOT', sourceId: distributionId }, select: { id: true },
+    });
+    if (previous) throw new Error('Loot distribution already deposited');
+
     // Add to pool
     const updateData: Prisma.PartyResourcePoolUpdateInput = {
       cp: { increment: currency.cp },
@@ -678,7 +716,8 @@ export async function depositLootToPool(
     };
     const currencyCustom = currency.custom as Record<string, number> | undefined;
     if (currencyCustom && typeof currencyCustom === 'object' && !Array.isArray(currencyCustom)) {
-      updateData.custom = { ...(pool.custom as Record<string, number> || {}), ...currencyCustom };
+      const current = await lockPoolCustom(tx, poolId);
+      updateData.custom = mergeCustom(current, currencyCustom);
     }
 
     await tx.partyResourcePool.update({
@@ -723,6 +762,7 @@ export function formatPoolCurrency(
   let totalInLowest: number;
 
   switch (gameSystem) {
+    case GameSystem.DND_5E_2024:
     case GameSystem.DND_5E:
     case GameSystem.PATHFINDER_2E: {
       const rates = gameSystem === GameSystem.PATHFINDER_2E ? { CP: 1, SP: 10, GP: 100, PP: 1000 } : { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };
@@ -769,6 +809,13 @@ export function formatPoolCurrency(
 }
 
 // Helper functions
+async function lockPoolCustom(tx: Prisma.TransactionClient, poolId: string): Promise<Record<string, number>> {
+  await tx.$queryRaw`SELECT "id" FROM "PartyResourcePool" WHERE "id" = ${poolId} FOR UPDATE`;
+  const pool = await tx.partyResourcePool.findUnique({ where: { id: poolId }, select: { custom: true } });
+  if (!pool) throw new Error('Pool not found');
+  return (pool.custom as Record<string, number> | null) ?? {};
+}
+
 function mergeCustom(target: Record<string, number> | undefined, source: Record<string, number> | undefined): Record<string, number> {
   if (!source) return target || {};
   if (!target) return { ...source };

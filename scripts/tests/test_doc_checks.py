@@ -62,6 +62,11 @@ APP = '''
 
 
 class SpecCoverage(unittest.TestCase):
+    def test_live_shop_routes_use_one_campaign_and_shops_prefix(self):
+        sc = load('spec-coverage')
+        self.assertIn('GET /api/campaigns/:x/shops', sc.routed())
+        self.assertIn('POST /api/campaigns/:x/shops/:x/buy', sc.routed())
+
     def inventory(self, app=APP, routes=None, server='const app = createApp(options);\n'):
         files = {'app.ts': app, 'server.ts': server}
         for name, text in (routes or {}).items():
@@ -147,6 +152,19 @@ class ClientCalls(unittest.TestCase):
             'POST /api/admin/backups/restore',
         })
         self.assertEqual(problems, [])
+
+    def test_tracks_forwarded_urls_at_the_call_site(self):
+        src = Sources({
+            'services/api.ts': "get<T = unknown>(url: string, config?: AxiosRequestConfig) { return this.client.get<T>(url, config); }",
+            'list.ts': "import { api } from './services/api'; const path = `/api/users/${id}`; api.get(path); api.get(dynamic);",
+        })
+        self.addCleanup(src.close)
+        sc = load('spec-coverage')
+        sc.CLIENT = src.path('services/api.ts')
+        calls, problems = sc.client_calls()
+        self.assertEqual(calls, {'GET /api/users/:x'})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('list.ts:1', problems[0])
 
     def test_names_a_request_whose_address_it_cannot_read(self):
         _calls, problems = self.calls("async a(url: string) { return this.client.get(url); }\n")

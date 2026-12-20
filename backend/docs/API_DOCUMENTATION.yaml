@@ -12484,6 +12484,1324 @@ paths:
                 error: Service Unavailable
                 message: The instance is being restored from a backup. Try again in a minute; everyone signs in again once it has finished.
 
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character advancement]
+      summary: Read XP and pending level choices
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/hp-roll:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character advancement]
+      summary: Roll hit points for a class
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/level-up/confirm:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character advancement]
+      summary: Apply choices for one earned level
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/level-up/preview:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character advancement]
+      summary: Preview choices for the next earned level
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/log:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character advancement]
+      summary: Read advancement history
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/milestone:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character advancement]
+      summary: Award a milestone level
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/advancement/xp:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character advancement]
+      summary: Award experience to one character
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/advancement/xp/bulk:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character advancement]
+      summary: Award experience to several characters
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character drafts]
+      summary: Read the draft character sheet
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/conflicts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character drafts]
+      summary: List draft conflicts
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/history:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character drafts]
+      summary: Read the draft change history
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/lock:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Lock a field for editing
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/locks:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Character drafts]
+      summary: List active field locks
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/override:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Override a draft edit
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/patch:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Apply a change to a character draft
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/resolve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Resolve a draft conflict
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/suggest:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Suggest a draft edit
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/characters/{id}/draft/unlock:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Character drafts]
+      summary: Release a field lock
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/attunement:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read attunement and available slots
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      summary: Attune an item
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/attunement/{slotId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+      - { name: slotId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [Inventory]
+      summary: End an attunement
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      tags: [Inventory]
+      summary: Update an attunement slot
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/attunement/short-rest:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Apply attunement changes during a short rest
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/attunement/slots:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: List attunement slots
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/attunement/warnings:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: List attunement warnings
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/containers:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Create an inventory container
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/containers/{containerId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+      - { name: containerId, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Inventory]
+      summary: Edit a container
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Inventory]
+      summary: Remove a container
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    get:
+      tags: [Inventory]
+      summary: Read a container
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/containers/defaults:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Create the default inventory containers
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/containers/tree:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read the inventory container hierarchy
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/add:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Deposit currency
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/containers:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: List currency containers
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      summary: Create a currency container
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/containers/{containerId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+      - { name: containerId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read a currency balance
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/convert:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Convert between denominations
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/remove:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Deduct currency
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/total:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Total all currency containers
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/transactions:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read currency transaction history
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/currency/transfer:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Transfer currency between containers
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/encumbrance:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read encumbrance and carrying capacity
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/encumbrance/preview:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Preview the effect of a weight change
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/inventory:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: List inventory items
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      summary: Add an item to the inventory
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/inventory/{itemId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Inventory]
+      summary: Edit an inventory item
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Inventory]
+      summary: Remove an inventory item
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/inventory/move:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Inventory]
+      summary: Move an item between containers or locations
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/characters/{characterId}/weight-breakdown:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: characterId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Inventory]
+      summary: Read carried weight by container
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Journal]
+      summary: List journal entries visible to the reader
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Journal]
+      summary: Create a journal entry
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/{entryId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: entryId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Journal]
+      summary: Read a journal entry
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      tags: [Journal]
+      summary: Edit a journal entry
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Journal]
+      summary: Delete a journal entry
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/{entryId}/images:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: entryId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Journal]
+      summary: Attach an image to an entry
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/{entryId}/images/{imageId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: entryId, in: path, required: true, schema: { type: string } }
+      - { name: imageId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [Journal]
+      summary: Detach an image from an entry
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/folders:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Journal]
+      summary: List journal folders
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Journal]
+      summary: Create a journal folder
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/folders/{folderId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: folderId, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [Journal]
+      summary: Edit a journal folder
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Journal]
+      summary: Delete a journal folder
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/journal/tree:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Journal]
+      summary: Read the journal hierarchy
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Map editing]
+      summary: List map layers in drawing order
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Map editing]
+      summary: Create a map layer
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers/{layerId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: layerId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Map editing]
+      summary: Update a map layer
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Map editing]
+      summary: Delete a map layer
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers/{layerId}/duplicate:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: layerId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Duplicate a layer above the original
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers/{layerId}/merge-down:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: layerId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Merge a layer into its unlocked neighbor below
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers/initialize:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Initialize the default map layers
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/{id}/layers/reorder:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Change layer order
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/tiles:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Map editing]
+      summary: List campaign tiles
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Map editing]
+      summary: Create a tile from an asset
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/tiles/{tileId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: tileId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Map editing]
+      summary: Read a map tile
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Map editing]
+      summary: Update a map tile
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Map editing]
+      summary: Delete a map tile
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/tiles/auto-slice:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Slice an image into tiles
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/maps/tiles/detect-connections:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Map editing]
+      summary: Detect tile edge connections
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: List loot distributions
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Party resources]
+      summary: Start a loot distribution
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: Read a loot distribution
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}/assign:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Assign loot to a character
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}/cancel:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Cancel a loot distribution
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}/complete:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Complete a loot distribution
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}/suggest:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Suggest a division of loot
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/{distributionId}/summary:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: distributionId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: Read a distribution summary
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/loot/assignments/{assignmentId}/confirm:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: assignmentId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Confirm a loot assignment
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: List party resource pools
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Party resources]
+      summary: Create a party resource pool
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: Read a party resource pool
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      tags: [Party resources]
+      summary: Edit pool settings
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Party resources]
+      summary: Delete a pool
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}/adjust:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Apply a signed balance adjustment
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}/contribute:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Transfer currency from a character to the pool
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}/spend:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Pay an expense from the pool
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}/transactions:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Party resources]
+      summary: Read the transaction history of a pool
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/{poolId}/withdraw:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: poolId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Transfer currency from the pool to a character
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/pool/loot-deposit:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Party resources]
+      summary: Deposit a completed loot distribution
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks:
+    get:
+      tags: [Rulebooks]
+      summary: List accessible rulebooks
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Rulebooks]
+      summary: Read rulebook details
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Rulebooks]
+      summary: Delete a rulebook
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/activate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Rulebooks]
+      summary: Activate rulebook content for a campaign
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/activations:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Rulebooks]
+      summary: List rulebook activations
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/activations/{activationId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: activationId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [Rulebooks]
+      summary: Remove an activation
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/chunks:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Rulebooks]
+      summary: List extracted sections of a rulebook
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/process:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Rulebooks]
+      summary: Start processing a rulebook
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/{id}/processing-status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Rulebooks]
+      summary: Read rulebook processing progress
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/rulebooks/upload:
+    post:
+      tags: [Rulebooks]
+      summary: Upload a rulebook
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                campaignId: { type: string }
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Shops]
+      summary: List campaign shops
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Shops]
+      summary: Create a shop
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Shops]
+      summary: Read a shop and its stock
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Shops]
+      summary: Update a shop
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Shops]
+      summary: Delete a shop
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/buy:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Shops]
+      summary: Buy shop items for a character
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/items:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Shops]
+      summary: Add a shop item
+      description: Requires the campaign DM role.
+      responses:
+        '201': { description: Created }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/items/{itemId}:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Shops]
+      summary: Update a shop item
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Shops]
+      summary: Remove a shop item
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/items/reorder:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Shops]
+      summary: Change the display order of shop items
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/restock:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Shops]
+      summary: Replenish shop stock
+      description: Requires the campaign DM role.
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/sell:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Shops]
+      summary: Sell inventory items to a shop
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/transactions:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Shops]
+      summary: Read shop transaction history
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/campaigns/{campaignId}/shops/{shopId}/visits:
+    parameters:
+      - { name: campaignId, in: path, required: true, schema: { type: string } }
+      - { name: shopId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Shops]
+      summary: List shop visits
+      responses:
+        '200': { description: Success }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
 components:
   securitySchemes:
     cookieAuth:

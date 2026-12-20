@@ -216,6 +216,11 @@ describe('a read error part-way through', () => {
     });
     failing.mockRestore();
 
+    // The client can observe a closed socket before pipeline's callback runs.
+    const deadline = Date.now() + 2000;
+    while (!logs.lines.some(line => line.includes('EIO')) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
     const entries = await logs.stop();
     expect(entries.some((e) => e.level === 'error' && JSON.stringify(e).includes('EIO'))).toBe(true);
     // And the next listener is served as usual.

@@ -1033,7 +1033,7 @@ async function writeBackupZip(dbUrl: string, withUploads: boolean): Promise<{ fi
     // Docker leaves the whole database readable by every local account for as
     // long as the backup runs. mkdtemp makes a folder only this user can open.
     try {
-      dumpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cozyvtt-db-'));
+      dumpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'crazyvtt-db-'));
     } catch (mkdtempError: unknown) {
       throw new TempFolderUnusable(errorCode(mkdtempError));
     }
@@ -1291,7 +1291,7 @@ router.post('/backups/restore', oneRestoreAtATime, takeRestoreUpload, async (req
       });
     };
     try {
-      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cozyvtt-restore-'));
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'crazyvtt-restore-'));
     } catch (error) {
       return tempFolderRefused(error);
     }

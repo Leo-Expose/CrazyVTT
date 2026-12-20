@@ -60,7 +60,7 @@ describe('POST /api/assets/upload with type DOCUMENT', () => {
   let userId: string;
   let agent: ReturnType<typeof request.agent>;
   const uploadedIds: string[] = [];
-  let elf: Buffer;
+  let executable: Buffer;
 
   beforeAll(async () => {
     const user = await createTestUser({ displayName: 'Document Uploader' });
@@ -68,7 +68,7 @@ describe('POST /api/assets/upload with type DOCUMENT', () => {
     agent = request.agent(app);
     await agent.post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD });
     // A genuine executable, as an attacker would rename one.
-    elf = fs.readFileSync('/bin/ls');
+    executable = fs.readFileSync(process.platform === 'win32' ? path.join(process.env.SystemRoot!, 'System32', 'where.exe') : '/bin/ls');
   });
 
   afterAll(async () => {
@@ -125,18 +125,18 @@ describe('POST /api/assets/upload with type DOCUMENT', () => {
   describe('refuses a masked executable', () => {
     it('renamed .md', async () => {
       const before = filesInTemp().length;
-      const res = await upload('rules.md', elf, 'text/markdown');
+      const res = await upload('rules.md', executable, 'text/markdown');
       expect(res.status).toBe(400);
       expect(filesInTemp().length).toBe(before);
     });
 
     it('renamed .pdf', async () => {
-      const res = await upload('rules.pdf', elf, 'application/pdf');
+      const res = await upload('rules.pdf', executable, 'application/pdf');
       expect(res.status).toBe(400);
     });
 
     it('renamed .txt', async () => {
-      const res = await upload('rules.txt', elf, 'text/plain');
+      const res = await upload('rules.txt', executable, 'text/plain');
       expect(res.status).toBe(400);
     });
   });
@@ -172,7 +172,7 @@ describe('POST /api/assets/upload with type DOCUMENT', () => {
     });
 
     it('an executable by its real name', async () => {
-      const res = await upload('tool.exe', elf, 'application/octet-stream');
+      const res = await upload('tool.exe', executable, 'application/octet-stream');
       expect(res.status).toBe(400);
     });
 

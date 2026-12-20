@@ -31,7 +31,7 @@ jest.setTimeout(180000);
 
 const run = promisify(execFile);
 const BACKEND = path.resolve(__dirname, '../..');
-const PRISMA = path.join(BACKEND, 'node_modules', '.bin', process.platform === 'win32' ? 'prisma.cmd' : 'prisma');
+const PRISMA = path.join(BACKEND, 'node_modules', 'prisma', 'build', 'index.js');
 
 const hasTools = ['pg_dump', 'psql'].every((tool) => spawnSync('sh', ['-c', `command -v ${tool}`]).status === 0);
 const describeWithTools = hasTools ? describe : describe.skip;
@@ -68,7 +68,7 @@ describeWithTools('a backup of an install whose DATABASE_URL names a schema', ()
     await client.query(`DROP TABLE IF EXISTS public."${SENTINEL}"`);
 
     // An install's schema as its migrations make it.
-    execFileSync(PRISMA, ['migrate', 'deploy'], {
+    execFileSync(process.execPath, [PRISMA, 'migrate', 'deploy'], {
       cwd: BACKEND,
       env: { ...process.env, DATABASE_URL: instanceUrl },
       stdio: ['ignore', 'pipe', 'pipe'],

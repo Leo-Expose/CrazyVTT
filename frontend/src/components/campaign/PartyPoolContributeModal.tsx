@@ -23,7 +23,7 @@ interface PartyPoolContributeModalProps {
 }
 
 export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSuccess }: PartyPoolContributeModalProps) {
-  const { campaign } = useCampaign();
+  const { campaign, userRole } = useCampaign();
   const { user } = useAuth();
   const { showToast } = useToast();
 
@@ -54,7 +54,7 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
       // Filter to current user's characters (or all if DM)
       const userChars = roster.flatMap(member =>
         member.characters
-          .filter(c => c.userId === user?.id)
+          .filter(c => userRole === 'DM' || c.userId === user?.id)
           .map(c => ({ id: c.id, name: c.name, userId: member.userId }))
       );
       
@@ -71,15 +71,14 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
         })
       );
       setCharacters(charsWithCurrency);
-      if (charsWithCurrency.length > 0 && !selectedCharacterId) {
-        setSelectedCharacterId(charsWithCurrency[0].id);
-      }
+      setSelectedCharacterId(current => charsWithCurrency.some(c => c.id === current)
+        ? current : charsWithCurrency[0]?.id ?? '');
     } catch (err) {
       setError(apiErrorMessage(err) ?? 'Failed to load characters');
     } finally {
       setLoading(false);
     }
-  }, [campaignId, gameSystem, user?.id, selectedCharacterId]);
+  }, [campaignId, gameSystem, user?.id, userRole]);
 
   useEffect(() => {
     if (isOpen) {
@@ -213,7 +212,7 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
           <div className="p-3 rounded-cozy bg-moss-green/10 border border-moss-green/20">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-brand-ink">Total Contributing</span>
-              <span className="font-mono text-sm text-moss-green">{formattedAmounts.display}</span>
+              <span className="font-mono text-sm text-brand-ink">{formattedAmounts.display}</span>
             </div>
           </div>
         )}

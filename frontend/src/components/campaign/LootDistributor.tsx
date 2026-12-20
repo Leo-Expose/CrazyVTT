@@ -128,20 +128,34 @@ export function LootDistributor({ distributionId, onClose }: { distributionId: s
   useEffect(() => {
     if (!distributionId || !currentCampaign) return;
 
+    let cancelled = false;
     const loadData = async () => {
       try {
-        const [distRes, charRes] = await Promise.all([
+        const [distRes, { roster }] = await Promise.all([
           api.get<LootDistribution>(`/api/campaigns/${currentCampaign.id}/loot/${distributionId}`),
-          api.get<CharacterSummary[]>(`/api/campaigns/${currentCampaign.id}/characters/summary`),
+          api.getCampaignCharacters(currentCampaign.id),
         ]);
+        const summaries = await Promise.all(roster.flatMap(member => member.characters).map(async character => {
+          const [weight, attunement] = await Promise.all([
+            api.get<{ currentWeight: number; maxWeight: number }>(`/api/campaigns/${currentCampaign.id}/characters/${character.id}/encumbrance`),
+            api.get<{ usedSlots: number; maxSlots: number }>(`/api/campaigns/${currentCampaign.id}/characters/${character.id}/attunement`),
+          ]);
+          return {
+            id: character.id, name: character.name, gameSystem: character.gameSystem ?? 'FLEXIBLE',
+            currentWeight: weight.data.currentWeight, maxWeight: weight.data.maxWeight,
+            attunementUsed: attunement.data.usedSlots, attunementMax: attunement.data.maxSlots,
+          };
+        }));
+        if (cancelled) return;
         setDistribution(distRes.data);
-        setCharacters(charRes.data);
+        setCharacters(summaries);
       } catch {
         console.error('Failed to load loot distribution');
       }
     };
 
-    loadData();
+    void loadData();
+    return () => { cancelled = true; };
   }, [distributionId, currentCampaign]);
 
   // Load party pools for deposit option

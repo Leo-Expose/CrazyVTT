@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus, Coins, ScrollText, ChevronDown, ChevronRight, Settings, Trash2, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { useCampaign } from '@/contexts/CampaignContext';
 import { useToast } from '@/contexts/ToastContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { formatPoolCurrency } from '@/utils/currency';
 import { useWebSocket } from '@/contexts/WebSocketContext';
 import api from '@/services/api';
 import type { CampaignRole, FormattedPoolCurrency, PartyResourcePool } from '@/types';
@@ -24,7 +24,6 @@ type PartyPoolWithFormatted = PartyResourcePool & { formatted: FormattedPoolCurr
 
 export default function PartyPoolPanel() {
   const { campaign, userRole } = useCampaign();
-  const { user } = useAuth();
   const { socket } = useWebSocket();
   const { showToast } = useToast();
 
@@ -42,7 +41,7 @@ export default function PartyPoolPanel() {
   const [showTransactionLog, setShowTransactionLog] = useState(false);
   const [transactionLogPool, setTransactionLogPool] = useState<PartyPoolWithFormatted | null>(null);
   const [deleteConfirmPool, setDeleteConfirmPool] = useState<PartyPoolWithFormatted | null>(null);
-  const [isDM] = useState(userRole === 'DM');
+  const isDM = userRole === 'DM';
 
   const campaignId = campaign?.id;
 
@@ -69,10 +68,15 @@ export default function PartyPoolPanel() {
     if (!socket || !campaignId) return;
 
     const handlePoolCreated = (data: { pool: import('@/types').PartyResourcePool & { formatted: import('@/types').FormattedPoolCurrency } }) => {
-      setPools(prev => [...prev, data.pool].sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0)));
+      if (data.pool.campaignId !== campaignId) return;
+      setPools(prev => [...prev.filter(p => p.id !== data.pool.id), data.pool].sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0)));
     };
     const handlePoolUpdated = (data: { pool: import('@/types').PartyResourcePool }) => {
-      setPools(prev => prev.map(p => p.id === data.pool.id ? { ...p, ...data.pool } : p));
+      setPools(prev => prev.map(p => {
+        if (p.id !== data.pool.id) return p;
+        const pool = { ...p, ...data.pool };
+        return { ...pool, formatted: formatPoolCurrency({ ...pool, custom: pool.custom ?? undefined }, campaign?.gameSystem ?? 'DND_5E') };
+      }));
     };
     const handlePoolDeleted = (data: { poolId: string }) => {
       setPools(prev => prev.filter(p => p.id !== data.poolId));
@@ -87,11 +91,11 @@ export default function PartyPoolPanel() {
       socket.off('pool.updated', handlePoolUpdated);
       socket.off('pool.deleted', handlePoolDeleted);
     };
-  }, [socket, campaignId]);
+  }, [socket, campaignId, campaign?.gameSystem]);
 
   if (!campaignId) return null;
 
-  const canManage = isDM || campaign?.ownerId === user?.id;
+  const canManage = isDM;
 
   const handleCreatePool = async (data: {
     name: string;
@@ -353,18 +357,20 @@ function PoolCard({
   allowPlayerWithdraw,
 }: PoolCardProps) {
   const isDM = userRole === 'DM';
-  const canWithdraw = isDM || allowPlayerWithdraw;
+  const canTransfer = isDM || userRole === 'PLAYER';
+  const canWithdraw = isDM || (canTransfer && allowPlayerWithdraw);
 
   return (
     <div className="rounded-cozy border border-warm-amber/30 bg-parchment/40 overflow-hidden">
-      {/* Pool Header */}
+      {/* Keep management actions outside the expand button. */}
+      <div className="flex items-center gap-1 pr-2">
       <button
         onClick={onToggle}
         className="w-full flex items-center justify-between gap-2 p-3 text-left"
         aria-expanded={expanded}
       >
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          {isDefault && <span className="text-[10px] font-semibold text-warm-amber px-1.5 py-0.5 rounded bg-warm-amber/10">Default</span>}
+          {isDefault && <span className="text-[10px] font-semibold text-accent-ink px-1.5 py-0.5 rounded bg-warm-amber/10">Default</span>}
           <h4 className="text-sm font-semibold text-brand-ink truncate">{pool.name}</h4>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -372,6 +378,9 @@ function PoolCard({
             <div className="text-xs font-mono font-semibold text-brand-ink">{pool.formatted.shortDisplay}</div>
             <div className="text-[10px] text-warm-gray">{pool.formatted.display}</div>
           </div>
+          {expanded ? <ChevronDown className="w-3.5 h-3.5 text-stone-gray" /> : <ChevronRight className="w-3.5 h-3.5 text-stone-gray" />}
+        </div>
+      </button>
           <div className="flex items-center gap-1">
             {canManage && (
               <>
@@ -393,10 +402,8 @@ function PoolCard({
                 </button>
               </>
             )}
-            {expanded ? <ChevronDown className="w-3.5 h-3.5 text-stone-gray" /> : <ChevronRight className="w-3.5 h-3.5 text-stone-gray" />}
           </div>
-        </div>
-      </button>
+      </div>
 
       {/* Expanded Content */}
       {expanded && (
@@ -408,6 +415,7 @@ function PoolCard({
           {/* Action Buttons */}
           <div className="flex flex-wrap gap-2">
             <Button
+              disabled={!canTransfer}
               onClick={() => onContribute(pool)}
               variant="secondary"
               size="sm"
@@ -454,12 +462,12 @@ function PoolCard({
           <div className="text-[11px] text-warm-gray space-y-1">
             <div className="flex items-center gap-1.5">
               {allowPlayerWithdraw ? (
-                <span className="flex items-center gap-1 text-moss-green">
+                <span className="flex items-center gap-1 text-brand-ink">
                   <span className="w-1.5 h-1.5 rounded-full bg-moss-green" />
                   Player withdrawals allowed
                 </span>
               ) : (
-                <span className="flex items-center gap-1 text-warm-amber">
+                <span className="flex items-center gap-1 text-accent-ink">
                   <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
                   DM-only withdrawals
                 </span>
@@ -611,7 +619,7 @@ function PartyPoolCreateModal({ isOpen, onClose, onSubmit, gameSystem }: PartyPo
               type="checkbox"
               checked={isDefault}
               onChange={e => setIsDefault(e.target.checked)}
-              className="w-4 h-4 rounded border-warm-amber/30 text-warm-amber focus:ring-warm-amber"
+              className="w-4 h-4 rounded border-warm-amber/30 text-accent-ink focus:ring-warm-amber"
             />
             <span className="text-sm text-brand-ink">Make this the default pool</span>
           </label>
@@ -620,7 +628,7 @@ function PartyPoolCreateModal({ isOpen, onClose, onSubmit, gameSystem }: PartyPo
               type="checkbox"
               checked={allowPlayerWithdraw}
               onChange={e => setAllowPlayerWithdraw(e.target.checked)}
-              className="w-4 h-4 rounded border-warm-amber/30 text-warm-amber focus:ring-warm-amber"
+              className="w-4 h-4 rounded border-warm-amber/30 text-accent-ink focus:ring-warm-amber"
             />
             <span className="text-sm text-brand-ink">Allow players to withdraw</span>
           </label>

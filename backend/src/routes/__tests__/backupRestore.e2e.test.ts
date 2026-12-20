@@ -1058,8 +1058,11 @@ describe('POST /api/admin/backups', () => {
     await fs.rm(UPLOAD_DIR, { recursive: true, force: true });
     await writeFiles(outside, { 'secret.txt': secrets[0], 'deeper/also.txt': secrets[1] });
     await writeFiles(UPLOAD_DIR, { 'maps/global/cellar.png': 'a map' });
-    await fs.symlink(path.join(outside, 'secret.txt'), path.join(UPLOAD_DIR, 'maps/global/link.png'));
-    await fs.symlink(outside, path.join(UPLOAD_DIR, 'linked'));
+    // Windows junctions exercise the directory-link check without requiring
+    // the account to have the Create symbolic links privilege.
+    const windows = process.platform === 'win32';
+    if (!windows) await fs.symlink(path.join(outside, 'secret.txt'), path.join(UPLOAD_DIR, 'maps/global/link.png'));
+    await fs.symlink(outside, path.join(UPLOAD_DIR, 'linked'), windows ? 'junction' : 'dir');
     const warned = jest.spyOn(logger, 'warn');
     let made: string | undefined;
     try {
@@ -1077,7 +1080,7 @@ describe('POST /api/admin/backups', () => {
       expect(held.filter((f) => f.path === 'uploads/linked' || f.path === 'uploads/maps/global/link.png')).toEqual([]);
       // And the log says so, as the deployment guide tells a reader it will.
       expect(warned).toHaveBeenCalledWith(LEFT_OUT_OF_BACKUP, { path: 'linked' });
-      expect(warned).toHaveBeenCalledWith(LEFT_OUT_OF_BACKUP, { path: 'maps/global/link.png' });
+      if (!windows) expect(warned).toHaveBeenCalledWith(LEFT_OUT_OF_BACKUP, { path: 'maps/global/link.png' });
     } finally {
       warned.mockRestore();
       if (made) await fs.rm(made, { force: true });
@@ -1118,15 +1121,18 @@ describe('POST /api/admin/backups', () => {
     }
   });
 
-  // Root reads a file whatever its mode, so the refusal below cannot be set
-  // up for it.
-  const asAnAccount = process.getuid?.() === 0 ? it.skip : it;
-  // Such as a file copied into the uploads folder by another account.
-  asAnAccount('fails, and leaves nothing behind, when an uploaded file cannot be read', async () => {
+  // Simulate an unreadable upload even on Windows and when run as root.
+  it('fails, and leaves nothing behind, when an uploaded file cannot be read', async () => {
     stubTools();
     await fs.rm(UPLOAD_DIR, { recursive: true, force: true });
     await writeFiles(UPLOAD_DIR, { 'maps/global/cellar.png': 'a map', 'maps/global/locked.png': 'not for the backend' });
-    await fs.chmod(path.join(UPLOAD_DIR, 'maps/global/locked.png'), 0o000);
+    const originalOpen = fs.open.bind(fs);
+    const refused = jest.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      if (file === path.join(UPLOAD_DIR, 'maps/global/locked.png')) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return originalOpen(file, flags, mode);
+    });
     const before = await fs.readdir(BACKUP_DIR);
     try {
       const res = await admin.post('/api/admin/backups');
@@ -1137,6 +1143,7 @@ describe('POST /api/admin/backups', () => {
       expect(await partialsIn()).toEqual([]);
       expect(await fs.readdir(BACKUP_DIR)).toEqual(before);
     } finally {
+      refused.mockRestore();
       await fs.rm(UPLOAD_DIR, { recursive: true, force: true });
       await fs.mkdir(UPLOAD_DIR, { recursive: true });
     }

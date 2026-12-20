@@ -27,8 +27,8 @@ const UNREACHABLE = 'postgresql://nobody:nothing@127.0.0.1:1/none';
 /** Run a script the way `npm run` does, and return how it ended. */
 function runScript(file: string, args: string[], databaseUrl = process.env.DATABASE_URL ?? '') {
   const result = spawnSync(
-    path.resolve(__dirname, '../../../node_modules/.bin/ts-node'),
-    ['--transpile-only', path.resolve(__dirname, '..', file), ...args],
+    process.execPath,
+    [path.resolve(__dirname, '../../../node_modules/ts-node/dist/bin.js'), '--transpile-only', path.resolve(__dirname, '..', file), ...args],
     { env: { ...process.env, DATABASE_URL: databaseUrl }, encoding: 'utf8', timeout: 60_000 }
   );
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
@@ -150,15 +150,16 @@ describe('validate:characters --export', () => {
     expect(JSON.parse(fs.readFileSync(target, 'utf8')).summary.total).toBe(0);
   });
 
-  // Root may write to a folder whatever its mode, so the refusal below
-  // cannot be set up for it.
-  const asAnAccount = process.getuid?.() === 0 ? it.skip : it;
-  asAnAccount('writes it to the temporary folder when the working folder cannot be written, as in the production image', () => {
+  it('writes it to the temporary folder when the working folder cannot be written, as in the production image', () => {
     const readOnly = path.join(scratch, 'app');
     const tmp = path.join(scratch, 'tmp');
     fs.mkdirSync(readOnly);
     fs.mkdirSync(tmp);
-    fs.chmodSync(readOnly, 0o500);
+    const write = fs.writeFileSync;
+    jest.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+      if (file === path.join(readOnly, 'validation-report.json')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+      return write(file, data, options);
+    });
     jest.spyOn(os, 'tmpdir').mockReturnValue(tmp);
 
     const written = exportValidationIssues(report, path.join(readOnly, 'validation-report.json'));

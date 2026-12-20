@@ -408,7 +408,8 @@ export const SOCKET_EVENTS_PER_SECOND = 500;
  */
 export const REJOIN_EVENTS: ReadonlySet<string> = new Set([
   'authenticate', 'walls:request', 'lights:request', 'fog:request_state', 'exploration:request', 'drawings:request',
-  'presence.request', 'initiative.request_state',
+  'presence.request', 'initiative.request_state', 'fog:request_party_vision',
+  'character:draft:history', 'override:history',
 ]);
 /** What a socket past it is told, once in REFUSAL_NOTICE_MS. */
 export const TOO_MANY_SOCKET_EVENTS =

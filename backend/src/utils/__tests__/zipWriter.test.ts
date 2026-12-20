@@ -42,7 +42,11 @@ describe('writeZipTo', () => {
   it('leaves out a file that is gone, or a link in its place, when told it may be', async () => {
     const outside = path.join(root, 'outside.txt');
     await fs.writeFile(outside, 'not to be read');
-    await fs.symlink(outside, path.join(root, 'link.png'));
+    if (process.platform === 'win32') {
+      await fs.mkdir(path.join(root, 'target'));
+      await fs.symlink(path.join(root, 'target'), path.join(root, 'link.png'), 'junction');
+    }
+    else await fs.symlink(outside, path.join(root, 'link.png'));
 
     const { file } = await written([
       { name: 'gone.png', file: path.join(root, 'gone.png'), skipIfGone: true },
@@ -58,7 +62,11 @@ describe('writeZipTo', () => {
     ['is a link', 'link.sql'],
   ])('refuses to finish when a file it must hold %s', async (_what, name) => {
     await fs.writeFile(path.join(root, 'outside.sql'), 'not to be read');
-    await fs.symlink(path.join(root, 'outside.sql'), path.join(root, 'link.sql'));
+    if (process.platform === 'win32') {
+      await fs.mkdir(path.join(root, 'target'));
+      await fs.symlink(path.join(root, 'target'), path.join(root, 'link.sql'), 'junction');
+    }
+    else await fs.symlink(path.join(root, 'outside.sql'), path.join(root, 'link.sql'));
 
     await expect(written([{ name: 'database.sql', file: path.join(root, name) }])).rejects.toBeInstanceOf(ZipInputError);
   });

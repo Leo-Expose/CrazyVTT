@@ -4,7 +4,7 @@
 
 import { TileCategory, LayerType, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import sharp from 'sharp';
+import { openPicture } from '../utils/sharpInput';
 import path from 'path';
 import fs from 'fs/promises';
 import { getFilePath, ensureDirectory, generateUniqueFilename } from '../utils/fileUtils';
@@ -197,7 +197,7 @@ export async function autoSliceTileSheet(
   if (!asset) throw new Error('Asset not found');
 
   const imagePath = path.resolve(asset.filePath.replace(/\\/g, '/'));
-  const image = sharp(imagePath);
+  const image = await openPicture(imagePath);
   const metadata = await image.metadata();
 
   if (!metadata.width || !metadata.height) {
@@ -308,7 +308,7 @@ export async function detectWangConnections(
   if (!asset) throw new Error('Asset not found');
 
   const imagePath = path.resolve(asset.filePath.replace(/\\/g, '/'));
-  const image = sharp(imagePath);
+  const image = await openPicture(imagePath);
   const metadata = await image.metadata();
 
   if (!metadata.width || !metadata.height) {

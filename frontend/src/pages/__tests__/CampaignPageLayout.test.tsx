@@ -133,6 +133,8 @@ vi.mock('@/components/campaign/ChatPanel', standIn('Chat'));
 vi.mock('@/components/campaign/DiceRoller', standIn('Dice'));
 vi.mock('@/components/campaign/InitiativeTracker', standIn('Initiative'));
 vi.mock('@/components/campaign/PersonalNotes', standIn('Notes'));
+vi.mock('@/components/campaign/PartyPoolPanel', standIn('Resources'));
+vi.mock('@/components/campaign/JournalPanel', standIn('Journal'));
 vi.mock('@/components/campaign/VibeTracker', standIn('Vibe'));
 vi.mock('@/components/campaign/SessionControls', standIn('Controls'));
 vi.mock('@/components/campaign/SessionHistory', standIn('History'));
@@ -176,7 +178,7 @@ import CampaignPage from '../CampaignPage';
 import { useGameStore } from '@/stores/gameStore';
 import { COMPACT_LAYOUT_QUERY } from '@/constants/layout';
 
-const PARTS = ['Map', 'Chat', 'Dice', 'Initiative', 'Notes', 'Vibe', 'Controls', 'History', 'Info', 'Roster', 'TokenRoster'];
+const PARTS = ['Map', 'Chat', 'Dice', 'Initiative', 'Notes', 'Resources', 'Journal', 'Vibe', 'Controls', 'History', 'Info', 'Roster', 'TokenRoster'];
 
 /**
  * A part's button, by its text: in a closed sheet it is hidden, and has no

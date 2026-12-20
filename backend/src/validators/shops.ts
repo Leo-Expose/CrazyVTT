@@ -134,7 +134,7 @@ export type BuyItemsInput = z.infer<typeof BuyItemsSchema>;
 /** POST /api/campaigns/:campaignId/shops/:shopId/sell */
 export const SellItemsSchema = z.object({
   items: z.array(z.object({
-    itemId: z.string().uuid('Invalid item ID'), // Character inventory item ID
+    itemId: z.string().min(1), // Older inventory entries have non-UUID identifiers
     quantity: z.number().int().min(1, 'Quantity must be at least 1'),
     shopItemId: z.string().uuid().optional(), // Shop item to add to (if restocking)
   })).min(1, 'At least one item is required'),

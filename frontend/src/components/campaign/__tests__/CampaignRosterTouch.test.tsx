@@ -299,7 +299,7 @@ describe("the DM's drag of a character onto the map", () => {
 
     expect(classesOf(grip())).toEqual(expect.arrayContaining(['touch-target', '-mx-2.5']));
     const nameAndBadge = name.parentElement!;
-    expect(nameAndBadge).toBe(screen.getByText('D&D 5e').parentElement);
+    expect(nameAndBadge).toBe(screen.getByText('D&D 5e (2014)').parentElement);
     expect(classesOf(nameAndBadge)).toEqual(expect.arrayContaining(['flex-1', 'min-w-0', 'pointer-coarse:flex-col', 'pointer-coarse:items-start']));
     expect(classesOf(name)).toEqual(expect.arrayContaining(['truncate', 'max-w-full']));
   });

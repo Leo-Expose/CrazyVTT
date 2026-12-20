@@ -35,9 +35,10 @@ function render(list: string | undefined): Rendered {
   if (list !== undefined) env.NGINX_TRUSTED_PROXIES = list;
   const run = spawnSync(
     'sh',
-    ['-c', `set -e; before="$-"; . "${script}"; printf '%s\\n%s\\n%s\\n' "$NGINX_REAL_IP_FROM" "$NGINX_TRUSTED_GEO" "$before:$-"`],
+    ['-c', `set -e; before="$-"; . "./nginx/trusted-proxies.envsh"; printf '%s\\n%s\\n%s\\n' "$NGINX_REAL_IP_FROM" "$NGINX_TRUSTED_GEO" "$before:$-"`],
     { env, encoding: 'utf8', cwd: root }
   );
+  if (run.error) throw run.error;
   const [realIpFrom = '', geo = '', options = ''] = run.stdout.split('\n');
   return { realIpFrom, geo, warnings: run.stderr, options, status: run.status };
 }
@@ -212,6 +213,12 @@ describe('nginx/trusted-proxies.envsh', () => {
   });
 
   it('is executable, which the entrypoint requires before it sources a file', () => {
-    expect(fs.statSync(script).mode & 0o111).not.toBe(0);
+    if (process.platform === 'win32') {
+      // NTFS doesn't expose the executable bits used in the container.
+      const indexed = spawnSync('git', ['ls-files', '--stage', '--', 'nginx/trusted-proxies.envsh'], { cwd: root, encoding: 'utf8' });
+      expect(indexed.stdout).toMatch(/^100755 /);
+    } else {
+      expect(fs.statSync(script).mode & 0o111).not.toBe(0);
+    }
   });
 });

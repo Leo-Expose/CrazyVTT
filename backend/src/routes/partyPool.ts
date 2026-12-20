@@ -38,11 +38,16 @@ function handleZodError(error: unknown, res: Response): boolean {
 
 const router = Router();
 
+async function poolBelongsToCampaign(poolId: string, campaignId: string): Promise<boolean> {
+  const pool = await prisma.partyResourcePool.findUnique({ where: { id: poolId }, select: { campaignId: true } });
+  return pool?.campaignId === campaignId;
+}
+
 // UUID validation schema
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
 // All routes require authentication
-router.use(requireAuth);
+router.use('/:campaignId/pool', requireAuth);
 
 // Validation schemas
 const createPoolSchema = z.object({
@@ -59,13 +64,18 @@ const createPoolSchema = z.object({
   // Call of Cthulhu
   cash: z.number().min(0).default(0),
   // Custom currency
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
   // Settings
   isDefault: z.boolean().default(false),
   allowPlayerWithdraw: z.boolean().default(true),
 });
 
-const updatePoolSchema = createPoolSchema.partial();
+const updatePoolSchema = z.object({
+  name: z.string().min(1).max(100).optional(),
+  description: z.string().max(1000).optional(),
+  isDefault: z.boolean().optional(),
+  allowPlayerWithdraw: z.boolean().optional(),
+});
 
 const poolCurrencySchema = z.object({
   cp: z.number().int().min(0).default(0),
@@ -75,7 +85,7 @@ const poolCurrencySchema = z.object({
   pp: z.number().int().min(0).default(0),
   nuyen: z.number().int().min(0).default(0),
   cash: z.number().min(0).default(0),
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
 });
 
 const contributeSchema = z.object({
@@ -91,7 +101,16 @@ const withdrawSchema = z.object({
 });
 
 const adjustSchema = z.object({
-  amounts: poolCurrencySchema,
+  amounts: z.object({
+    cp: z.number().int().default(0),
+    sp: z.number().int().default(0),
+    ep: z.number().int().default(0),
+    gp: z.number().int().default(0),
+    pp: z.number().int().default(0),
+    nuyen: z.number().int().default(0),
+    cash: z.number().default(0),
+    custom: z.record(z.string(), z.number()).optional(),
+  }),
   description: z.string().min(1, 'Description is required').max(500),
   sourceType: z.enum(['MANUAL', 'QUEST_REWARD', 'SHOP']).optional(),
   sourceId: z.string().optional(),
@@ -246,6 +265,7 @@ router.get('/:campaignId/pool/:poolId', campaignMember, async (req: Authenticate
 router.patch('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { poolId } = req.params;
+    if (!(await poolBelongsToCampaign(poolId, req.params.campaignId))) return res.status(404).json({ error: 'Pool not found' });
     const validated = updatePoolSchema.parse(req.body);
     
     // If setting as default, check for existing default
@@ -282,6 +302,7 @@ router.patch('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedR
 router.delete('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { poolId } = req.params;
+    if (!(await poolBelongsToCampaign(poolId, req.params.campaignId))) return res.status(404).json({ error: 'Pool not found' });
     const force = req.query.force === 'true';
     
     await deletePool(poolId, force);
@@ -348,9 +369,11 @@ router.get('/:campaignId/pool/:poolId/transactions', campaignMember, async (req:
 router.post('/:campaignId/pool/:poolId/contribute', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, poolId } = req.params;
+    if (!(await poolBelongsToCampaign(poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
     const validated = contributeSchema.parse(req.body);
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
+    if (userRole === 'SPECTATOR') return res.status(403).json({ error: 'Forbidden' });
 
     // Verify character belongs to this campaign and user owns it (or is DM)
     const character = await prisma.character.findUnique({
@@ -400,6 +423,7 @@ router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: Au
     const validated = withdrawSchema.parse(req.body);
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
+    if (userRole === 'SPECTATOR') return res.status(403).json({ error: 'Forbidden' });
 
     // Verify pool allows player withdrawals
     const pool = await prisma.partyResourcePool.findUnique({
@@ -460,6 +484,7 @@ router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: Au
 router.post('/:campaignId/pool/:poolId/adjust', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, poolId } = req.params;
+    if (!(await poolBelongsToCampaign(poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
     const validated = adjustSchema.parse(req.body);
     const userId = req.session.userId!;
 
@@ -494,6 +519,7 @@ router.post('/:campaignId/pool/:poolId/adjust', campaignDM, async (req: Authenti
 router.post('/:campaignId/pool/:poolId/spend', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, poolId } = req.params;
+    if (!(await poolBelongsToCampaign(poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
     const validated = spendSchema.parse(req.body);
     const userId = req.session.userId!;
 
@@ -530,6 +556,7 @@ router.post('/:campaignId/pool/loot-deposit', campaignDM, async (req: Authentica
     const { campaignId } = req.params;
     const validated = lootDepositSchema.parse(req.body);
     const userId = req.session.userId!;
+    if (!(await poolBelongsToCampaign(validated.poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
 
     // Verify distribution belongs to this campaign
     const distribution = await prisma.lootDistribution.findUnique({
@@ -554,6 +581,9 @@ router.post('/:campaignId/pool/loot-deposit', campaignDM, async (req: Authentica
   } catch (error) {
     if (handleZodError(error, res)) return;
     console.error('Loot deposit error:', error);
+    if (error instanceof Error && error.message.includes('already deposited')) {
+      return res.status(409).json({ error: 'Conflict', message: error.message });
+    }
     return res.status(500).json({ error: 'Failed to deposit loot to pool' });
   }
 });

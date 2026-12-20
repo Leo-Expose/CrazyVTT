@@ -49,7 +49,7 @@ export function applyHitPointChange(hp: HitPoints, delta: number): HitPoints {
 export const MAX_TEMPORARY_HIT_POINTS = 99_999;
 
 /** The game systems whose sheets keep a pool of temporary hit points a grant can add to. */
-const SYSTEMS_WITH_TEMPORARY_HIT_POINTS: readonly string[] = ['DND_5E', 'PATHFINDER_2E'];
+const SYSTEMS_WITH_TEMPORARY_HIT_POINTS: readonly string[] = ['DND_5E', 'DND_5E_2024', 'PATHFINDER_2E'];
 
 /** What a creature may end with when granted temporary hit points. */
 export interface TemporaryHitPointGrant {

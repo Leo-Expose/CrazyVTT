@@ -3,10 +3,11 @@
  * API endpoints for inventory management, containers, currency, encumbrance, attunement, and loot
  */
 
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { CurrencyError } from '../services/inventory/currency';
+import { patchSchema } from '../validators/patchSchema';
 import { GameSystem, ContainerType, LootStatus, Prisma } from '@prisma/client';
-import { requireAuth } from '../middleware/auth';
 import { campaignMember, campaignDM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
@@ -63,12 +64,101 @@ const router = Router();
 // UUID validation schema (Zod v4 compatible)
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
-// All routes require authentication
-router.use(requireAuth);
+// All character resources in these routes are scoped to the campaign in the
+// URL. Mutations belong to the character owner or a campaign DM.
+router.use('/:campaignId/characters/:characterId', campaignMember, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const parts = req.path.split('/').filter(Boolean).map(decodeURIComponent);
+    parts[0] = parts[0]?.toLowerCase();
+    if (!['inventory', 'containers', 'weight-breakdown', 'encumbrance', 'currency', 'attunement'].includes(parts[0])) return next();
+    const { campaignId, characterId } = req.params;
+    const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
+    if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      (req.campaignMembership?.role === 'SPECTATOR' || (req.campaignMembership?.role !== 'DM' && character.userId !== req.session.userId))) {
+      return res.status(403).json({ error: 'Forbidden', message: 'You cannot modify this character' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const inventoryIds: unknown[] = [];
+    const currencyIds: unknown[] = [];
+    if (parts[0] === 'containers') {
+      if (parts[1] && !['tree', 'defaults'].includes(parts[1])) inventoryIds.push(parts[1]);
+      inventoryIds.push(body.parentId);
+    }
+    if (parts[0] === 'inventory') inventoryIds.push(body.containerId, body.fromContainerId, body.toContainerId);
+    if (parts[0] === 'currency') {
+      if (parts[1] === 'containers' && parts[2]) currencyIds.push(parts[2]);
+      if (parts[1] === 'containers' && req.method === 'POST') inventoryIds.push(body.containerId);
+      else currencyIds.push(body.containerId, body.fromContainerId, body.toContainerId);
+    }
+    for (const id of inventoryIds) {
+      if (id == null) continue;
+      if (typeof id !== 'string' || !await prisma.inventoryContainer.findFirst({ where: { id, characterId }, select: { id: true } })) {
+        return res.status(404).json({ error: 'Container not found' });
+      }
+    }
+    for (const id of currencyIds) {
+      if (id == null) continue;
+      if (typeof id !== 'string' || !await prisma.currencyContainer.findFirst({ where: { id, characterId }, select: { id: true } })) {
+        return res.status(404).json({ error: 'Currency container not found' });
+      }
+    }
+    if (parts[0] === 'attunement' && parts[1] && !['warnings', 'slots', 'short-rest'].includes(parts[1])) {
+      const slot = await prisma.attunementSlot.findFirst({ where: { id: parts[1], characterId }, select: { id: true } });
+      if (!slot) return res.status(404).json({ error: 'Attunement slot not found' });
+    }
+    return next();
+  } catch (error) {
+    console.error('Character inventory authorization error:', error);
+    return res.status(500).json({ error: 'Failed to authorize character inventory' });
+  }
+});
+
+router.use('/:campaignId/loot/assignments/:assignmentId', campaignMember, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const assignment = await prisma.lootAssignment.findFirst({
+      where: { id: req.params.assignmentId, distribution: { campaignId: req.params.campaignId } },
+      select: { character: { select: { userId: true } } },
+    });
+    if (!assignment) return res.status(404).json({ error: 'Loot assignment not found' });
+    const role = req.campaignMembership?.role;
+    if (role === 'SPECTATOR' || (role !== 'DM' && assignment.character.userId !== req.session.userId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    return next();
+  } catch (error) {
+    console.error('Loot assignment authorization error:', error);
+    return res.status(500).json({ error: 'Failed to authorize loot assignment' });
+  }
+});
+
+async function requireDistribution(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const distribution = await prisma.lootDistribution.findFirst({
+      where: { id: req.params.distributionId, campaignId: req.params.campaignId }, select: { id: true },
+    });
+    if (!distribution) return res.status(404).json({ error: 'Loot distribution not found' });
+    const role = req.campaignMembership?.role;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && role === 'SPECTATOR') return res.status(403).json({ error: 'Forbidden' });
+    if (req.method === 'POST' && /\/assign\/?$/i.test(req.path)) {
+      const characterId = req.body?.characterId;
+      if (typeof characterId === 'string') {
+        const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
+        if (!character || character.campaignId !== req.params.campaignId) return res.status(404).json({ error: 'Character not found' });
+        if (role !== 'DM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
+      }
+    }
+    return next();
+  } catch (error) {
+    console.error('Loot authorization error:', error);
+    return res.status(500).json({ error: 'Failed to authorize loot' });
+  }
+}
 
 // Validation schemas
 const moveItemSchema = z.object({
-  itemId: uuidSchema,
+  itemId: z.string().min(1),
   fromContainerId: uuidSchema.nullable(),
   toContainerId: uuidSchema.nullable(),
   newLocation: z.enum(['EQUIPPED', 'CARRIED', 'STOWED', 'CONTAINER']),
@@ -83,7 +173,7 @@ const addCurrencySchema = z.object({
   pp: z.number().int().min(0).default(0),
   nuyen: z.number().int().min(0).default(0),
   cash: z.number().min(0).default(0),
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
   description: z.string(),
   sourceType: z.enum(['SHOP', 'LOOT', 'TRADE', 'MANUAL', 'CONVERSION']).default('MANUAL'),
   sourceId: z.string().optional(),
@@ -99,7 +189,7 @@ const transferCurrencySchema = z.object({
   pp: z.number().int().min(0).default(0),
   nuyen: z.number().int().min(0).default(0),
   cash: z.number().min(0).default(0),
-  custom: z.record(z.string(), z.number()).optional(),
+  custom: z.record(z.string(), z.number().min(0)).optional(),
   description: z.string(),
 });
 
@@ -123,7 +213,7 @@ const createContainerSchema = z.object({
   sortOrder: z.number().int().default(0),
 });
 
-const updateContainerSchema = createContainerSchema.partial();
+const updateContainerSchema = patchSchema(createContainerSchema);
 
 const attuneItemSchema = z.object({
   itemId: z.string(),
@@ -198,6 +288,10 @@ const suggestLootSchema = z.object({
 
 // Helper function to handle Zod errors
 function handleZodError(error: unknown, res: Response): boolean {
+  if (error instanceof CurrencyError) {
+    res.status(400).json({ error: 'Invalid currency operation', message: error.message });
+    return true;
+  }
   if (error instanceof z.ZodError) {
     res.status(400).json({ error: 'Invalid request', details: error.issues });
     return true;
@@ -262,7 +356,7 @@ const createInventoryItemSchema = z.object({
   ]).optional(),
 });
 
-const updateInventoryItemSchema = createInventoryItemSchema.partial();
+const updateInventoryItemSchema = patchSchema(createInventoryItemSchema);
 
 // Add inventory item
 router.post('/:campaignId/characters/:characterId/inventory', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
@@ -294,7 +388,7 @@ router.post('/:campaignId/characters/:characterId/inventory', campaignMember, as
     const newItem = {
       id: crypto.randomUUID(),
       ...parsed.data,
-      equipped: false,
+      equipped: parsed.data.location === 'EQUIPPED',
       attuned: false,
     };
 
@@ -839,7 +933,7 @@ router.post('/:campaignId/loot', campaignDM, async (req: AuthenticatedRequest, r
 });
 
 // Get loot distribution details
-router.get('/:campaignId/loot/:distributionId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/loot/:distributionId', campaignMember, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const distribution = await getLootDistribution(req.params.distributionId!);
     if (!distribution) {
@@ -853,7 +947,7 @@ router.get('/:campaignId/loot/:distributionId', campaignMember, async (req: Auth
 });
 
 // Get distribution summary
-router.get('/:campaignId/loot/:distributionId/summary', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/loot/:distributionId/summary', campaignMember, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const summary = await getDistributionSummary(req.params.distributionId!);
     return res.json(summary);
@@ -864,7 +958,7 @@ router.get('/:campaignId/loot/:distributionId/summary', campaignMember, async (r
 });
 
 // Assign loot to character
-router.post('/:campaignId/loot/:distributionId/assign', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/assign', campaignMember, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = assignLootSchema.parse(req.body);
     const assignment = await assignLoot({
@@ -895,7 +989,7 @@ router.post('/:campaignId/loot/assignments/:assignmentId/confirm', campaignMembe
 });
 
 // Get auto-suggestions
-router.post('/:campaignId/loot/:distributionId/suggest', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/suggest', campaignMember, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = suggestLootSchema.parse(req.body);
     const suggestions = await suggestDistribution(req.params.distributionId!, validated.method);
@@ -908,7 +1002,7 @@ router.post('/:campaignId/loot/:distributionId/suggest', campaignMember, async (
 });
 
 // Complete distribution
-router.post('/:campaignId/loot/:distributionId/complete', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/complete', campaignDM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const distribution = await completeDistribution({
       distributionId: req.params.distributionId!,
@@ -922,7 +1016,7 @@ router.post('/:campaignId/loot/:distributionId/complete', campaignDM, async (req
 });
 
 // Cancel distribution
-router.post('/:campaignId/loot/:distributionId/cancel', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/cancel', campaignDM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const distribution = await cancelDistribution(req.params.distributionId!, req.session.userId!);
     return res.json(distribution);

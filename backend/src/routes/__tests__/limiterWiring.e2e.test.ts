@@ -47,6 +47,8 @@ import {
 } from '../auth';
 import { passwordCheckLimiter, accountLoginLimiter, mfaAccountLimiter } from '../../middleware/authLimiters';
 import { uploadLimiter } from '../assets';
+import { rulebookUploadLimiter } from '../rulebooks';
+import { shopTransactionLimiter } from '../../middleware/phaseFeatureLimiters';
 import {
   campaignPreviewLimiter,
   campaignImportLimiter,
@@ -67,6 +69,8 @@ const LIMITERS = new Map<RequestHandler, string>([
   [mfaLoginLimiter, 'mfaLoginLimiter'],
   [mfaAccountLimiter, 'mfaAccountLimiter'],
   [uploadLimiter, 'uploadLimiter'],
+  [rulebookUploadLimiter, 'rulebookUploadLimiter'],
+  [shopTransactionLimiter, 'shopTransactionLimiter'],
   [campaignPreviewLimiter, 'campaignPreviewLimiter'],
   [campaignImportLimiter, 'campaignImportLimiter'],
   [campaignExportLimiter, 'campaignExportLimiter'],
@@ -86,6 +90,7 @@ interface Context {
   user: { id: string; email: string };
   /** A campaign `user` is the DM of. */
   campaignId: string;
+  shopId?: string;
 }
 
 interface Row {
@@ -104,6 +109,13 @@ interface Row {
 const WRONG = 'wrong-password';
 
 const ROWS: Row[] = [
+  { route: 'POST /api/rulebooks/upload', limiter: 'rulebookUploadLimiter', limit: 5, send: (c) => c.agent.post('/api/rulebooks/upload').send({}) },
+  ...['buy', 'sell'].map((action): Row => ({
+    route: `POST /api/campaigns/:campaignId/shops/:shopId/${action}`,
+    limiter: 'shopTransactionLimiter',
+    limit: 30,
+    send: (c) => c.agent.post(`/api/campaigns/${c.campaignId}/shops/${c.shopId}/${action}`).send({ items: [] }),
+  })),
   { route: 'POST /api/auth/register', limiter: 'accountCreationLimiter', limit: 10, send: (c) => c.client.post('/api/auth/register').send({}) },
   { route: 'POST /api/auth/login', limiter: 'credentialLimiter', limit: 5, send: (c) => c.client.post('/api/auth/login').send({ email: c.user.email, password: WRONG }) },
   { route: 'POST /api/auth/login', limiter: 'accountLoginLimiter', limit: 10, testedIn: 'routes/__tests__/accountSignInLimiter.e2e.test.ts' },
@@ -213,7 +225,10 @@ describe('each limited route', () => {
       post: (url: string) => request(proxied).post(url).set('X-Forwarded-For', address),
     };
 
-    return { address, client, agent, pending, user: { id: user.id, email: user.email }, campaignId: campaign.id };
+    const shop = row.limiter === 'shopTransactionLimiter' ? await prisma.shop.create({
+      data: { campaignId: campaign.id, name: 'Limiter test', type: 'GENERAL', currency: {}, createdById: user.id },
+    }) : undefined;
+    return { address, client, agent, pending, shopId: shop?.id, user: { id: user.id, email: user.email }, campaignId: campaign.id };
   }
 
   it.each(ROWS.filter((row) => row.send).map((row) => [row.route, row.limiter, row]))(

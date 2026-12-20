@@ -27,6 +27,8 @@ vi.mock('../InitiativeTracker', nothing);
 vi.mock('../SessionControls', nothing);
 vi.mock('../SessionHistory', nothing);
 vi.mock('../PersonalNotes', nothing);
+vi.mock('../PartyPoolPanel', nothing);
+vi.mock('../JournalPanel', nothing);
 
 import SessionSidebar from '../SessionSidebar';
 

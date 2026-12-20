@@ -4,7 +4,8 @@
 // ============================================
 
 import { Prisma, PrismaClient, ShopItemType } from '@prisma/client';
-import { addCurrency as addCurrencyRecord, getTotalCurrency, removeCurrency } from '../inventory/currency';
+import { randomUUID } from 'crypto';
+import { addCurrency, CurrencyError, removeCurrency } from '../inventory/currency';
 import type { RestockRuleInput } from '../../validators/shops';
 import { readCharacterInventory, toPrismaJson, type InventoryEntry } from '../inventory/characterData';
 
@@ -22,11 +23,14 @@ interface SellItemInput {
 interface TransactionResult {
   success: boolean;
   transactionId?: string;
+  type?: 'BUY' | 'SELL';
+  createdAt?: Date;
   error?: string;
   items?: Array<{
     itemId: string;
     itemName: string;
     quantity: number;
+    qty: number;
     unitPrice: PriceBreakdown;
     totalPrice: PriceBreakdown;
   }>;
@@ -48,58 +52,54 @@ type PriceKey = 'cp' | 'sp' | 'ep' | 'gp' | 'pp' | 'nuyen' | 'cash';
 const PRICE_KEYS: readonly PriceKey[] = ['cp', 'sp', 'ep', 'gp', 'pp', 'nuyen', 'cash'];
 type LoadedShopItem = Prisma.ShopItemGetPayload<Record<string, never>>;
 
-function isPriceBreakdown(value: unknown): value is PriceBreakdown {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  return PRICE_KEYS.every((key) => typeof (value as Record<string, unknown>)[key] === 'number');
-}
-
-interface CurrencyGateway {
-  getCharacterCurrencySummary(characterId: string): Promise<PriceBreakdown>;
-  spendCurrency(
-    characterId: string,
-    amount: PriceBreakdown,
-    description: string,
-    sourceType: string,
-    sourceId: string,
-    containerId: string | undefined,
-    createdById: string,
-  ): Promise<{ success: boolean; error?: string }>;
-  addCurrency(
-    characterId: string,
-    amount: PriceBreakdown,
-    description: string,
-    sourceType: string,
-    sourceId: string,
-    containerId: string | undefined,
-    createdById: string,
-  ): Promise<{ success: boolean; error?: string }>;
+function itemPrice(value: unknown): PriceBreakdown {
+  const price: PriceBreakdown = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
+  if (typeof value === 'number') price.gp = value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const fields = value as Record<string, unknown>;
+    if (typeof fields.amount === 'number') {
+      const key = String(fields.currency ?? 'gp').toLowerCase() as PriceKey;
+      if (!PRICE_KEYS.includes(key)) throw new CurrencyError('Unknown currency');
+      price[key] = fields.amount;
+    } else {
+      for (const key of PRICE_KEYS) {
+        const amount = fields[key];
+        if (typeof amount === 'number') price[key] = amount;
+      }
+      if (fields.custom && typeof fields.custom === 'object' && !Array.isArray(fields.custom)) {
+        price.custom = fields.custom as Record<string, number>;
+      }
+    }
+  }
+  if ([...PRICE_KEYS.map(key => price[key]), ...Object.values(price.custom ?? {})].some(n => !Number.isFinite(n) || n < 0)) {
+    throw new CurrencyError('Invalid item price');
+  }
+  return price;
 }
 
 export class ShopTransactionEngine {
-  private prisma: PrismaClient;
-  private currencyService: CurrencyGateway;
+  constructor(private readonly prisma: PrismaClient) {}
 
-  constructor(prisma: PrismaClient) {
-    this.prisma = prisma;
-    this.currencyService = {
-      getCharacterCurrencySummary: async (characterId) => getTotalCurrency(characterId),
-      spendCurrency: async (characterId, amount, description, _sourceType, sourceId, containerId, createdById) => {
-        try {
-          await removeCurrency({ characterId, containerId, ...amount, description, sourceType: 'SHOP', sourceId, createdById });
-          return { success: true };
-        } catch (error) {
-          return { success: false, error: error instanceof Error ? error.message : 'Failed to remove currency' };
-        }
-      },
-      addCurrency: async (characterId, amount, description, _sourceType, sourceId, containerId, createdById) => {
-        try {
-          await addCurrencyRecord({ characterId, containerId, ...amount, description, sourceType: 'SHOP', sourceId, createdById });
-          return { success: true };
-        } catch (error) {
-          return { success: false, error: error instanceof Error ? error.message : 'Failed to add currency' };
-        }
-      },
-    };
+  private async trade(
+    shopId: string, characterId: string, items: BuyItemInput[],
+    run: (tx: Prisma.TransactionClient) => Promise<TransactionResult>
+  ): Promise<TransactionResult> {
+    if (!items.length || items.some(item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0)
+        || new Set(items.map(item => item.itemId)).size !== items.length) {
+      return { success: false, error: 'Each item must appear once with a positive quantity' };
+    }
+    try {
+      return await this.prisma.$transaction(async tx => {
+        // Read stock and inventory only after previous trades have committed.
+        await tx.$queryRaw`SELECT "id" FROM "Shop" WHERE "id" = ${shopId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${characterId} FOR UPDATE`;
+        return run(tx);
+      });
+    } catch (error) {
+      // A failed payout must roll back the inventory removal before responding.
+      if (error instanceof CurrencyError) return { success: false, error: error.message };
+      throw error;
+    }
   }
 
   /**
@@ -112,7 +112,7 @@ export class ShopTransactionEngine {
     items: BuyItemInput[],
     currencyContainerId?: string
   ): Promise<TransactionResult> {
-    return this.prisma.$transaction(async (tx) => {
+    return this.trade(shopId, characterId, items, async (tx) => {
       // 1. Verify shop exists and is active
       const shop = await tx.shop.findUnique({
         where: { id: shopId },
@@ -150,9 +150,8 @@ export class ShopTransactionEngine {
         }
 
         // Calculate price with buy modifier
-        const basePrice = shopItem.priceOverride as PriceBreakdown | null;
-        const itemData = shopItem.itemData as { price?: PriceBreakdown };
-        const price = (basePrice || itemData.price || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }) as PriceBreakdown;
+        const itemData = shopItem.itemData as { price?: unknown; value?: unknown } | null;
+        const price = itemPrice(shopItem.priceOverride ?? itemData?.price ?? itemData?.value);
         const unitPrice = this.applyModifier(price, shop.buyModifier);
         const totalPrice = this.multiplyPrice(unitPrice, buyItem.quantity);
 
@@ -162,12 +161,6 @@ export class ShopTransactionEngine {
       // 3. Calculate total cost
       const totalCost = this.sumPrices(purchaseItems.map(p => p.totalPrice));
 
-      // 4. Check player currency
-      const characterCurrency = await this.currencyService.getCharacterCurrencySummary(characterId);
-      if (!this.hasSufficientCurrency(characterCurrency, totalCost)) {
-        return { success: false, error: 'Insufficient funds' };
-      }
-
       // 5. Check weight/encumbrance
       const weightCheck = await this.checkWeightCapacity(characterId, purchaseItems, tx);
       if (!weightCheck.canCarry) {
@@ -175,18 +168,11 @@ export class ShopTransactionEngine {
       }
 
       // 6. Deduct currency from player
-      const currencyResult = await this.currencyService.spendCurrency(
-        characterId,
-        totalCost,
-        `Purchase from ${shop.name}`,
-        'SHOP',
-        shopId,
-        currencyContainerId,
-        userId
-      );
-
-      if (!currencyResult.success) {
-        return { success: false, error: currencyResult.error || 'Failed to deduct currency' };
+      if (PRICE_KEYS.some(key => totalCost[key]) || Object.values(totalCost.custom ?? {}).some(Boolean)) {
+        await removeCurrency({
+          characterId, containerId: currencyContainerId, ...totalCost, description: `Purchase from ${shop.name}`,
+          sourceType: 'SHOP', sourceId: shopId, createdById: userId,
+        }, tx);
       }
 
       // 7. Add items to player inventory
@@ -237,10 +223,13 @@ export class ShopTransactionEngine {
       return {
         success: true,
         transactionId: transaction.id,
+        type: transaction.type,
+        createdAt: transaction.createdAt,
         items: purchaseItems.map(p => ({
           itemId: p.shopItem.id,
           itemName: p.shopItem.itemName,
           quantity: p.quantity,
+          qty: p.quantity,
           unitPrice: p.unitPrice,
           totalPrice: p.totalPrice,
         })),
@@ -259,7 +248,7 @@ export class ShopTransactionEngine {
     items: SellItemInput[],
     currencyContainerId?: string
   ): Promise<TransactionResult> {
-    return this.prisma.$transaction(async (tx) => {
+    return this.trade(shopId, characterId, items, async (tx) => {
       // 1. Verify shop exists and is active
       const shop = await tx.shop.findUnique({
         where: { id: shopId },
@@ -300,36 +289,12 @@ export class ShopTransactionEngine {
           return { success: false, error: `Item not found in inventory` };
         }
 
-        if ((characterItem.quantity || 1) < sellItem.quantity) {
+        if ((characterItem.quantity ?? 1) < sellItem.quantity) {
           return { success: false, error: `Insufficient quantity in inventory` };
         }
 
         // Determine base price from character item data
-        const candidatePrice = characterItem.price ?? characterItem.value;
-        const basePrice: PriceBreakdown = (() => {
-          if (isPriceBreakdown(candidatePrice)) return candidatePrice;
-          if (
-            candidatePrice !== null &&
-            typeof candidatePrice === 'object' &&
-            !Array.isArray(candidatePrice) &&
-            'amount' in candidatePrice &&
-            typeof (candidatePrice as { amount?: unknown }).amount === 'number'
-          ) {
-            const structured = candidatePrice as { amount: number; currency?: string };
-            const denom = (structured.currency || 'GP').toLowerCase() as PriceKey;
-            const breakdown: PriceBreakdown = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
-            if (PRICE_KEYS.includes(denom)) {
-              breakdown[denom] = structured.amount;
-            } else {
-              breakdown.gp = structured.amount;
-            }
-            return breakdown;
-          }
-          if (typeof candidatePrice === 'number' && Number.isFinite(candidatePrice) && candidatePrice >= 0) {
-            return { cp: 0, sp: 0, ep: 0, gp: candidatePrice, pp: 0, nuyen: 0, cash: 0 };
-          }
-          return { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
-        })();
+        const basePrice = itemPrice(characterItem.price ?? characterItem.value);
         const unitPrice = this.applyModifier(basePrice, shop.sellModifier);
         const totalPrice = this.multiplyPrice(unitPrice, sellItem.quantity);
 
@@ -357,19 +322,10 @@ export class ShopTransactionEngine {
       }
 
       // 5. Add currency to player
-      const currencyResult = await this.currencyService.addCurrency(
-        characterId,
-        totalPayout,
-        `Sale to ${shop.name}`,
-        'SHOP',
-        shopId,
-        currencyContainerId,
-        userId
-      );
-
-      if (!currencyResult.success) {
-        return { success: false, error: currencyResult.error || 'Failed to add currency' };
-      }
+      await addCurrency({
+        characterId, containerId: currencyContainerId, ...totalPayout, description: `Sale to ${shop.name}`,
+        sourceType: 'SHOP', sourceId: shopId, createdById: userId,
+      }, tx);
 
       // 6. Increment shop stock if matched to shop item
       for (const sellItem of sellItems) {
@@ -412,10 +368,13 @@ export class ShopTransactionEngine {
       return {
         success: true,
         transactionId: transaction.id,
+        type: transaction.type,
+        createdAt: transaction.createdAt,
         items: sellItems.map(s => ({
           itemId: s.characterItem.id,
           itemName: s.characterItem.name ?? s.characterItem.id,
           quantity: s.quantity,
+          qty: s.quantity,
           unitPrice: s.unitPrice,
           totalPrice: s.totalPrice,
         })),
@@ -555,31 +514,6 @@ export class ShopTransactionEngine {
     return result;
   }
 
-  private hasSufficientCurrency(characterCurrency: PriceBreakdown, cost: PriceBreakdown): boolean {
-    // Convert all to copper for comparison
-    const characterTotal = this.convertToCopper(characterCurrency);
-    const costTotal = this.convertToCopper(cost);
-    return characterTotal >= costTotal;
-  }
-
-  private convertToCopper(currency: PriceBreakdown): number {
-    // Standard D&D 5e conversion: 1 PP = 10 GP = 50 EP = 100 SP = 1000 CP
-    // This is simplified - in practice you'd use the campaign's exchange rates
-    let total = (currency.cp || 0);
-    total += (currency.sp || 0) * 10;
-    total += (currency.ep || 0) * 50;
-    total += (currency.gp || 0) * 100;
-    total += (currency.pp || 0) * 1000;
-    total += (currency.nuyen || 0) * 100; // Shadowrun: 1 nuyen ≈ 1 GP
-    total += (currency.cash || 0) * 100; // CoC: $1 ≈ 1 GP (rough)
-    if (currency.custom) {
-      for (const value of Object.values(currency.custom)) {
-        total += value * 100; // Assume custom currencies are GP-equivalent
-      }
-    }
-    return total;
-  }
-
   private async checkWeightCapacity(
     characterId: string,
     purchaseItems: Array<{ shopItem: LoadedShopItem; quantity: number }>,
@@ -635,9 +569,11 @@ export class ShopTransactionEngine {
     
     // Create item entry
     const newItem = {
-      id: `inv_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       ...(shopItem.itemData !== null && typeof shopItem.itemData === 'object' && !Array.isArray(shopItem.itemData) ? shopItem.itemData : {}),
+      id: randomUUID(),
       name: shopItem.itemName,
+      location: 'CARRIED',
+      equipped: false,
       quantity,
       acquiredFrom: 'SHOP',
       acquiredAt: new Date().toISOString(),

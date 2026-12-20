@@ -6,6 +6,7 @@
 
 import { InventoryContainer, ContainerType } from '@prisma/client';
 import { z } from 'zod';
+import { patchSchema } from '../../validators/patchSchema';
 import { prisma } from '../../config/database';
 import { readCharacterInventory, toPrismaJson } from './characterData';
 
@@ -24,13 +25,14 @@ const createContainerSchema = z.object({
   sortOrder: z.number().int().default(0),
 });
 
-const updateContainerSchema = createContainerSchema.partial().extend({
+const updateContainerSchema = patchSchema(createContainerSchema.omit({ characterId: true })).extend({
   id: z.string().uuid(),
 });
 
 const moveItemSchema = z.object({
   characterId: z.string().uuid(),
   itemId: z.string(), // Inventory item ID from Character.data.inventory
+  newLocation: z.enum(['EQUIPPED', 'CARRIED', 'STOWED', 'CONTAINER']).optional(),
   fromContainerId: z.string().uuid().nullable(),
   toContainerId: z.string().uuid().nullable(),
 });
@@ -323,11 +325,13 @@ export async function moveItemToContainer(data: z.infer<typeof moveItemSchema>) 
   }
 
   // Update item location
-  const newLocation = validated.toContainerId ? 'CONTAINER' : 'CARRIED';
+  const newLocation = validated.toContainerId ? 'CONTAINER' : validated.newLocation ?? 'CARRIED';
+  if (newLocation === 'CONTAINER' && !validated.toContainerId) throw new Error('Target container required');
   inventory[itemIndex] = {
     ...item,
     containerId: validated.toContainerId || undefined,
     location: newLocation,
+    equipped: newLocation === 'EQUIPPED',
   };
 
   // Save updated inventory

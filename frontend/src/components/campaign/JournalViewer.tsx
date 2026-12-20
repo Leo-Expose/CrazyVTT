@@ -28,9 +28,9 @@ const VISIBILITY_LABELS: Record<JournalVisibility, string> = {
 };
 
 const VISIBILITY_COLORS: Record<JournalVisibility, string> = {
-  PUBLIC: 'bg-moss-green/10 text-moss-green',
-  DM_ONLY: 'bg-blue-600/10 text-blue-600',
-  PLAYER_SPECIFIC: 'bg-purple-600/10 text-purple-600',
+  PUBLIC: 'bg-brand/10 text-brand-ink',
+  DM_ONLY: 'bg-info/10 text-info-ink',
+  PLAYER_SPECIFIC: 'bg-spirit/10 text-spirit-ink',
 };
 
 export default function JournalViewer({ entry, canEdit, onEdit }: JournalViewerProps) {
@@ -104,7 +104,7 @@ export default function JournalViewer({ entry, canEdit, onEdit }: JournalViewerP
           </div>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" onClick={handleCopyHtml}>
-              {copied ? <Eye className="w-3.5 h-3.5 text-moss-green" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Eye className="w-3.5 h-3.5 text-brand-ink" /> : <Copy className="w-3.5 h-3.5" />}
             </Button>
             <Button variant="ghost" size="sm" onClick={handleDownload}>
               <Download className="w-3.5 h-3.5" />

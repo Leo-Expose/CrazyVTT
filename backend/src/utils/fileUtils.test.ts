@@ -248,7 +248,7 @@ describe('getUploadsDirectory', () => {
     process.env.UPLOAD_DIR = 'some/where';
     expect(getUploadsDirectory()).toBe(path.resolve('some/where'));
     process.env.UPLOAD_DIR = '/srv/cozy/uploads';
-    expect(getUploadsDirectory()).toBe('/srv/cozy/uploads');
+    expect(getUploadsDirectory()).toBe(path.resolve('/srv/cozy/uploads'));
   });
 
   it('is the uploads folder in the working directory when UPLOAD_DIR is not set', () => {
@@ -257,7 +257,7 @@ describe('getUploadsDirectory', () => {
   });
 
   it('reads the environment it is given', () => {
-    expect(getUploadsDirectory({ UPLOAD_DIR: '/srv/media' })).toBe('/srv/media');
+    expect(getUploadsDirectory({ UPLOAD_DIR: '/srv/media' })).toBe(path.resolve('/srv/media'));
     expect(getUploadsDirectory({})).toBe(path.resolve('uploads'));
   });
 });
@@ -281,7 +281,7 @@ describe('uploadsDirectorySetting', () => {
     expect(getFilePath('MAP', 'GLOBAL')).toBe(path.join('uploads', 'maps', 'global'));
     expect(getTempDirectory()).toBe(path.join('uploads', 'temp'));
     process.env.UPLOAD_DIR = '/srv/media';
-    expect(getFilePath('TOKEN', 'CAMPAIGN', 'c1')).toBe('/srv/media/tokens/campaigns/c1');
-    expect(getTempDirectory()).toBe('/srv/media/temp');
+    expect(getFilePath('TOKEN', 'CAMPAIGN', 'c1')).toBe(path.join('/srv/media', 'tokens', 'campaigns', 'c1'));
+    expect(getTempDirectory()).toBe(path.join('/srv/media', 'temp'));
   });
 });

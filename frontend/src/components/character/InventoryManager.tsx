@@ -6,9 +6,9 @@
 
 import React, { useState, useCallback, useEffect } from 'react';
 import { useCharacter } from '../../hooks/useCharacter';
-import { useCampaign } from '../../contexts/CampaignContext';
+import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
-import { errorSummary } from '@/utils/errors';
+import { apiErrorMessage } from '@/utils/errors';
 import { Button, Modal, Input, Select, Checkbox, Tooltip } from '../ui';
 import {
   Package,
@@ -133,9 +133,9 @@ const TAB_CONFIG: { id: TabType; label: string; icon: React.ReactNode }[] = [
   { id: 'currency', label: 'Currency', icon: <Coins className="w-4 h-4" /> },
 ];
 
-export function InventoryManager({ characterId }: { characterId: string }) {
-  const { currentCampaign } = useCampaign();
-  const { character, refetch } = useCharacter(characterId);
+export function InventoryManager({ characterId, campaignId }: { characterId: string; campaignId: string }) {
+  const { showToast } = useToast();
+  const { character, currency, refetch } = useCharacter(characterId, campaignId);
   const [activeTab, setActiveTab] = useState<TabType>('equipped');
   const [expandedContainers, setExpandedContainers] = useState<Set<string>>(new Set());
   const [dragState, setDragState] = useState<{
@@ -167,6 +167,7 @@ export function InventoryManager({ characterId }: { characterId: string }) {
     baseWeight: 0,
     parentId: '',
   });
+  const [destinationId, setDestinationId] = useState('');
   const [currencyAmount, setCurrencyAmount] = useState({
     cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0,
   });
@@ -176,52 +177,43 @@ export function InventoryManager({ characterId }: { characterId: string }) {
 
   // Fetch encumbrance and container data on mount
   useEffect(() => {
-    if (!characterId || !currentCampaign) return;
+    if (!characterId || !campaignId) return;
 
     const fetchData = async () => {
       try {
         // Fetch encumbrance
-        const encRes = await api.get(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/encumbrance`);
+        const encRes = await api.get(`/api/campaigns/${campaignId}/characters/${characterId}/encumbrance`);
         setEncumbrance(encRes.data as EncumbranceStatus);
 
         // Fetch weight breakdown
-        const weightRes = await api.get(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/weight-breakdown`);
+        const weightRes = await api.get(`/api/campaigns/${campaignId}/characters/${characterId}/weight-breakdown`);
         setWeightBreakdown(weightRes.data as WeightBreakdown);
 
         // Fetch containers
-        const contRes = await api.get(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/containers/tree`);
+        const contRes = await api.get(`/api/campaigns/${campaignId}/characters/${characterId}/containers/tree`);
         setContainers(contRes.data as ContainerTree[]);
 
         // Fetch currency containers
-        const currRes = await api.get(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/currency/containers`);
+        const currRes = await api.get(`/api/campaigns/${campaignId}/characters/${characterId}/currency/containers`);
         setCurrencyContainers(currRes.data as CurrencyContainer[]);
       } catch (error) {
-        console.error('Failed to fetch inventory data:', errorSummary(error));
+        showToast(apiErrorMessage(error) ?? 'Failed to fetch inventory data', 'error');
       }
     };
 
     fetchData();
-  }, [characterId, currentCampaign]);
+  }, [characterId, campaignId, character, showToast]);
 
   // Get items for current tab
-  const getItemsForTab = useCallback((): InventoryItem[] => {
-    if (!characterData?.inventory) return [];
-    
-    switch (activeTab) {
-      case 'equipped':
-        return characterData.inventory.filter(item => item.location === 'EQUIPPED');
-      case 'carried':
-        return characterData.inventory.filter(item => item.location === 'CARRIED');
-      case 'stowed':
-        return characterData.inventory.filter(item => item.location === 'STOWED');
-      case 'containers':
-        return characterData.inventory.filter(item => item.location === 'CONTAINER');
-      default:
-        return [];
-    }
-  }, [characterData, activeTab]);
+  const getItemsForTab = useCallback((tab: TabType): InventoryItem[] => {
+    if (!Array.isArray(characterData?.inventory)) return [];
+    const location = tab === 'containers' ? 'CONTAINER' : tab.toUpperCase();
+    return characterData.inventory.filter(item =>
+      (item.location ?? (item.equipped ? 'EQUIPPED' : 'CARRIED')) === location
+    );
+  }, [characterData]);
 
-  const items = getItemsForTab();
+  const items = getItemsForTab(activeTab);
 
   // Calculate total weight for current tab
   const tabWeight = items.reduce((sum, item) => sum + (item.weight || 0) * item.quantity, 0);
@@ -241,10 +233,10 @@ export function InventoryManager({ characterId }: { characterId: string }) {
   };
 
   const handleDrop = async (targetLocation: string, targetContainerId: string | null) => {
-    if (!dragState.itemId || !currentCampaign) return;
+    if (!dragState.itemId || !campaignId) return;
 
     try {
-      await api.post(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/move`, {
+      await api.post(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/move`, {
         itemId: dragState.itemId,
         fromContainerId: dragState.sourceContainerId,
         toContainerId: targetContainerId,
@@ -254,7 +246,7 @@ export function InventoryManager({ characterId }: { characterId: string }) {
       refetch();
       setDragState({ itemId: null, sourceLocation: null, sourceContainerId: null });
     } catch (error) {
-      console.error('Failed to move item:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to move item', 'error');
     }
   };
 
@@ -265,50 +257,50 @@ export function InventoryManager({ characterId }: { characterId: string }) {
 
   // Item actions
   const toggleEquipped = async (item: InventoryItem) => {
-    if (!currentCampaign) return;
+    if (!campaignId) return;
     try {
-      await api.patch(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/${item.id}`, {
+      await api.patch(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/${item.id}`, {
         equipped: !item.equipped,
         location: item.equipped ? 'CARRIED' : 'EQUIPPED',
       });
       refetch();
     } catch (error) {
-      console.error('Failed to toggle equipped:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to toggle equipped', 'error');
     }
   };
 
   const toggleAttuned = async (item: InventoryItem) => {
-    if (!currentCampaign) return;
+    if (!campaignId) return;
     try {
-      await api.patch(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/${item.id}`, {
+      await api.patch(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/${item.id}`, {
         attuned: !item.attuned,
       });
       refetch();
     } catch (error) {
-      console.error('Failed to toggle attunement:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to toggle attunement', 'error');
     }
   };
 
   const updateQuantity = async (item: InventoryItem, delta: number) => {
-    if (!currentCampaign) return;
+    if (!campaignId) return;
     const newQuantity = Math.max(0, item.quantity + delta);
     try {
-      await api.patch(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/${item.id}`, {
+      await api.patch(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/${item.id}`, {
         quantity: newQuantity,
       });
       refetch();
     } catch (error) {
-      console.error('Failed to update quantity:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to update quantity', 'error');
     }
   };
 
   const deleteItem = async (item: InventoryItem) => {
-    if (!currentCampaign || !window.confirm(`Delete "${item.name}"?`)) return;
+    if (!campaignId || !window.confirm(`Delete "${item.name}"?`)) return;
     try {
-      await api.delete(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/${item.id}`);
+      await api.delete(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/${item.id}`);
       refetch();
     } catch (error) {
-      console.error('Failed to delete item:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to delete item', 'error');
     }
   };
 
@@ -318,18 +310,18 @@ export function InventoryManager({ characterId }: { characterId: string }) {
   };
 
   const saveItem = async () => {
-    if (!currentCampaign || !newItem.name) return;
+    if (!campaignId || !newItem.name) return;
     try {
       if (newItem.id) {
-        await api.patch(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory/${newItem.id}`, newItem);
+        await api.patch(`/api/campaigns/${campaignId}/characters/${characterId}/inventory/${newItem.id}`, newItem);
       } else {
-        await api.post(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/inventory`, newItem);
+        await api.post(`/api/campaigns/${campaignId}/characters/${characterId}/inventory`, newItem);
       }
       refetch();
       setShowAddItemModal(false);
       setNewItem({ name: '', quantity: 1, weight: 0, notes: '', equippable: false, requiresAttunement: false, magical: false });
     } catch (error) {
-      console.error('Failed to save item:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to save item', 'error');
     }
   };
 
@@ -344,41 +336,45 @@ export function InventoryManager({ characterId }: { characterId: string }) {
   };
 
   const saveContainer = async () => {
-    if (!currentCampaign || !newContainer.name) return;
+    if (!campaignId || !newContainer.name) return;
     try {
-      await api.post(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/containers`, newContainer);
+      await api.post(`/api/campaigns/${campaignId}/characters/${characterId}/containers`, { ...newContainer, parentId: newContainer.parentId || undefined });
       refetch();
       setShowAddContainerModal(false);
       setNewContainer({ name: '', type: 'CUSTOM', capacity: 0, capacityUnit: 'LBS', baseWeight: 0, parentId: '' });
     } catch (error) {
-      console.error('Failed to save container:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to save container', 'error');
     }
   };
 
   // Currency actions
   const openCurrencyModal = (type: 'add' | 'transfer', containerId?: string) => {
     setShowCurrencyModal({ type, containerId });
+    setDestinationId(currencyContainers.find(c => c.id !== containerId)?.id ?? '');
     setCurrencyAmount({ cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 });
   };
 
   const saveCurrency = async () => {
-    if (!currentCampaign || !showCurrencyModal) return;
+    if (!campaignId || !showCurrencyModal) return;
     try {
       if (showCurrencyModal.type === 'add') {
-        await api.post(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/currency/add`, {
+        await api.post(`/api/campaigns/${campaignId}/characters/${characterId}/currency/add`, {
           containerId: showCurrencyModal.containerId,
+          description: 'Added from inventory',
           ...currencyAmount,
         });
       } else {
-        await api.post(`/api/campaigns/${currentCampaign.id}/characters/${characterId}/currency/transfer`, {
+        await api.post(`/api/campaigns/${campaignId}/characters/${characterId}/currency/transfer`, {
           fromContainerId: showCurrencyModal.containerId!,
+          toContainerId: destinationId,
+          description: 'Transfer between purses',
           ...currencyAmount,
         });
       }
       refetch();
       setShowCurrencyModal(null);
     } catch (error) {
-      console.error('Failed to save currency:', errorSummary(error));
+      showToast(apiErrorMessage(error) ?? 'Failed to save currency', 'error');
     }
   };
 
@@ -415,7 +411,9 @@ export function InventoryManager({ characterId }: { characterId: string }) {
     <div>
       {nodes.map(node => (
         <div key={node.id} style={{ marginLeft: `${depth * 1.5}rem` }}>
-          <div className="flex items-center gap-2 p-2 bg-surface-light rounded border">
+          <div className="flex items-center gap-2 p-2 bg-surface-light rounded border"
+            onDragOver={handleDragOver} onDragLeave={handleDragLeave}
+            onDrop={() => handleDrop('CONTAINER', node.id)}>
             <Button
               variant="ghost"
               size="sm"
@@ -437,7 +435,8 @@ export function InventoryManager({ characterId }: { characterId: string }) {
           {expandedContainers.has(node.id) && (
             <>
               {node.items.map(item => (
-                <div key={item.id} className="flex items-center gap-2 p-2 ml-4 bg-white rounded border border-edge">
+                <div key={item.id} draggable onDragStart={() => handleDragStart(item, 'CONTAINER', node.id)}
+                  className="flex items-center gap-2 p-2 ml-4 bg-white rounded border border-edge">
                   <span className="flex-1">{item.name} x{item.quantity}</span>
                   <span className="text-sm text-ink-muted">{formatWeight(item.weight * item.quantity)}</span>
                   {item.attuned && <Sparkles className="w-4 h-4 text-brand-ink" aria-label="Attuned" />}
@@ -497,6 +496,11 @@ export function InventoryManager({ characterId }: { characterId: string }) {
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={() => {
+              if (tab.id !== 'containers' && tab.id !== 'currency') void handleDrop(tab.id.toUpperCase(), null);
+            }}
             className={`flex items-center gap-2 px-4 py-2 whitespace-nowrap transition-colors ${
               activeTab === tab.id
                 ? 'border-b-2 border-brand text-brand-ink bg-brand/10'
@@ -507,7 +511,7 @@ export function InventoryManager({ characterId }: { characterId: string }) {
             <span>{tab.label}</span>
             {tab.id !== 'currency' && tab.id !== 'containers' && (
               <span className="px-2 py-0.5 text-xs bg-surface-light rounded">
-                {items.length}
+                {getItemsForTab(tab.id).length}
               </span>
             )}
             {tab.id === 'equipped' && <span className="text-xs text-ink-muted">{formatWeight(tabWeight)}</span>}
@@ -549,7 +553,7 @@ export function InventoryManager({ characterId }: { characterId: string }) {
             <div className="p-4 bg-gradient-to-r from-warning/10 to-warning/10 rounded-lg border border-warning/30">
               <div className="font-medium text-ink-secondary">Total Wealth</div>
               <div className="text-lg font-mono font-semibold text-warning-ink mt-1">
-                {formatCurrency(characterData?.currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 })}
+                {formatCurrency(currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 })}
               </div>
             </div>
 
@@ -584,7 +588,7 @@ export function InventoryManager({ characterId }: { characterId: string }) {
                       <Button variant="ghost" size="sm" onClick={() => openCurrencyModal('add', container.id)}>
                         Add
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => openCurrencyModal('transfer', container.id)}>
+                      <Button variant="ghost" size="sm" disabled={currencyContainers.length < 2} onClick={() => openCurrencyModal('transfer', container.id)}>
                         Transfer
                       </Button>
                     </div>
@@ -603,7 +607,13 @@ export function InventoryManager({ characterId }: { characterId: string }) {
                 <span>{items.length} items</span>
                 <span>•</span>
                 <span>{formatWeight(tabWeight)}</span>
-                <Button onClick={() => setShowAddItemModal(true)} size="sm">
+                <Button onClick={() => {
+                  setNewItem({
+                    name: '', quantity: 1, weight: 0, notes: '',
+                    location: activeTab === 'equipped' ? 'EQUIPPED' : activeTab === 'stowed' ? 'STOWED' : 'CARRIED',
+                  });
+                  setShowAddItemModal(true);
+                }} size="sm">
                   <Plus className="w-4 h-4 mr-1" /> Add
                 </Button>
               </div>
@@ -707,6 +717,10 @@ export function InventoryManager({ characterId }: { characterId: string }) {
       {/* Currency Modal */}
       <Modal isOpen={!!showCurrencyModal} onClose={() => setShowCurrencyModal(null)} title={showCurrencyModal?.type === 'add' ? 'Add Currency' : 'Transfer Currency'}>
         <div className="space-y-4">
+          {showCurrencyModal?.type === 'transfer' && (
+            <Select label="Destination" value={destinationId} onChange={setDestinationId}
+              options={currencyContainers.filter(c => c.id !== showCurrencyModal.containerId).map(c => ({ value: c.id, label: c.name }))} />
+          )}
           <div className="grid grid-cols-3 gap-2">
             <Input label="CP" type="number" value={currencyAmount.cp} onChange={v => setCurrencyAmount({...currencyAmount, cp: parseInt(v)})} />
             <Input label="SP" type="number" value={currencyAmount.sp} onChange={v => setCurrencyAmount({...currencyAmount, sp: parseInt(v)})} />

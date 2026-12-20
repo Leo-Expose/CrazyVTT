@@ -61,7 +61,12 @@ const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants
  */
 async function openRegularFile(file: string): Promise<{ handle: FileHandle; stats: Stats } | null> {
   let handle: FileHandle;
+  let before: Stats | undefined;
   try {
+    // Windows has no O_NOFOLLOW. Reject links before opening, and verify
+    // that the opened file is the one we inspected.
+    if (!constants.O_NOFOLLOW) before = await fs.lstat(file);
+    if (before && !before.isFile()) return null;
     handle = await fs.open(file, OPEN_FLAGS);
   } catch (error) {
     // ELOOP: the file is a symbolic link.
@@ -70,7 +75,9 @@ async function openRegularFile(file: string): Promise<{ handle: FileHandle; stat
   }
   try {
     const stats = await handle.stat();
-    if (stats.isFile()) return { handle, stats };
+    if (stats.isFile() && (!before || (stats.dev === before.dev && stats.ino === before.ino))) {
+      return { handle, stats };
+    }
   } catch (error) {
     await handle.close().catch(() => {});
     throw new ZipInputError(file, error);

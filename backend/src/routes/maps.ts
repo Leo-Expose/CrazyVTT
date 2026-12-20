@@ -3147,6 +3147,53 @@ router.post('/:id/layers/reorder', campaignDM, async (req: AuthenticatedRequest,
   }
 });
 
+// Merge only compatible content. A conflict must leave both layers intact.
+function mergeLayerData(lower: Prisma.JsonValue, upper: Prisma.JsonValue): Prisma.InputJsonObject | null {
+  if (!lower || typeof lower !== 'object' || Array.isArray(lower) ||
+      !upper || typeof upper !== 'object' || Array.isArray(upper)) return null;
+  const data = new Map(Object.entries(lower));
+  for (const [key, value] of Object.entries(upper)) {
+    const previous = data.get(key);
+    if (!data.has(key)) data.set(key, value);
+    else if (Array.isArray(previous) && Array.isArray(value)) data.set(key, [...previous, ...value]);
+    else if (JSON.stringify(previous) !== JSON.stringify(value)) return null;
+  }
+  return Object.fromEntries(data) as Prisma.InputJsonObject;
+}
+
+router.post('/:id/layers/:layerId/merge-down', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { campaignId, id, layerId } = req.params;
+    if (!await findMapInCampaign(campaignId, id, res, req.campaignMembership!.role)) return;
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "MapLayer" WHERE "mapId" = ${id} ORDER BY id FOR UPDATE`;
+      const layers = await tx.mapLayer.findMany({ where: { mapId: id }, orderBy: [{ order: 'asc' }, { id: 'asc' }] });
+      const index = layers.findIndex(layer => layer.id === layerId);
+      if (index < 0) return { status: 404, message: 'Layer not found' };
+      const upper = layers[index];
+      const lower = layers[index - 1];
+      if (!lower || [upper, lower].some(layer => layer.locked || ['WALLS', 'LIGHTING', 'FOG', 'TOKENS'].includes(layer.type))) {
+        return { status: 400, message: 'Choose two adjacent, unlocked, non-system layers' };
+      }
+      const data = mergeLayerData(lower.data, upper.data);
+      if (!data) return { status: 409, message: 'Layer settings conflict' };
+      const layer = await tx.mapLayer.update({ where: { id: lower.id }, data: { data } });
+      await tx.mapLayer.delete({ where: { id: upper.id } });
+      await tx.mapLayer.updateMany({ where: { mapId: id, order: { gt: upper.order } }, data: { order: { decrement: 1 } } });
+      return { layer };
+    });
+    if (!result.layer) return res.status(result.status).json({ error: result.message, message: result.message });
+    try {
+      await tellMapReaders(campaignId, id, 'layer:updated', { mapId: id, layer: result.layer });
+      await tellMapReaders(campaignId, id, 'layer:removed', { mapId: id, layerId });
+    } catch { /* already saved */ }
+    return res.json({ layer: result.layer });
+  } catch (error) {
+    logger.error('Error merging map layers', { err: error });
+    return res.status(500).json({ error: 'Failed to merge map layers' });
+  }
+});
+
 /**
  * POST /api/campaigns/:campaignId/maps/:id/layers/:layerId/duplicate
  * Duplicate a layer (DM only)
@@ -3169,23 +3216,16 @@ router.post('/:id/layers/:layerId/duplicate', campaignDM, async (req: Authentica
       newName = `${layer.name} Copy ${++counter}`;
     }
 
-    const newLayer = await prisma.mapLayer.create({
-      data: {
-        mapId: id,
-        name: newName,
-        type: layer.type,
-        order: layer.order + 1,
-        data: layer.data as Prisma.InputJsonValue,
-        visible: layer.visible,
-        locked: layer.locked,
-      }
+    const newLayer = await prisma.$transaction(async tx => {
+      // Shift existing layers first so the copy keeps the requested position.
+      await tx.mapLayer.updateMany({ where: { mapId: id, order: { gt: layer.order } }, data: { order: { increment: 1 } } });
+      return tx.mapLayer.create({
+        data: {
+          mapId: id, name: newName, type: layer.type, order: layer.order + 1,
+          data: layer.data as Prisma.InputJsonValue, visible: layer.visible, locked: layer.locked,
+        },
+      });
     });
-
-    // Shift subsequent layers down
-    await prisma.$transaction(
-      (await prisma.mapLayer.findMany({ where: { mapId: id, order: { gt: layer.order } }, orderBy: { order: 'asc' } }))
-        .map(l => prisma.mapLayer.update({ where: { id: l.id }, data: { order: l.order + 1 } }))
-    );
 
     // Broadcast
     try {

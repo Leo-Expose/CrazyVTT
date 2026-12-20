@@ -13,7 +13,7 @@ describe('resolveBackupDir', () => {
   });
 
   it('honours BACKUP_DIR', () => {
-    expect(resolveBackupDir({ BACKUP_DIR: '/var/lib/crazyvtt/backups' })).toBe('/var/lib/crazyvtt/backups');
+    expect(resolveBackupDir({ BACKUP_DIR: '/var/lib/crazyvtt/backups' })).toBe(path.resolve('/var/lib/crazyvtt/backups'));
   });
 
   it('refuses a backup directory inside the uploads directory', () => {

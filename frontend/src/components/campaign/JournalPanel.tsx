@@ -3,7 +3,7 @@
  * Main UI for campaign journal/handouts with rich text editing
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   FolderPlus,
@@ -37,118 +37,78 @@ export default function JournalPanel() {
   const [folders, setFolders] = useState<import('@/types').JournalFolder[]>([]);
   const [entries, setEntries] = useState<import('@/types').JournalEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<import('@/types').JournalEntry | null>(null);
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [showCreateEntry, setShowCreateEntry] = useState(false);
   const [folderForm, setFolderForm] = useState({ name: '', parentId: '', color: '#8FBC8F' });
-  const [isDM] = useState(userRole === 'DM');
+  const isDM = userRole === 'DM';
+  const canWrite = isDM || userRole === 'PLAYER';
 
   const campaignId = campaign?.id;
 
+  const requestId = useRef<symbol | null>(null);
   const loadData = useCallback(async () => {
     if (!campaignId) return;
-    setLoading(true);
+    const id = Symbol();
+    requestId.current = id;
     setError(null);
     try {
-      const [foldersRes, treeRes] = await Promise.all([
+      const [tree, list] = await Promise.all([
         api.getJournalFolders(campaignId),
-        api.getJournalTree(campaignId),
+        api.listJournalEntries(campaignId, { folderId: selectedFolderId }),
       ]);
-      setFolders(foldersRes.folders);
-      // Merge entries from tree (which includes visibility filtering)
-      setEntries(treeRes.unassignedEntries);
-      treeRes.folders.forEach(f => {
-        if (f.children) {
-          f.children.forEach(c => {
-            if (c.entryCount && c.entryCount > 0) {
-              // We'll load entries per folder when selected
-            }
-          });
-        }
-      });
+      if (id !== requestId.current) return;
+      setFolders(tree.folders);
+      setEntries(list.entries);
+      setSelectedEntry(prev => list.entries.find(entry => entry.id === prev?.id) ?? null);
     } catch (err) {
-      setError(apiErrorMessage(err) ?? 'Failed to load journal');
+      if (id === requestId.current) setError(apiErrorMessage(err) ?? 'Failed to load journal');
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, [campaignId]);
-
-  const loadEntriesForFolder = useCallback(async (folderId: string | null) => {
-    if (!campaignId) return;
-    setLoading(true);
-    try {
-      const { entries: loaded } = await api.listJournalEntries(campaignId, { folderId });
-      setEntries(loaded);
-      setSelectedFolderId(folderId);
-    } catch (err) {
-      setError(apiErrorMessage(err) ?? 'Failed to load entries');
-    } finally {
-      setLoading(false);
-    }
-  }, [campaignId]);
+  }, [campaignId, selectedFolderId]);
 
   useEffect(() => {
-    if (campaignId) {
-      loadData();
-    }
-  }, [campaignId, loadData]);
+    setLoading(true);
+    void loadData();
+    return () => { requestId.current = null; };
+  }, [loadData]);
 
-  // WebSocket listeners for real-time updates
+  // Notifications carry no journal content. The server filters each refresh
+  // for the current reader, including entries that are no longer shared.
   useEffect(() => {
     if (!socket || !campaignId) return;
-
-    const handleCreated = (data: { entry: import('@/types').JournalEntry }) => {
-      setEntries(prev => [data.entry, ...prev]);
+    const refresh = () => { void loadData(); };
+    const handleFolderDeleted = ({ folderId }: { folderId: string }) => {
+      if (selectedFolderId === folderId) setSelectedFolderId(null);
+      else refresh();
     };
-    const handleUpdated = (data: { entry: import('@/types').JournalEntry }) => {
-      setEntries(prev => prev.map(e => e.id === data.entry.id ? data.entry : e));
-      if (selectedEntry?.id === data.entry.id) {
-        setSelectedEntry(data.entry);
-      }
-    };
-    const handleDeleted = (data: { entryId: string }) => {
-      setEntries(prev => prev.filter(e => e.id !== data.entryId));
-      if (selectedEntry?.id === data.entryId) {
-        setSelectedEntry(null);
-      }
-    };
-    const handleFolderCreated = (data: { folder: import('@/types').JournalFolder }) => {
-      setFolders(prev => [...prev, data.folder]);
-    };
-    const handleFolderUpdated = (data: { folder: import('@/types').JournalFolder }) => {
-      setFolders(prev => prev.map(f => f.id === data.folder.id ? data.folder : f));
-    };
-    const handleFolderDeleted = (data: { folderId: string }) => {
-      setFolders(prev => prev.filter(f => f.id !== data.folderId));
-      if (selectedFolderId === data.folderId) {
-        setSelectedFolderId(null);
-        loadEntriesForFolder(null);
-      }
-    };
-
-    socket.on('journal.created', handleCreated);
-    socket.on('journal.updated', handleUpdated);
-    socket.on('journal.deleted', handleDeleted);
-    socket.on('journal.folder.created', handleFolderCreated);
-    socket.on('journal.folder.updated', handleFolderUpdated);
+    socket.on('journal.created', refresh);
+    socket.on('journal.updated', refresh);
+    socket.on('journal.deleted', refresh);
+    socket.on('journal.image.added', refresh);
+    socket.on('journal.image.removed', refresh);
+    socket.on('journal.folder.created', refresh);
+    socket.on('journal.folder.updated', refresh);
     socket.on('journal.folder.deleted', handleFolderDeleted);
-
     return () => {
-      socket.off('journal.created', handleCreated);
-      socket.off('journal.updated', handleUpdated);
-      socket.off('journal.deleted', handleDeleted);
-      socket.off('journal.folder.created', handleFolderCreated);
-      socket.off('journal.folder.updated', handleFolderUpdated);
+      socket.off('journal.created', refresh);
+      socket.off('journal.updated', refresh);
+      socket.off('journal.deleted', refresh);
+      socket.off('journal.image.added', refresh);
+      socket.off('journal.image.removed', refresh);
+      socket.off('journal.folder.created', refresh);
+      socket.off('journal.folder.updated', refresh);
       socket.off('journal.folder.deleted', handleFolderDeleted);
     };
-  }, [socket, campaignId, loadEntriesForFolder, selectedEntry?.id, selectedFolderId]);
+  }, [socket, campaignId, loadData, selectedFolderId]);
 
   if (!campaignId) return null;
 
   const isOwner = user?.id === selectedEntry?.createdById;
-  const canEdit = isDM || isOwner;
+  const canEdit = canWrite && (isDM || isOwner);
 
   const visibilityIcon = (vis: JournalVisibility) => {
     switch (vis) {
@@ -168,9 +128,17 @@ export default function JournalPanel() {
 
   const visibilityColor = (vis: JournalVisibility) => {
     switch (vis) {
-      case 'PUBLIC': return 'text-moss-green';
-      case 'DM_ONLY': return 'text-blue-600';
-      case 'PLAYER_SPECIFIC': return 'text-purple-600';
+      case 'PUBLIC': return 'text-brand-ink';
+      case 'DM_ONLY': return 'text-info-ink';
+      case 'PLAYER_SPECIFIC': return 'text-spirit-ink';
+    }
+  };
+
+  const visibilityBadge = (vis: JournalVisibility) => {
+    switch (vis) {
+      case 'PUBLIC': return 'bg-brand/10 text-brand-ink';
+      case 'DM_ONLY': return 'bg-info/10 text-info-ink';
+      case 'PLAYER_SPECIFIC': return 'bg-spirit/10 text-spirit-ink';
     }
   };
 
@@ -185,6 +153,7 @@ export default function JournalPanel() {
       });
       setShowCreateFolder(false);
       setFolderForm({ name: '', parentId: '', color: '#8FBC8F' });
+      void loadData();
       showToast('Folder created', 'success');
     } catch (err) {
       showToast(apiErrorMessage(err) ?? 'Failed to create folder', 'error');
@@ -200,6 +169,7 @@ export default function JournalPanel() {
         folderId: selectedFolderId || undefined,
       });
       setSelectedEntry(entry);
+      void loadData();
       setShowCreateEntry(false);
     } catch (err) {
       showToast(apiErrorMessage(err) ?? 'Failed to create entry', 'error');
@@ -211,6 +181,7 @@ export default function JournalPanel() {
     try {
       await api.deleteJournalEntry(campaignId, selectedEntry.id);
       setSelectedEntry(null);
+      void loadData();
       showToast('Entry deleted', 'success');
     } catch (err) {
       showToast(apiErrorMessage(err) ?? 'Failed to delete entry', 'error');
@@ -219,12 +190,15 @@ export default function JournalPanel() {
 
   const handleUpdateFolder = async (folder: import('@/types').JournalFolder) => {
     try {
+      const name = window.prompt('Folder name', folder.name)?.trim();
+      if (!name || name === folder.name) return;
       await api.updateJournalFolder(campaignId, folder.id, {
-        name: folder.name,
+        name,
         parentId: folder.parentId,
         color: folder.color ?? undefined,
         sortOrder: folder.sortOrder,
       });
+      void loadData();
       showToast('Folder updated', 'success');
     } catch (err) {
       showToast(apiErrorMessage(err) ?? 'Failed to update folder', 'error');
@@ -232,10 +206,11 @@ export default function JournalPanel() {
   };
 
   const handleDeleteFolder = async (folder: import('@/types').JournalFolder) => {
-    if (!window.confirm(`Delete folder "${folder.name}" and move entries to root?`)) return;
+    if (!window.confirm(`Delete folder "${folder.name}"? Only empty folders can be deleted.`)) return;
     try {
       await api.deleteJournalFolder(campaignId, folder.id, false);
       setSelectedFolderId(null);
+      void loadData();
       showToast('Folder deleted', 'success');
     } catch (err) {
       showToast(apiErrorMessage(err) ?? 'Failed to delete folder', 'error');
@@ -257,7 +232,7 @@ export default function JournalPanel() {
   if (loading && folders.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-8 h-8 animate-spin text-warm-amber" />
+        <Loader2 className="w-8 h-8 animate-spin text-accent-ink" />
       </div>
     );
   }
@@ -279,13 +254,15 @@ export default function JournalPanel() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {folders.filter(f => !f.parentId).map(folder => (
+          <button className="w-full text-left text-sm p-2" onClick={() => setSelectedFolderId(null)}>
+            All Entries
+          </button>
+          {folders.map(folder => (
             <FolderTreeNode
               key={folder.id}
               folder={folder}
-              allFolders={folders}
               selectedFolderId={selectedFolderId}
-              onSelect={loadEntriesForFolder}
+              onSelect={setSelectedFolderId}
               onEdit={isDM ? handleUpdateFolder : undefined}
               onDelete={isDM ? handleDeleteFolder : undefined}
             />
@@ -310,12 +287,12 @@ export default function JournalPanel() {
         <div className="p-3 border-b border-warm-amber/20 flex items-center justify-between">
           <h4 className="text-sm font-semibold text-brand-ink">
             {selectedFolderId ? (
-              folders.find(f => f.id === selectedFolderId)?.name || 'Loading...'
+              getFolderOptions().find(f => f.value === selectedFolderId)?.label || 'Loading...'
             ) : (
               'All Entries'
             )}
           </h4>
-          {(isDM || selectedFolderId !== null || folders.length === 0) && (
+          {canWrite && (
             <Button onClick={() => setShowCreateEntry(true)} size="sm" className="gap-1">
               <Plus className="w-3.5 h-3.5" />
               New
@@ -324,6 +301,7 @@ export default function JournalPanel() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
           {entries.length === 0 ? (
             <p className="text-xs text-warm-gray text-center py-8">
               No entries in this folder. {isDM || folders.length === 0 ? 'Create one!' : 'Select a folder or ask your DM.'}
@@ -355,12 +333,22 @@ export default function JournalPanel() {
                 </span>
                 <input
                   type="text"
-                  value={selectedEntry.title}
-                  onChange={e => {
-                    if (canEdit) {
-                      const updated = { ...selectedEntry, title: e.target.value };
-                      setSelectedEntry(updated);
-                      api.updateJournalEntry(campaignId, selectedEntry.id, { title: e.target.value });
+                  key={selectedEntry.id + selectedEntry.title}
+                  defaultValue={selectedEntry.title}
+                  aria-label="Entry title"
+                  onBlur={async e => {
+                    const input = e.currentTarget;
+                    const title = input.value.trim();
+                    if (!canEdit || !title || title === selectedEntry.title) {
+                      input.value = selectedEntry.title;
+                      return;
+                    }
+                    try {
+                      await api.updateJournalEntry(campaignId, selectedEntry.id, { title });
+                      void loadData();
+                    } catch (err) {
+                      input.value = selectedEntry.title;
+                      showToast(apiErrorMessage(err) ?? 'Failed to save title', 'error');
                     }
                   }}
                   readOnly={!canEdit}
@@ -368,17 +356,11 @@ export default function JournalPanel() {
                 />
               </div>
               <div className="flex items-center gap-1">
-                <span className={`text-[11px] px-1.5 py-0.5 rounded bg-${visibilityColor(selectedEntry.visibility).replace('text-', '')}/10 ${visibilityColor(selectedEntry.visibility)}`}>
+                <span className={`text-[11px] px-1.5 py-0.5 rounded ${visibilityBadge(selectedEntry.visibility)}`}>
                   {visibilityLabel(selectedEntry.visibility)}
                 </span>
                 {canEdit && (
                   <>
-                    <Button onClick={() => {
-                      const updated = { ...selectedEntry, content: selectedEntry.content };
-                      setSelectedEntry(updated);
-                    }} variant="ghost" size="sm" className="p-1" title="Edit">
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </Button>
                     <Button onClick={handleDeleteEntry} variant="ghost" size="sm" className="p-1 text-danger-ink hover:bg-danger/10" title="Delete">
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
@@ -389,16 +371,12 @@ export default function JournalPanel() {
 
             <div className="flex-1 overflow-y-auto p-3">
               <JournalEditor
+                key={selectedEntry.id}
                 entry={selectedEntry}
                 readOnly={!canEdit}
                 onSave={async (content) => {
-                  try {
-                    await api.updateJournalEntry(campaignId, selectedEntry.id, { content });
-                    setSelectedEntry({ ...selectedEntry, content });
-                    showToast('Saved', 'success');
-                  } catch (err) {
-                    showToast(apiErrorMessage(err) ?? 'Failed to save', 'error');
-                  }
+                  await api.updateJournalEntry(campaignId, selectedEntry.id, { content });
+                  void loadData();
                 }}
               />
             </div>
@@ -477,37 +455,38 @@ export default function JournalPanel() {
 // Folder Tree Node Component
 interface FolderTreeNodeProps {
   folder: import('@/types').JournalFolder;
-  allFolders: import('@/types').JournalFolder[];
   selectedFolderId: string | null;
   onSelect: (folderId: string | null) => void;
   onEdit?: (folder: import('@/types').JournalFolder) => void;
   onDelete?: (folder: import('@/types').JournalFolder) => void;
 }
 
-function FolderTreeNode({ folder, allFolders, selectedFolderId, onSelect, onEdit, onDelete }: FolderTreeNodeProps) {
+function FolderTreeNode({ folder, selectedFolderId, onSelect, onEdit, onDelete }: FolderTreeNodeProps) {
   const [expanded, setExpanded] = useState(true);
-  const children = allFolders.filter(f => f.parentId === folder.id);
+  const children = folder.children ?? [];
   const isSelected = selectedFolderId === folder.id;
 
   return (
-    <div className="group">
-      <button
-        onClick={() => onSelect(folder.id)}
-        className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-cozy text-left transition-colors ${
-          isSelected ? 'bg-warm-amber/20 text-brand-ink font-medium' : 'text-stone-gray hover:bg-parchment/50'
-        }`}
-      >
+    <div className="group relative">
+      <div className="flex items-center">
         <button
-          onClick={e => { e.stopPropagation(); setExpanded(!expanded); }}
+          onClick={() => setExpanded(!expanded)}
+          aria-label={expanded ? 'Collapse folder' : 'Expand folder'}
+          aria-expanded={expanded}
           className="p-0.5 text-stone-gray hover:text-brand-ink"
         >
           {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
         </button>
+        <button
+          onClick={() => onSelect(folder.id)}
+          className={`flex-1 flex items-center text-left gap-1.5 px-2 py-1.5 rounded-cozy transition-colors ${isSelected ? 'bg-warm-amber/20 text-brand-ink font-medium' : 'text-stone-gray hover:bg-parchment/50'}`}
+        >
         <span className="flex-1 truncate text-sm">{folder.name}</span>
         {(folder.entryCount ?? 0) > 0 && (
           <span className="text-[10px] text-warm-gray px-1.5 py-0.5 rounded bg-warm-amber/10">{folder.entryCount}</span>
         )}
-      </button>
+        </button>
+      </div>
       {onEdit || onDelete ? (
         <div className="opacity-0 group-hover:opacity-100 absolute right-1 top-1 flex gap-0.5 transition-opacity">
           {onEdit && (
@@ -528,7 +507,6 @@ function FolderTreeNode({ folder, allFolders, selectedFolderId, onSelect, onEdit
             <FolderTreeNode
               key={child.id}
               folder={child}
-              allFolders={allFolders}
               selectedFolderId={selectedFolderId}
               onSelect={onSelect}
               onEdit={onEdit}

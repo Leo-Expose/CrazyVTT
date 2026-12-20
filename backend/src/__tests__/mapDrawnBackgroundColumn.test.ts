@@ -42,7 +42,7 @@ describe('the add_map_drawn_background migration', () => {
   it('exists, right after the migration before it', () => {
     expect(MIGRATION).toBeDefined();
     const names = fs.readdirSync(MIGRATIONS).filter((name) => /^\d{14}_/.test(name)).sort();
-    expect(names[names.indexOf(MIGRATION!) - 1]).toBe('20261102224331_add_document_picture_links');
+    expect(names[names.indexOf(MIGRATION!) - 1]).toBe('20261108130000_add_all_phases');
   });
 
   it('only adds: it drops, renames, retypes and deletes nothing', () => {

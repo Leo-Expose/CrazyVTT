@@ -246,25 +246,17 @@ export function useImageImport(options: ImageImportOptions) {
 
       // Upload to server
       const formData = new FormData();
-      formData.append('file', blob, `map-import-${randomId()}.png`);
+      formData.append('type', 'MAP');
+      formData.append('scope', 'CAMPAIGN');
+      formData.append('name', 'Imported map');
       formData.append('campaignId', campaignId);
+      formData.append('file', blob, `map-import-${randomId()}.png`);
 
-      const uploadResponse = await api.post<{ asset: { id: string } }>(
-        '/assets/upload',
-        formData,
-        {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          onUploadProgress: (progressEvent) => {
-            if (progressEvent.total) {
-              const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-              setState(prev => ({ ...prev, uploadProgress: progress }));
-              onProgress?.(progress);
-            }
-          },
-        }
-      );
-
-      const assetId = uploadResponse.data.asset.id;
+      const { asset } = await api.uploadAsset(formData, progress => {
+        setState(prev => ({ ...prev, uploadProgress: progress }));
+        onProgress?.(progress);
+      });
+      const assetId = asset.id;
 
       // Calculate position on map (centered by default)
       const mapResponse = await api.get<{ map: { width: number; height: number } }>(`/api/campaigns/${campaignId}/maps/${mapId}`);
@@ -290,10 +282,7 @@ export function useImageImport(options: ImageImportOptions) {
         gridOffsetY: gridAligned ? gridOffsetY : undefined,
       };
 
-      // Save image map to map
-      await api.post(`/api/campaigns/${campaignId}/maps/${mapId}/image-maps`, imageMap);
-
-      // Notify placement
+      // The image:upload socket handler persists placement in the map layer.
       onImagePlaced(imageMap);
 
       showToast('Image map imported successfully', 'success');

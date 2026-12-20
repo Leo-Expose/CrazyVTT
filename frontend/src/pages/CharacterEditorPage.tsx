@@ -481,7 +481,11 @@ export default function CharacterEditorPage() {
       {showInventory && character && (
         <div className="p-4 border-b border-ink-muted/15 bg-surface/30">
           <ErrorBoundary>
-            <InventoryManager characterId={character.id} />
+            {character.campaignId ? (
+              <InventoryManager characterId={character.id} campaignId={character.campaignId} />
+            ) : (
+              <p>Assign this character to a campaign to manage inventory and currency.</p>
+            )}
           </ErrorBoundary>
         </div>
       )}

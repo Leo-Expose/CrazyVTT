@@ -22,88 +22,7 @@ import { prisma, createTestUser, createTestCampaign, cleanupUsers, cleanupCampai
 import { requireDM, requireCampaignMember, requireDMOrPlayer } from '../../middleware/rbac';
 
 /** Routes only the campaign's DM may use. */
-const DM_ONLY = [
-  'PUT /api/campaigns/:campaignId',
-  'PUT /api/campaigns/:campaignId/vibe',
-  'GET /api/campaigns/:campaignId/invitable-users',
-  'POST /api/campaigns/:campaignId/invite',
-  'GET /api/campaigns/:campaignId/invitations',
-  'DELETE /api/campaigns/:campaignId/invitations/:invitationId',
-  'DELETE /api/campaigns/:campaignId/members/:userId',
-  'PUT /api/campaigns/:campaignId/members/:userId/role',
-  'DELETE /api/campaigns/:campaignId/messages/join-leave',
-  'PUT /api/campaigns/:campaignId/sessions/:sessionId/notes',
-  'POST /api/campaigns/:campaignId/sessions',
-  'PUT /api/campaigns/:campaignId/sessions/:sessionId/pause',
-  'PUT /api/campaigns/:campaignId/sessions/:sessionId/end',
-  'PUT /api/campaigns/:campaignId/resume',
-  'GET /api/campaigns/:campaignId/export',
-  'POST /api/campaigns/:campaignId/documents',
-  'DELETE /api/campaigns/:campaignId/documents/:assetId',
-  'GET /api/campaigns/:campaignId/creatures',
-  'GET /api/campaigns/:campaignId/creatures/:creatureId',
-  'POST /api/campaigns/:campaignId/creatures',
-  'PUT /api/campaigns/:campaignId/creatures/:creatureId',
-  'DELETE /api/campaigns/:campaignId/creatures/:creatureId',
-  'POST /api/campaigns/:campaignId/creatures/:creatureId/duplicate',
-  'GET /api/campaigns/:campaignId/creatures/favorites/list',
-  'POST /api/campaigns/:campaignId/creatures/:creatureId/favorite',
-  'GET /api/campaigns/:campaignId/token-templates',
-  'GET /api/campaigns/:campaignId/token-templates/:id',
-  'POST /api/campaigns/:campaignId/token-templates',
-  'PUT /api/campaigns/:campaignId/token-templates/:id',
-  'DELETE /api/campaigns/:campaignId/token-templates/:id',
-  'POST /api/campaigns/:campaignId/token-templates/from-token',
-  'POST /api/campaigns/:campaignId/token-templates/:id/copy-to/:targetCampaignId',
-  'POST /api/campaigns/:campaignId/maps',
-  'POST /api/campaigns/:campaignId/maps/import-uvtt',
-  'GET /api/campaigns/:campaignId/maps/:id/export-uvtt',
-  'PUT /api/campaigns/:campaignId/maps/:id',
-  'DELETE /api/campaigns/:campaignId/maps/:id',
-  'PUT /api/campaigns/:campaignId/maps/:id/set-current',
-  'POST /api/campaigns/:campaignId/maps/:id/tokens',
-  'POST /api/campaigns/:campaignId/maps/:id/tokens/move',
-  'DELETE /api/campaigns/:campaignId/maps/:id/tokens/:tokenId',
-  'PUT /api/campaigns/:campaignId/maps/:id/walls',
-  'POST /api/campaigns/:campaignId/maps/:id/walls',
-  'DELETE /api/campaigns/:campaignId/maps/:id/walls/:sid',
-  'PATCH /api/campaigns/:campaignId/maps/:id/walls/:sid',
-  'PUT /api/campaigns/:campaignId/maps/:id/lights',
-  'POST /api/campaigns/:campaignId/maps/:id/lights',
-  'PATCH /api/campaigns/:campaignId/maps/:id/lights/:lightId',
-  'DELETE /api/campaigns/:campaignId/maps/:id/lights/:lightId',
-  'GET /api/campaigns/:campaignId/maps/:id/fog',
-  'POST /api/campaigns/:campaignId/maps/:id/fog/operation',
-  'PUT /api/campaigns/:campaignId/maps/:id/lighting',
-];
-
-/** Routes any member of the campaign may use, spectators included. */
-const ANY_MEMBER = [
-  'GET /api/campaigns/:campaignId',
-  'GET /api/campaigns/:campaignId/characters',
-  'GET /api/campaigns/:campaignId/messages',
-  'GET /api/campaigns/:campaignId/dice-rolls',
-  'GET /api/campaigns/:campaignId/notes',
-  'POST /api/campaigns/:campaignId/notes',
-  'GET /api/campaigns/:campaignId/notes/:noteId',
-  'PUT /api/campaigns/:campaignId/notes/:noteId',
-  'DELETE /api/campaigns/:campaignId/notes/:noteId',
-  'GET /api/campaigns/:campaignId/sessions',
-  'POST /api/campaigns/:campaignId/leave',
-  'GET /api/campaigns/:campaignId/macros',
-  'POST /api/campaigns/:campaignId/macros',
-  'GET /api/campaigns/:campaignId/macros/:macroId',
-  'PUT /api/campaigns/:campaignId/macros/:macroId',
-  'DELETE /api/campaigns/:campaignId/macros/:macroId',
-  'GET /api/campaigns/:campaignId/documents',
-  'GET /api/campaigns/:campaignId/creatures/seed/status',
-  'GET /api/campaigns/:campaignId/maps',
-  'GET /api/campaigns/:campaignId/maps/:id',
-  'PUT /api/campaigns/:campaignId/maps/:id/tokens/:tokenId',
-  'GET /api/campaigns/:campaignId/maps/:id/walls',
-  'GET /api/campaigns/:campaignId/maps/:id/lights',
-  'GET /api/campaigns/:campaignId/maps/:id/drawings',
-];
+import { DM_ONLY, ANY_MEMBER } from '../../__tests__/helpers/campaignRouteRoles';
 
 const app = createTestApp();
 const routes = mountedRoutes(app);
@@ -240,4 +159,24 @@ describe.each(anyMember.map((r) => [routeKey(r), r] as const))('%s, for members,
     expect(outsider.body.message).toBe('You are not a member of this campaign');
     expect((await send(null, route)).status).toBe(401);
   });
+});
+
+it('merges layer contents in draw order and leaves locked layers unchanged', async () => {
+  const dm = await member('DM', campaignId);
+  const map = await prisma.map.create({ data: {
+    campaignId, name: 'Layers', imageUrl: '', baseLayerUrl: '', width: 10, height: 10, tokens: [], annotations: [],
+  } });
+  const lower = await prisma.mapLayer.create({ data: {
+    mapId: map.id, name: 'Base', type: 'TERRAIN', order: 0, data: { tiles: ['base'] },
+  } });
+  const upper = await prisma.mapLayer.create({ data: {
+    mapId: map.id, name: 'Top', type: 'TERRAIN', order: 1, locked: true, data: { tiles: ['top'] },
+  } });
+  const route = `/api/campaigns/${campaignId}/maps/${map.id}/layers/${upper.id}/merge-down`;
+  await dm.post(route).expect(400);
+  expect(await prisma.mapLayer.count({ where: { mapId: map.id } })).toBe(2);
+  await prisma.mapLayer.update({ where: { id: upper.id }, data: { locked: false } });
+  const result = await dm.post(route).expect(200);
+  expect(result.body.layer).toMatchObject({ id: lower.id, data: { tiles: ['base', 'top'] } });
+  expect(await prisma.mapLayer.count({ where: { mapId: map.id } })).toBe(1);
 });

@@ -129,19 +129,19 @@ export default function JournalEditor({ entry, readOnly = false, onSave }: Journ
   useEffect(() => {
     editorRef.current = editor;
     // Load draft from localStorage on mount or when switching entries.
-    if (editor) {
+    if (editor && !readOnly) {
       loadDraft(editor, entry.id);
     }
     return () => {
       editorRef.current = null;
     };
-  }, [editor, entry.id]);
+  }, [editor, entry.id, readOnly]);
 
   useEffect(() => {
-    if (editor && entry.content !== editor.getHTML()) {
+    if (editor && entry.content !== editor.getHTML() && (readOnly || !localStorage.getItem(`journal-draft-${entry.id}`))) {
       editor.commands.setContent(entry.content, { emitUpdate: false });
     }
-  }, [entry.content, editor]);
+  }, [entry.content, entry.id, editor, readOnly]);
 
   const handleSave = useCallback(async () => {
     if (!editor || !onSave) return;
@@ -149,7 +149,7 @@ export default function JournalEditor({ entry, readOnly = false, onSave }: Journ
     try {
       const content = editor.getHTML();
       await onSave(content);
-      localStorage.removeItem(`journal-draft-${entry.id}`);
+      if (editor.getHTML() === content) localStorage.removeItem(`journal-draft-${entry.id}`);
       showToast('Saved', 'success');
     } catch {
       showToast('Failed to save', 'error');

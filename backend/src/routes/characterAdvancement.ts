@@ -5,13 +5,14 @@
 
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth';
 import { campaignMember, campaignDM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
 import {
   getAdvancement,
+  AdvancementError,
   awardXp,
+  awardXpBatch,
   awardMilestone,
   getLevelUpPreview,
   confirmLevelUp,
@@ -24,9 +25,6 @@ const router = Router();
 
 // UUID validation schema
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
-
-// All routes require authentication
-router.use(requireAuth);
 
 // Validation schemas
 const awardXpSchema = z.object({
@@ -68,6 +66,10 @@ const hpRollSchema = z.object({
 });
 
 function handleZodError(error: unknown, res: Response): boolean {
+  if (error instanceof AdvancementError) {
+    res.status(400).json({ error: error.message });
+    return true;
+  }
   if (error instanceof z.ZodError) {
     res.status(400).json({ error: 'Invalid request', details: error.issues });
     return true;
@@ -105,15 +107,6 @@ router.get('/:campaignId/characters/:characterId/advancement', campaignMember, a
     }
 
     const advancement = await getAdvancement(characterId);
-    if (!advancement) {
-      // Create default advancement record if it doesn't exist
-      await prisma.characterAdvancement.create({
-        data: { characterId },
-      });
-      const newAdvancement = await getAdvancement(characterId);
-      return res.json({ advancement: newAdvancement });
-    }
-
     return res.json({ advancement });
   } catch (error) {
     console.error('Get advancement error:', error);
@@ -129,7 +122,10 @@ router.get('/:campaignId/characters/:characterId/advancement', campaignMember, a
 router.post('/:campaignId/characters/:characterId/advancement/xp', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
-    const validated = awardXpSchema.parse(req.body);
+    const validated = awardXpSchema.parse({ characterId: req.params.characterId, ...req.body });
+    if (validated.characterId !== req.params.characterId) {
+      return res.status(400).json({ error: 'Character ID does not match the URL' });
+    }
     const userId = req.session.userId!;
 
     // Verify character belongs to this campaign
@@ -145,7 +141,7 @@ router.post('/:campaignId/characters/:characterId/advancement/xp', campaignDM, a
     const advancement = await awardXp(validated.characterId, validated.amount, validated.reason, userId);
 
     // Broadcast update
-    broadcastToCampaign(campaignId, 'character.advancement', { advancement });
+    broadcastToCampaign(campaignId, 'character.advancement', { characterId: advancement.characterId });
 
     return res.json({ advancement });
   } catch (error) {
@@ -172,17 +168,14 @@ router.post('/:campaignId/characters/advancement/xp/bulk', campaignDM, async (re
       select: { id: true, campaignId: true },
     });
 
-    if (characters.some(c => c.campaignId !== campaignId)) {
+    if (characters.length !== validated.awards.length || characters.some(c => c.campaignId !== campaignId)) {
       return res.status(404).json({ error: 'One or more characters not found in this campaign' });
     }
 
-    const results = await Promise.all(
-      validated.awards.map(a => awardXp(a.characterId, a.amount, validated.reason, userId))
-    );
+    const results = await awardXpBatch(validated.awards, validated.reason, userId);
 
-    // Broadcast updates
     for (const advancement of results) {
-      broadcastToCampaign(campaignId, 'character.advancement', { advancement });
+      broadcastToCampaign(campaignId, 'character.advancement', { characterId: advancement.characterId });
     }
 
     return res.json({ advancements: results });
@@ -201,7 +194,10 @@ router.post('/:campaignId/characters/advancement/xp/bulk', campaignDM, async (re
 router.post('/:campaignId/characters/:characterId/advancement/milestone', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
-    const validated = awardMilestoneSchema.parse(req.body);
+    const validated = awardMilestoneSchema.parse({ characterId: req.params.characterId, ...req.body });
+    if (validated.characterId !== req.params.characterId) {
+      return res.status(400).json({ error: 'Character ID does not match the URL' });
+    }
     const userId = req.session.userId!;
 
     // Verify character belongs to this campaign
@@ -217,7 +213,7 @@ router.post('/:campaignId/characters/:characterId/advancement/milestone', campai
     const advancement = await awardMilestone(validated.characterId, validated.newLevel, validated.reason, userId);
 
     // Broadcast update
-    broadcastToCampaign(campaignId, 'character.advancement', { advancement });
+    broadcastToCampaign(campaignId, 'character.advancement', { characterId: advancement.characterId });
 
     return res.json({ advancement });
   } catch (error) {
@@ -293,7 +289,7 @@ router.post('/:campaignId/characters/:characterId/advancement/level-up/confirm',
     const advancement = await confirmLevelUp(characterId, validated.choices, userId);
 
     // Broadcast update
-    broadcastToCampaign(campaignId, 'character.advancement', { advancement });
+    broadcastToCampaign(campaignId, 'character.advancement', { characterId: advancement.characterId });
 
     return res.json({ advancement });
   } catch (error) {
