@@ -38,7 +38,15 @@ beforeAll(async () => {
   const playerUser = await createTestUser({ email: `old-values-player-${stamp}@test.cozyvtt.local`, displayName: 'Player' });
   gmId = gmUser.id;
   playerId = playerUser.id;
-  campaignId = (await prisma.campaign.create({ data: { name: `Old values ${stamp}`, ownerId: gmId, vibeSettings: {}, status: 'ACTIVE' } })).id;
+  gmRest = request.agent(app);
+  expect((await gmRest.post('/api/auth/login').send({ email: gmUser.email, password: TEST_PASSWORD })).status).toBe(200);
+  server = await createWsTestServer();
+});
+
+// A hand-over changes both roles. Give each case its own table so it can
+// still assert the original GM's audience when tests run in any order.
+beforeEach(async () => {
+  campaignId = (await prisma.campaign.create({ data: { name: `Old values ${randomUUID()}`, ownerId: gmId, vibeSettings: {}, status: 'ACTIVE' } })).id;
   await prisma.campaignMembership.createMany({
     data: [
       { userId: gmId, campaignId, role: 'GM', characterIds: [] },
@@ -49,14 +57,14 @@ beforeAll(async () => {
     data: { campaignId, name: 'Shown', imageUrl: '/api/assets/maps/none', baseLayerUrl: '/api/assets/maps/none', width: 10, height: 10, gridSize: 50, tokens: [], annotations: [] },
   })).id;
   await prisma.campaign.update({ where: { id: campaignId }, data: { currentMapId: mapId } });
-  gmRest = request.agent(app);
-  expect((await gmRest.post('/api/auth/login').send({ email: gmUser.email, password: TEST_PASSWORD })).status).toBe(200);
-  server = await createWsTestServer();
+});
+
+afterEach(async () => {
+  await cleanupCampaigns([campaignId]);
 });
 
 afterAll(async () => {
   await server.close();
-  await cleanupCampaigns([campaignId]);
   await cleanupUsers([gmId, playerId]);
   await prisma.$disconnect();
 });

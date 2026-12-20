@@ -165,12 +165,17 @@ beforeAll(async () => {
   if (!MIGRATION) throw new Error('No migration names the systems and the GM role');
   client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
+});
+
+// Each group gets the same pre-upgrade data, even when Jest runs the
+// successful migration before the rollback or original-value checks.
+async function prepareLegacySchema() {
   await client.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
   await client.query(`CREATE SCHEMA "${SCHEMA}"`);
   // The database as 1.6.0 left it.
   for (const name of ALL.slice(0, ALL.indexOf(MIGRATION))) await inSchema(sqlOf(name));
   await fill();
-});
+}
 
 afterAll(async () => {
   await client.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
@@ -179,6 +184,8 @@ afterAll(async () => {
 });
 
 describe('the database before the migration', () => {
+  beforeAll(prepareLegacySchema);
+
   it('holds the old values, the unreleased system among them', async () => {
     expect(await labels('GameSystem')).toEqual(expect.arrayContaining([...Object.keys(LEGACY_GAME_SYSTEMS), RETIRED_GAME_SYSTEM]));
     expect(await labels('GameSystem')).toHaveLength(5);
@@ -187,6 +194,8 @@ describe('the database before the migration', () => {
 });
 
 describe('a migration that fails part-way', () => {
+  beforeAll(prepareLegacySchema);
+
   it('leaves every value as it was', async () => {
     const before = await everything();
     await expect(inSchema(`${sqlOf(MIGRATION)}\nSELECT 1 / 0;`)).rejects.toThrow(/division by zero/);
@@ -200,6 +209,7 @@ describe('the migration', () => {
   let before: Record<string, number>;
 
   beforeAll(async () => {
+    await prepareLegacySchema();
     before = await counts();
     await inSchema(sqlOf(MIGRATION));
   });
