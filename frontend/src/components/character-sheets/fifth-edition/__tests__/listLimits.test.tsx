@@ -10,7 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { FifthEditionCharacterEditor } from '../FifthEditionCharacterEditor';
 import { fifthEditionCharacter } from './fifthEditionFixture';
-import { FIFTH_EDITION_ATTACK_DAMAGE_ROLLS_MAX, FIFTH_EDITION_CUSTOM_SKILLS_MAX } from '@/constants/sheetLimits';
+import { FIFTH_EDITION_ATTACK_DAMAGE_ROLLS_MAX, FIFTH_EDITION_CUSTOM_SKILLS_MAX, SHEET_SHORT_TEXT_MAX } from '@/constants/sheetLimits';
 
 vi.mock('@/hooks/queries', () => ({
   useServerConfigQuery: () => ({ data: undefined }),
@@ -80,6 +80,21 @@ describe('the cantrips box', () => {
     fireEvent.change(cantrips(), { target: { value: 'Light, Mage Hand, Guidance, Druidcraft' } });
     expect(cantrips().value).toBe('Light, Mage Hand, Guidance');
   });
+});
+
+it('enforces both the number and the individual length of 5.5e weapon masteries', () => {
+  const character = fifthEditionCharacter({ rulesetVersion: '2024', weaponMasteries: ['Vex'] });
+  render(<FifthEditionCharacterEditor character={character} onSave={vi.fn()} onCancel={vi.fn()} />);
+  const input = screen.getByLabelText<HTMLInputElement>('Weapon Masteries');
+  fireEvent.change(input, { target: { value: 'Vex, Cleave, Push' } });
+  expect(input.value).toBe('Vex');
+  expect(screen.getAllByText(FULL).length).toBeGreaterThan(0);
+  fireEvent.change(input, { target: { value: 'Vex, ' + 'x'.repeat(SHEET_SHORT_TEXT_MAX + 1) } });
+  expect(input.value).toBe('Vex');
+  expect(screen.getByText(/Each weapon mastery/)).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: 'Vex, Cleave' } });
+  expect(input.value).toBe('Vex, Cleave');
+  expect(screen.queryByText(/Each weapon mastery/)).toBeNull();
 });
 
 describe('the lists with a lower limit of their own', () => {

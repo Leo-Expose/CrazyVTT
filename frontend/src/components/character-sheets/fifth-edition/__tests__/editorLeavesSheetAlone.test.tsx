@@ -69,6 +69,25 @@ describe('opening the 5E editor', () => {
   });
 });
 
+describe('5.5e sheet editing', () => {
+  it('keeps spaces and separators while typing weapon masteries and saves separate names', async () => {
+    const onSave = vi.fn<(data: CharacterData) => Promise<void>>().mockResolvedValue(undefined);
+    const character = fifthEditionCharacter({ rulesetVersion: '2024', weaponMasteries: ['Cleave'] });
+    render(<FifthEditionCharacterEditor character={character} onSave={onSave} onCancel={vi.fn()} />);
+
+    const input = screen.getByLabelText<HTMLInputElement>('Weapon Masteries');
+    for (const key of ' (Greataxe), Vex (Shortsword), ') {
+      fireEvent.change(input, { target: { value: input.value + key } });
+    }
+    expect(input.value).toBe('Cleave (Greataxe), Vex (Shortsword), ');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      rulesetVersion: '2024', weaponMasteries: ['Cleave (Greataxe)', 'Vex (Shortsword)'],
+    });
+  });
+});
+
 describe('saving typed cantrips', () => {
   it('counts the sheet as saved once the save has gone through', async () => {
     const onSave = vi.fn<(data: CharacterData) => Promise<void>>().mockResolvedValue(undefined);

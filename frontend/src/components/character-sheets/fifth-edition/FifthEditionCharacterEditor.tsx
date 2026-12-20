@@ -490,6 +490,10 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
   const [showColorPicker, setShowColorPicker] = useState(false);
   // Set when the last change to the cantrips box was turned away for adding one entry too many.
   const [cantripsTurnedAway, setCantripsTurnedAway] = useState(false);
+  // Keep unfinished separators and spaces visible as the player types.
+  // The saved sheet and its dirty check use the parsed names.
+  const [masteriesText, setMasteriesText] = useState<string>();
+  const [masteryLimit, setMasteryLimit] = useState<'count' | 'length' | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Rows made by an add button and not edited since. Any edit replaces a row
   // with a copy, so a row still here has not been typed in, and one with no
@@ -1639,6 +1643,7 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
               </label>
               <input
                 id="dnd5e-origin-feat"
+                maxLength={SHEET_SHORT_TEXT_MAX}
                 type="text"
                 placeholder="e.g. Alert, Magic Initiate, Tough, Musician"
                 value={formData.originFeat || ''}
@@ -1654,10 +1659,29 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
                 id="dnd5e-weapon-masteries"
                 type="text"
                 placeholder="e.g. Cleave (Greataxe), Topple (Battleaxe), Vex (Shortsword)"
-                value={(formData.weaponMasteries || []).join(', ')}
-                onChange={(e) => updateField('weaponMasteries', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))}
+                value={masteriesText ?? formData.weaponMasteries?.join(', ') ?? ''}
+                onChange={(e) => {
+                  const names = parseCommaSeparated(e.target.value);
+                  if (!listChangeAllowed(names.length, formData.weaponMasteries?.length ?? 0)) {
+                    setMasteryLimit('count');
+                    return;
+                  }
+                  if (names.some((name) => name.length > SHEET_SHORT_TEXT_MAX)) {
+                    setMasteryLimit('length');
+                    return;
+                  }
+                  setMasteryLimit(null);
+                  setMasteriesText(e.target.value);
+                  updateField('weaponMasteries', names);
+                }}
                 className="w-full px-3 py-1.5 border border-ink/20 rounded text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-brand"
               />
+              <ListLimitNote full={masteryLimit === 'count' || listIsFull(formData.weaponMasteries)} />
+              {masteryLimit === 'length' && (
+                <p role="alert" className="mt-1 text-xs text-danger-ink">
+                  Each weapon mastery can have up to {SHEET_SHORT_TEXT_MAX} characters.
+                </p>
+              )}
             </div>
           </div>
         </div>
