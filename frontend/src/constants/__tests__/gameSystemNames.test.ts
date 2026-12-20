@@ -16,7 +16,7 @@ describe('game system names', () => {
     expect(GAME_SYSTEM_LABELS[GameSystem.FIFTH_EDITION]).toBe('5E (SRD 5.1)');
     expect(GAME_SYSTEM_SHORT_LABELS[GameSystem.FIFTH_EDITION]).toBe('5E');
     expect(GAME_SYSTEM_DESCRIPTIONS[GameSystem.FIFTH_EDITION]).toBe(
-      'Heroic fantasy with classes, levels and a d20. Compatible with fifth edition.',
+      'New characters use 5.5e (2024). Legacy fifth edition (2014) sheets are supported.',
     );
   });
 

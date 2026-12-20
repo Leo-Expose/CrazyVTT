@@ -43,7 +43,7 @@ describe('the game system constants', () => {
 
   it('describe each system', () => {
     expect(Object.entries(GAME_SYSTEM_DESCRIPTIONS)).toEqual([
-      ['FIFTH_EDITION', 'Heroic fantasy with classes, levels and a d20. Compatible with fifth edition.'],
+      ['FIFTH_EDITION', 'New characters use 5.5e (2024). Legacy fifth edition (2014) sheets are supported.'],
       ['FANTASY_D20', 'Tactical fantasy with three actions a turn, proficiency ranks and four degrees of success.'],
       ['HORROR_D100', 'Investigative horror on percentile dice, with Sanity and Luck.'],
     ]);
@@ -52,7 +52,7 @@ describe('the game system constants', () => {
   // With no package installed, the pickers offer the three systems alone (registry.offeredSystems).
   it('list the systems to choose from, in order', () => {
     expect(offeredSystems().map((entry) => [entry.id, entry.label, entry.shortLabel, entry.description])).toEqual([
-      ['FIFTH_EDITION', '5E (SRD 5.1)', '5E', 'Heroic fantasy with classes, levels and a d20. Compatible with fifth edition.'],
+      ['FIFTH_EDITION', '5E (SRD 5.1)', '5E', 'New characters use 5.5e (2024). Legacy fifth edition (2014) sheets are supported.'],
       ['FANTASY_D20', 'Fantasy d20 (ORC)', 'ORC d20', 'Tactical fantasy with three actions a turn, proficiency ranks and four degrees of success.'],
       ['HORROR_D100', 'Horror d100', 'd100', 'Investigative horror on percentile dice, with Sanity and Luck.'],
     ]);

@@ -344,27 +344,24 @@ export default function MapCanvas({ onEditToken, onShowShortcuts, onCreateMap }:
 
   // Map Layers state
   const [mapLayers, setMapLayers] = useState<MapLayer[]>([]);
-  const [_layersLoading, setLayersLoading] = useState(false);
+  const layerMapId = currentMap?.id;
+  const layerCampaignId = campaign?.id;
 
-  // Fetch layers when map changes
+  // Context providers can return a new object on each render. Loading layers
+  // must only follow map identity or a completed response can trigger another request.
   useEffect(() => {
-    if (!currentMap || !campaign) return;
+    setMapLayers([]);
+    if (!layerMapId || !layerCampaignId) return;
     let cancelled = false;
-    setLayersLoading(true);
-    api.get<{ layers: MapLayer[] }>(`/api/campaigns/${campaign.id}/maps/${currentMap.id}/layers`)
+    api.get<{ layers: MapLayer[] }>(`/api/campaigns/${layerCampaignId}/maps/${layerMapId}/layers`)
       .then(res => {
-        if (!cancelled) {
-          setMapLayers(res?.data?.layers || []);
-        }
+        if (!cancelled && res?.data?.layers) setMapLayers(res.data.layers);
       })
       .catch(() => {
-        // Safe catch for mocks/offline
-      })
-      .finally(() => {
-        if (!cancelled) setLayersLoading(false);
+        // The base map can still be used while its extra layers are unavailable.
       });
     return () => { cancelled = true; };
-  }, [currentMap, campaign]);
+  }, [layerMapId, layerCampaignId]);
 
   // Token state
   // Token pictures by token id, as they load (map/useTokenImages.ts).

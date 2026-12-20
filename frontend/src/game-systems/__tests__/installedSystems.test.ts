@@ -24,7 +24,7 @@ describe('the installed systems', () => {
     expect(entry.tint).toEqual({ bg: 'bg-info/10', text: 'text-info-ink', border: 'border-info/30' });
     expect(entry.licence).toEqual({
       name: 'AGPL-3.0',
-      notice: "Brine & Bellows is an invented game that shows the package format. It is part of CrazyVTT's documentation, under CrazyVTT's own licence.",
+      notice: "Brine & Bellows is an invented game that shows the package format. It is part of CozyVTT's documentation, under CozyVTT's own licence.",
     });
     expect(entry.description).toBe('A small game of harbour smiths who mend ships between storms.');
     expect(entry.checksum).toBe(EXAMPLE_CHECKSUM);

@@ -61,7 +61,7 @@ describe('each entry', () => {
 
   it('describes its system and tints its badge; no system has neither', () => {
     expect(builtInEntries().map((entry) => entry.description)).toEqual([
-      'Heroic fantasy with classes, levels and a d20. Compatible with fifth edition.',
+      'New characters use 5.5e (2024). Legacy fifth edition (2014) sheets are supported.',
       'Tactical fantasy with three actions a turn, proficiency ranks and four degrees of success.',
       'Investigative horror on percentile dice, with Sanity and Luck.',
     ]);

@@ -595,10 +595,8 @@ export const FifthEditionCharacterEditor: React.FC<FifthEditionCharacterEditorPr
       appearance: own.appearance || {},
       personality: own.personality || {},
       alliesAndOrganizations: own.alliesAndOrganizations || { name: '', description: '' },
-      rulesetVersion: own.rulesetVersion || '2014',
-      weaponMasteries: own.weaponMasteries || [],
-      heroicInspiration: own.heroicInspiration || false,
-      originFeat: own.originFeat || '',
+      // Preserve only the edition fields the sheet actually has. The edition
+      // selector displays 2014 for legacy sheets without adding fields on save.
     };
   });
 
