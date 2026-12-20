@@ -6,29 +6,31 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Shield, User as UserIcon } from 'lucide-react';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { useScrollLock } from '@/hooks/useScrollLock';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOptionalWebSocket } from '@/contexts/WebSocketContext';
 import { useTableRoll } from '@/hooks/useTableRoll';
 import { useRollFeedback } from '@/hooks/useRollFeedback';
 import { canEditCharacter, canEditCharacterIn, canRollAsCharacter } from '@/services/permissions';
 import { api } from '@/services/api';
-import type { Campaign, Character, CampaignMembership } from '@/types';
-import { gameSystemName } from '@/constants/game-systems';
+import type { Campaign, Character, CampaignMembership, GameSystemChangedBroadcast } from '@/types';
+import { gameSystemName, isBuiltInOrNoSystem } from '@/constants/game-systems';
+import { systemEntry } from '@/game-systems/registry';
+import { useInstalledSystems } from '@/hooks/useInstalledSystems';
 
-// Import view components
-import { DnD5eCharacterView } from '../character-sheets/dnd5e/DnD5eCharacterView';
-import Pathfinder2eCharacterView from '../character-sheets/pathfinder2e/Pathfinder2eCharacterView';
-import Shadowrun6eCharacterSheet from '../character-sheets/shadowrun6e/Shadowrun6eCharacterSheet';
-import CallOfCthulhu7eCharacterView from '../character-sheets/call-of-cthulhu-7e/CallOfCthulhu7eCharacterView';
-import { FlexibleCharacterSheetView } from '../character-sheets/flexible/FlexibleCharacterSheetView';
+// The sheet of each game system
+import { renderSheetView, type SheetViewProps } from '@/game-systems/sheetWindows';
+import { InstalledSystemSheet } from '../character-sheets/InstalledSystemSheet';
 import { CharacterSheetErrorBoundary } from '../character-sheets/ErrorBoundary';
 import { RollModeControl } from '../character-sheets/RollModeControl';
 import { systemSupportsAdvantage, type RollMode } from '@/utils/rollModes';
+import { secretRoll } from '@/utils/secretRolls';
 
 // Import editor modal
 import CharacterSheetEditorModal from './CharacterSheetEditorModal';
 import { SHEET_SHELL_DIALOG, SHEET_SHELL_OVERLAY } from './sheetShell';
-import { errorSummary } from '@/utils/errors';
+import { apiErrorMessage, errorSummary } from '@/utils/errors';
+import { useToast } from '@/contexts/ToastContext';
 
 interface CharacterSheetViewerModalProps {
   character: Character;
@@ -48,7 +50,7 @@ interface CharacterSheetViewerModalProps {
    */
   publicName?: string;
   /**
-   * Rolls from this sheet go to the DM alone: it was opened from a token on
+   * Rolls from this sheet go to the GM alone: it was opened from a token on
    * a map the table is not on.
    */
   secretRolls?: boolean;
@@ -73,6 +75,8 @@ export default function CharacterSheetViewerModal({
   onCharacterChanged,
 }: CharacterSheetViewerModalProps) {
   const { user } = useAuth();
+  // Drawn again when the page comes to hold a package, so the header names it.
+  useInstalledSystems();
   // Optional: this modal opens both from the campaign roster, where there is a
   // websocket, and from the character gallery, where there is not. Live updates
   // and click-to-roll are a bonus in the first case rather than a requirement.
@@ -80,6 +84,7 @@ export default function CharacterSheetViewerModal({
   const socket = ws?.socket;
   const tableRoll = useTableRoll(socket);
   const rollFeedback = useRollFeedback(socket);
+  const { showToast } = useToast();
   const [character, setCharacter] = useState(initialCharacter);
   const [showEditor, setShowEditor] = useState(false);
   // Roll mode, for every test a click or a tap rolls on this sheet: held
@@ -131,6 +136,26 @@ export default function CharacterSheetViewerModal({
     };
   }, [socket, character.id]);
 
+  // An administrator changed the game system package the character's
+  // campaign is on while the sheet is open: removing it converts the
+  // character to a Flexible sheet. It is loaded again, so the sheet shown is
+  // the one stored and an edit starts from it.
+  const { campaignId } = character;
+  useEffect(() => {
+    if (!socket || campaignId === null) return;
+    const handleSystemChanged = (data: GameSystemChangedBroadcast) => {
+      if (data?.campaignId !== campaignId) return;
+      api
+        .getCharacter(character.id)
+        .then(({ character: fresh }) => setCharacter((previous) => ({ ...fresh, user: fresh.user ?? previous.user })))
+        .catch((error: unknown) => console.error('Error refreshing character after its game system changed:', errorSummary(error)));
+    };
+    socket.on('gameSystem.changed', handleSystemChanged);
+    return () => {
+      socket.off('gameSystem.changed', handleSystemChanged);
+    };
+  }, [socket, character.id, campaignId]);
+
   // Check if user can edit
   const canEdit = user
     ? (membership ? canEditCharacter(user, character, membership) : canEditCharacterIn(user, character, campaign))
@@ -138,8 +163,20 @@ export default function CharacterSheetViewerModal({
   // Reading someone else's sheet is deliberate — the server lets any campaign
   // member do it. Rolling from it is not: those are their modifiers.
   const canRoll = user ? canRollAsCharacter(user, character, membership) : false;
-  const isDMEditingOtherCharacter =
-    membership?.role === 'DM' && character.userId !== user?.id;
+  // The values a Horror d100 character held before its sheet was rebuilt,
+  // and a package character's values no longer on the sheet, are shown to
+  // its owner and to the campaign's GM. The server sends them to every
+  // reader (a package's values of parts only the GM read to the GM alone),
+  // so this decides only what is shown. The role is read as
+  // canEditCharacterIn reads it.
+  const viewerRole = membership?.role ?? campaign?.userRole ?? campaign?.memberships?.find((m) => m.userId === user?.id)?.role;
+  const showOriginalValues = character.userId === user?.id || viewerRole === 'GM';
+  // An installed package's sheet draws the parts for the GM alone to the
+  // campaign's GM, the ones nothing is written in yet too. The server decides
+  // who is sent them; this decides only what is drawn.
+  const readerIsGm = viewerRole === 'GM';
+  const isGMEditingOtherCharacter =
+    membership?.role === 'GM' && character.userId !== user?.id;
 
   // Handle edit - open editor modal
   const handleEdit = () => {
@@ -157,6 +194,18 @@ export default function CharacterSheetViewerModal({
     }
   };
 
+  // Discards a value no longer on the sheet, and shows the sheet as the server answers it.
+  const handleDiscardRetired = async (partId: string) => {
+    try {
+      const { character: answered } = await api.discardCharacterRetired(character.id, partId);
+      setCharacter((previous) => ({ ...answered, user: answered.user ?? previous.user }));
+      onCharacterChanged?.(answered);
+    } catch (error) {
+      console.error('Error discarding a value:', errorSummary(error));
+      showToast(apiErrorMessage(error) || 'The value could not be discarded. Please try again.', 'error');
+    }
+  };
+
   // Close editor modal
   const handleCloseEditor = () => {
     setShowEditor(false);
@@ -165,16 +214,20 @@ export default function CharacterSheetViewerModal({
   // Every open dialog hears Escape, so with the editor open over the sheet
   // the sheet leaves it to the editor.
   const modalRef = useFocusTrap(true, showEditor ? undefined : onClose);
+  // The page under the window keeps still while it is open.
+  useScrollLock(true);
 
   // Handle click-to-roll: rolls at the table, and says so when refused.
   // Named so the panel heads the entry with the character whose sheet this
   // is, not with whoever happens to be reading it.
   // The stat pressed pulses, and the result is said where the Dice log
   // cannot be seen (hooks/useRollFeedback.ts).
-  const handleRoll = (expression: string, purpose: string) => {
+  // A roll of a part of a package's sheet for the GM alone is secret
+  // wherever the sheet was opened (secretRoll).
+  const handleRoll = (expression: string, purpose: string, secret?: boolean) => {
     rollFeedback.sent();
     return tableRoll(
-      { expression, purpose, characterName: publicName ?? character.name, ...(secretRolls ? { secret: true } : {}) },
+      { expression, purpose, characterName: publicName ?? character.name, ...secretRoll(secretRolls, secret) },
       (id) => rollFeedback.made(id, purpose || expression),
     );
   };
@@ -185,38 +238,33 @@ export default function CharacterSheetViewerModal({
   const rollHandler = canRoll && socket ? handleRoll : undefined;
 
   // Offered wherever the sheet rolls and its system rolls a d20 twice for
-  // advantage: D&D 5e, and Pathfinder 2e's fortune and misfortune.
+  // advantage: 5E, Fantasy d20's fortune and misfortune, and an installed
+  // package whose definition says its game does.
   const offersRollMode = !!rollHandler && systemSupportsAdvantage(character.gameSystem);
 
   // Spending follows the same rule as rolling. The server checks it again
-  // (owner or DM), so this only decides whether the control is offered.
+  // (owner or GM), so this only decides whether the control is offered.
   const spendHitDie = canRoll && socket
     ? (index: number) => socket.emitHitDiceSpend({ characterId: character.id, index })
     : undefined;
 
-  // Render appropriate character sheet view based on game system
+  // The sheet of the character's game system. An installed package's is
+  // drawn once its definition is held; until then, and when it cannot be
+  // had, InstalledSystemSheet shows a loading state or the data read-only.
   const renderCharacterSheet = () => {
-    switch (character.gameSystem) {
-      case 'DND_5E':
-        return (
-          <DnD5eCharacterView
-            character={character}
-            onEdit={canEdit ? handleEdit : undefined}
-            onRoll={rollHandler}
-            rollMode={rollMode}
-            onSpendHitDie={spendHitDie}
-            onRest={canRoll && socket ? (type) => socket.emit('character.rest', { characterId: character.id, restType: type }) : undefined}
-          />
-        );
-      case 'PATHFINDER_2E':
-        return <Pathfinder2eCharacterView character={character} onEdit={canEdit ? handleEdit : undefined} onRoll={rollHandler} rollMode={rollMode} />;
-      case 'SHADOWRUN_6E':
-        return <Shadowrun6eCharacterSheet character={character} mode="view" />;
-      case 'CALL_OF_CTHULHU_7E':
-        return <CallOfCthulhu7eCharacterView character={character} onEdit={canEdit ? handleEdit : undefined} onRoll={rollHandler} />;
-      default:
-        return <FlexibleCharacterSheetView character={character} onEdit={canEdit ? handleEdit : undefined} />;
-    }
+    const sheetProps: SheetViewProps = {
+      character,
+      onEdit: canEdit ? handleEdit : undefined,
+      onRoll: rollHandler,
+      rollMode,
+      onSpendHitDie: spendHitDie,
+      showOriginalValues,
+      readerIsGm,
+      // Whoever may edit the character: its owner and the campaign's GM.
+      onDiscardRetired: canEdit ? handleDiscardRetired : undefined,
+    };
+    if (isBuiltInOrNoSystem(character.gameSystem)) return renderSheetView(systemEntry(character.gameSystem), sheetProps);
+    return <InstalledSystemSheet character={character}>{(entry) => renderSheetView(entry, sheetProps)}</InstalledSystemSheet>;
   };
 
   // Portaled to the body, as Modal is: it is opened inside the roster, the
@@ -258,12 +306,12 @@ export default function CharacterSheetViewerModal({
               </div>
             </div>
 
-            {/* DM Edit Banner */}
-            {isDMEditingOtherCharacter && (
+            {/* GM Edit Banner */}
+            {isGMEditingOtherCharacter && (
               <div className="mt-3 flex items-center gap-2 px-3 py-2 bg-moss-green/10 border border-moss-green/30 rounded-lg">
                 <Shield className="w-4 h-4 text-brand-ink" />
                 <p className="text-sm text-brand-ink">
-                  You are viewing <strong>{ownerName}'s</strong> character as DM
+                  You are viewing <strong>{ownerName}'s</strong> character as GM
                 </p>
               </div>
             )}
@@ -322,6 +370,7 @@ export default function CharacterSheetViewerModal({
           character={character}
           onClose={handleCloseEditor}
           onSaved={handleEditorSaved}
+          readerIsGm={readerIsGm}
         />
       )}
     </>

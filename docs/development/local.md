@@ -1,6 +1,6 @@
-# CozyVTT Local Development Setup Guide
+# CrazyVTT Local Development Setup Guide
 
-This guide walks you through setting up CozyVTT for local development and testing.
+This guide walks you through setting up CrazyVTT for local development and testing.
 
 ---
 
@@ -17,7 +17,7 @@ This guide walks you through setting up CozyVTT for local development and testin
 1. **Clone the repository:**
    ```bash
    git clone https://github.com/your-org/CozyVTT.git
-   cd CozyVTT
+   cd CrazyVTT
    ```
 
 2. **Start supporting services (Postgres & MinIO):**

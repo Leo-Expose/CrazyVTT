@@ -62,8 +62,8 @@ export async function deleteSpellTemplate(id: string) {
 /**
  * Seed default templates for a system if none exist
  */
-export async function seedDefaultSpellTemplates(gameSystem = 'DND_5E') {
-  const defaults = DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.DND_5E;
+export async function seedDefaultSpellTemplates(gameSystem = 'FIFTH_EDITION') {
+  const defaults = DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION;
   const created = [];
 
   for (const def of defaults) {

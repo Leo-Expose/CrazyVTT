@@ -1,6 +1,6 @@
-# CozyVTT Self-Hosted Deployment Guide (PRD §20)
+# CrazyVTT Self-Hosted Deployment Guide (PRD §20)
 
-This guide documents setting up and running your own production-ready instance of CozyVTT using Docker Compose, PostgreSQL, S3-compatible asset storage (MinIO or AWS S3), and Socket.io WebSockets.
+This guide documents setting up and running your own production-ready instance of CrazyVTT using Docker Compose, PostgreSQL, S3-compatible asset storage (MinIO or AWS S3), and Socket.io WebSockets.
 
 ---
 
@@ -46,7 +46,7 @@ This guide documents setting up and running your own production-ready instance o
 1. **Clone the repository:**
    ```bash
    git clone https://github.com/your-org/CozyVTT.git
-   cd CozyVTT
+   cd CrazyVTT
    ```
 
 2. **Configure environment variables:**

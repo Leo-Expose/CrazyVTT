@@ -39,7 +39,7 @@ export interface MovementCalculationOptions {
   token: Token;
   map: { width: number; height: number; gridSize: number; feetPerSquare: number };
   terrainGrid: TerrainGrid;
-  // DM overrides
+  // GM overrides
   ignoreDifficultTerrain?: boolean;
   ignoreHazardousTerrain?: boolean;
   ignoreAllTerrain?: boolean; // For teleport

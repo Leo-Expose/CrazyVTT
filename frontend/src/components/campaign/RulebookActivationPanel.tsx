@@ -1,6 +1,6 @@
 // ============================================
 // RulebookActivationPanel
-// DM-only panel for activating/deactivating rulebook content
+// GM-only panel for activating/deactivating rulebook content
 // ============================================
 
 import { useState, useEffect, useCallback } from 'react';

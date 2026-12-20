@@ -4,7 +4,7 @@
 
 export * from './containers';
 export { 
-  calculateDnD5eEncumbrance,
+  calculateFifthEditionEncumbrance,
   calculatePF2eEncumbrance,
   calculateCoCEncumbrance,
   calculateShadowrunEncumbrance,

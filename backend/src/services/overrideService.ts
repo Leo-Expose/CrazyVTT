@@ -1,6 +1,6 @@
 /**
- * Universal DM Override Service
- * Allows the DM to modify, cancel, or force any automated mechanic with full audit trails and reversibility.
+ * Universal GM Override Service
+ * Allows the GM to modify, cancel, or force any automated mechanic with full audit trails and reversibility.
  */
 
 import { prisma } from '../config/database';
@@ -27,11 +27,11 @@ export interface RevertOverrideInput {
 
 export class OverrideService {
   /**
-   * Record a new DM override
+   * Record a new GM override
    */
   async recordOverride(data: RecordOverrideInput) {
     if (!data.reason || data.reason.trim().length === 0) {
-      throw new Error('A reason is required when issuing a DM override.');
+      throw new Error('A reason is required when issuing a GM override.');
     }
 
     return prisma.dMOverride.create({
@@ -79,7 +79,7 @@ export class OverrideService {
       data: {
         revertedAt: new Date(),
         revertedById: data.revertedById,
-        revertReason: data.revertReason?.trim() || 'Reverted by DM',
+        revertReason: data.revertReason?.trim() || 'Reverted by GM',
       },
       include: {
         overriddenBy: {

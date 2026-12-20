@@ -2,7 +2,7 @@
  * Tests for Currency Service
  */
 
-import { GameSystem } from '@prisma/client';
+import { GameSystem } from '../../../game-systems';
 import { 
   formatCurrency,
   convertFromLowest,
@@ -14,7 +14,7 @@ describe('Currency Service', () => {
   describe('formatCurrency', () => {
     it('should format D&D 5e currency correctly', () => {
       const amount = { cp: 7, sp: 3, ep: 0, gp: 42, pp: 1, nuyen: 0, cash: 0 };
-      const result = formatCurrency(amount, GameSystem.DND_5E);
+      const result = formatCurrency(amount, GameSystem.FIFTH_EDITION);
       
       expect(result.display).toContain('1 pp');
       expect(result.display).toContain('42 gp');
@@ -24,7 +24,7 @@ describe('Currency Service', () => {
 
     it('should format Pathfinder 2e currency (no EP)', () => {
       const amount = { cp: 7, sp: 3, ep: 5, gp: 42, pp: 1, nuyen: 0, cash: 0 };
-      const result = formatCurrency(amount, GameSystem.PATHFINDER_2E);
+      const result = formatCurrency(amount, GameSystem.FANTASY_D20);
       
       // PF2e doesn't use EP, so it should still show but the conversion is different
       expect(result.display).toContain('1 pp');
@@ -33,28 +33,28 @@ describe('Currency Service', () => {
 
     it('should format Shadowrun nuyen', () => {
       const amount = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 5000, cash: 0 };
-      const result = formatCurrency(amount, GameSystem.SHADOWRUN_6E);
+      const result = formatCurrency(amount, 'SHADOWRUN_6E');
       
       expect(result.display).toContain('¥5,000');
     });
 
     it('should format CoC cash', () => {
       const amount = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 1234.56 };
-      const result = formatCurrency(amount, GameSystem.CALL_OF_CTHULHU_7E);
+      const result = formatCurrency(amount, GameSystem.HORROR_D100);
       
       expect(result.display).toContain('$1,234.56');
     });
 
     it('should handle empty currency', () => {
       const amount = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
-      const result = formatCurrency(amount, GameSystem.DND_5E);
+      const result = formatCurrency(amount, GameSystem.FIFTH_EDITION);
       
       expect(result.display).toBe('—');
     });
 
     it('should only show non-zero denominations', () => {
       const amount = { cp: 0, sp: 0, ep: 0, gp: 10, pp: 0, nuyen: 0, cash: 0 };
-      const result = formatCurrency(amount, GameSystem.DND_5E);
+      const result = formatCurrency(amount, GameSystem.FIFTH_EDITION);
       
       expect(result.display).toBe('10 gp');
       expect(result.display).not.toContain('cp');
@@ -64,8 +64,8 @@ describe('Currency Service', () => {
 
   describe('convertFromLowest', () => {
     it('should convert copper pieces to D&D 5e denominations', () => {
-      const rates = getConversionRates(GameSystem.DND_5E);
-      const result = convertFromLowest(123456, rates, GameSystem.DND_5E);
+      const rates = getConversionRates(GameSystem.FIFTH_EDITION);
+      const result = convertFromLowest(123456, rates, GameSystem.FIFTH_EDITION);
       
       // 123456 cp = 123 pp, 4 gp, 1 ep, 0 sp, 6 cp
       expect(result.pp).toBe(123);
@@ -76,8 +76,8 @@ describe('Currency Service', () => {
     });
 
     it('should convert for Pathfinder 2e', () => {
-      const rates = getConversionRates(GameSystem.PATHFINDER_2E);
-      const result = convertFromLowest(12345, rates, GameSystem.PATHFINDER_2E);
+      const rates = getConversionRates(GameSystem.FANTASY_D20);
+      const result = convertFromLowest(12345, rates, GameSystem.FANTASY_D20);
       
       // 12345 cp = 12 pp, 3 gp, 4 sp, 5 cp
       expect(result.pp).toBe(12);
@@ -87,8 +87,8 @@ describe('Currency Service', () => {
     });
 
     it('should handle Shadowrun nuyen', () => {
-      const rates = getConversionRates(GameSystem.SHADOWRUN_6E);
-      const result = convertFromLowest(5000, rates, GameSystem.SHADOWRUN_6E);
+      const rates = getConversionRates('SHADOWRUN_6E');
+      const result = convertFromLowest(5000, rates, 'SHADOWRUN_6E');
       
       expect(result.nuyen).toBe(5000);
     });
@@ -96,7 +96,7 @@ describe('Currency Service', () => {
 
   describe('Conversion Rates', () => {
     it('should return correct D&D 5e conversion rates', () => {
-      const rates = getConversionRates(GameSystem.DND_5E) as { PP: number; GP: number; EP: number; SP: number; CP: number };
+      const rates = getConversionRates(GameSystem.FIFTH_EDITION) as { PP: number; GP: number; EP: number; SP: number; CP: number };
       
       expect(rates.PP).toBe(1000);
       expect(rates.GP).toBe(100);
@@ -106,7 +106,7 @@ describe('Currency Service', () => {
     });
 
     it('should return correct Pathfinder 2e conversion rates', () => {
-      const rates = getConversionRates(GameSystem.PATHFINDER_2E) as { PP: number; GP: number; SP: number; CP: number };
+      const rates = getConversionRates(GameSystem.FANTASY_D20) as { PP: number; GP: number; SP: number; CP: number };
       
       expect(rates.PP).toBe(1000);
       expect(rates.GP).toBe(100);

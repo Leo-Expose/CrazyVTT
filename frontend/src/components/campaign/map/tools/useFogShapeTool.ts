@@ -1,5 +1,5 @@
 // ============================================
-// DM Fog Shape Tool — Spell/AoE fog reveal shapes
+// GM Fog Shape Tool — Spell/AoE fog reveal shapes
 //
 // Extends the existing fog box tool with spell-specific shapes:
 // - Cone (burning hands, cone of cold)
@@ -8,7 +8,7 @@
 // - Cube (cube, sphere projected to 2D)
 // - Custom (freehand polygon)
 //
-// Workflow: DM selects shape → clicks origin → drags for size/direction → confirm
+// Workflow: GM selects shape → clicks origin → drags for size/direction → confirm
 // ============================================
 
 import { useCallback, useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -57,14 +57,14 @@ export interface FogShapeToolState {
 }
 
 interface UseFogShapeToolArgs {
-  isDM: boolean;
+  isGM: boolean;
   mapId: string | undefined;
   fogMode: FogShapeToolMode;
   fogState: FogState | null;
   setFogState: Dispatch<SetStateAction<FogState | null>>;
   socket: ToolSocketSource | null | undefined;
   mapControls: MapControls;
-  /** True while the right button pans the map under a DM tool (MapCanvas starts it). */
+  /** True while the right button pans the map under a GM tool (MapCanvas starts it). */
   rightPanActiveRef: RefObject<boolean>;
   markDirty: (...layers: MapLayer[]) => void;
   /** Callback when a shape is confirmed and sent to server */
@@ -72,7 +72,7 @@ interface UseFogShapeToolArgs {
 }
 
 export function useFogShapeTool({
-  isDM,
+  isGM,
   mapId,
   fogMode,
   fogState,
@@ -265,7 +265,7 @@ export function useFogShapeTool({
    * Start placing a shape (first click - set origin)
    */
   const startShape = useCallback((mapPx: { x: number; y: number }) => {
-    if (!fogMode || !isDM || !fogState) return false;
+    if (!fogMode || !isGM || !fogState) return false;
 
     setShapeState(prev => ({
       ...prev,
@@ -275,19 +275,19 @@ export function useFogShapeTool({
       error: null,
     }));
     return true;
-  }, [fogMode, isDM, fogState]);
+  }, [fogMode, isGM, fogState]);
 
   /**
    * Update shape during drag (second phase - drag for size/direction)
    */
   const updateShape = useCallback((mapPx: { x: number; y: number }) => {
-    if (!fogMode || !isDM || !fogState || !shapeState.origin) return false;
+    if (!fogMode || !isGM || !fogState || !shapeState.origin) return false;
 
     setShapeState(prev => ({ ...prev, current: mapPx, dragging: true }));
     updatePreview(shapeState.origin, mapPx, shapeState.config);
     markDirty('overlay');
     return true;
-  }, [fogMode, isDM, fogState, markDirty, shapeState.origin, shapeState.config, updatePreview]);
+  }, [fogMode, isGM, fogState, markDirty, shapeState.origin, shapeState.config, updatePreview]);
 
   /**
    * Confirm shape placement (mouse up)
@@ -329,7 +329,7 @@ export function useFogShapeTool({
 
   const tool: MapTool = {
     down({ e, mapPx }: PointerAt) {
-      if (!(fogMode && isDM && fogState)) return false;
+      if (!(fogMode && isGM && fogState)) return false;
       if (shapeState.dragging || shapeState.origin) {
         // Second click confirms
         confirmShape();
@@ -339,7 +339,7 @@ export function useFogShapeTool({
       return startShape(mapPx);
     },
     move({ e, mapPx }: PointerAt) {
-      if (!(fogMode && isDM && fogState)) return false;
+      if (!(fogMode && isGM && fogState)) return false;
       if (rightPanActiveRef.current) {
         mapControls.handleDrag(e);
         markDirty('terrain', 'tokens', 'overlay');

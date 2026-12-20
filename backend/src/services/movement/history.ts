@@ -106,7 +106,7 @@ export function formatMovementSummary(record: MovementHistoryRecord): string {
   }
   
   if (record.dmOverrides.length > 0) {
-    parts.push(`DM overrides: ${record.dmOverrides.join(', ')}`);
+    parts.push(`GM overrides: ${record.dmOverrides.join(', ')}`);
   }
   
   return parts.join(' | ');

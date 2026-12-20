@@ -11,35 +11,52 @@ The backend also ships a full **OpenAPI 3.0 specification** at `backend/docs/API
 1. [Authentication](#authentication)
 2. [REST API Overview](#rest-api-overview)
 3. [Auth Endpoints](#auth-endpoints)
-4. [Campaign Endpoints](#campaign-endpoints)
-5. [Token Template Endpoints](#token-template-endpoints)
-6. [Campaign Export & Import Endpoints](#campaign-export--import-endpoints)
-7. [Character Endpoints](#character-endpoints)
-8. [Map & Token Endpoints](#map--token-endpoints)
-9. [Creature Endpoints](#creature-endpoints)
-10. [Asset Endpoints](#asset-endpoints)
-11. [Invitation Endpoints](#invitation-endpoints)
-12. [User & Admin Endpoints](#user--admin-endpoints)
-13. [Config Endpoint](#config-endpoint)
-14. [Setup Endpoints](#setup-endpoints)
-15. [Rulebook Endpoints](#rulebook-endpoints)
-16. [Shop Endpoints](#shop-endpoints)
-17. [Inventory & Currency Endpoints](#inventory--currency-endpoints)
-18. [WebSocket Events](#websocket-events)
-19. [Error Responses](#error-responses)
-20. [Rate Limits](#rate-limits)
+4. [API Key Endpoints](#api-key-endpoints)
+5. [Campaign Endpoints](#campaign-endpoints)
+6. [Token Template Endpoints](#token-template-endpoints)
+7. [Campaign Export & Import Endpoints](#campaign-export--import-endpoints)
+8. [Character Endpoints](#character-endpoints)
+9. [Map & Token Endpoints](#map--token-endpoints)
+10. [Creature Endpoints](#creature-endpoints)
+11. [Asset Endpoints](#asset-endpoints)
+12. [Invitation Endpoints](#invitation-endpoints)
+13. [User & Admin Endpoints](#user--admin-endpoints)
+14. [Config Endpoint](#config-endpoint)
+15. [Setup Endpoints](#setup-endpoints)
+16. [WebSocket Events](#websocket-events)
+17. [Error Responses](#error-responses)
+18. [Rate Limits](#rate-limits)
 
 ---
 
 ## Authentication
 
-CrazyVTT uses **session-based authentication**. The session cookie is set on login and must be included in every subsequent request (browsers do this automatically with `credentials: 'include'`).
+CrazyVTT uses **session-based authentication**. The session cookie is set on login and must be included in every subsequent request (browsers do this automatically with `credentials: 'include'`). A script can use a personal API key instead (below).
 
 ### Session Cookie
 
 - **Cookie name:** `cozyvtt.sid`, always. It is signed with `SESSION_SECRET`, which does not change the name
 - **Flags:** `httpOnly` and `sameSite: lax`. `Secure` is added only when the request reached the server over HTTPS, directly or through a proxy that sends `X-Forwarded-Proto: https`, so an install served over plain HTTP sends the cookie without it. The bundled nginx passes that header on only from a proxy listed in `NGINX_TRUSTED_PROXIES` in `.env`
 - **Duration:** the session ends after `SESSION_MAX_AGE` (default 1 hour) with no request, and every request starts that count again. With "remember me" the window is `REMEMBER_ME_MAX_AGE` (default 30 days). Every session also ends `REMEMBER_ME_MAX_AGE` after it was made, however active, with 401 "Your sign-in has reached its 30-day limit. Sign in again." and `code: "SIGN_IN_EXPIRED"`; an account keeps at most 20 live sessions, and each sign-in ends those beyond 20 that are due to end soonest
+
+### API Keys
+
+A personal API key lets a script or another tool call these routes as the person who made it, narrowed to the permissions they gave it. Make one under **Profile → Security → API Keys**: administrators always can, and anyone else once an administrator has turned **API Keys** on for their account in the Admin Panel. The **Allow API Keys** setting, off until an administrator turns it on, allows them for the whole instance.
+
+Send the key in a header with every request, never in the address:
+
+```bash
+curl -H "X-API-Key: cozy_..." https://vtt.example.com/api/campaigns
+```
+
+- **Acts as you.** The key is its owner, so it never does more than they could. What it makes is theirs. Outside the administration permissions it acts as an ordinary user whatever its owner's role: an administrator's key reaches only what their own account holds there, and administrator powers only through an administration permission it was given.
+- **Narrowed by permission.** Each route falls under one permission (`maps`, `characters`, `campaigns` and so on); `GET` needs Read, every other method Read and Write, except the two import checks, `POST /api/campaigns/import/preview` and `POST /api/campaigns/import/system-check`, which store nothing and need Read. Each route a key may use is marked in the [OpenAPI document](../backend/docs/API_DOCUMENTATION.yaml) with `apiKeyAuth`, its `x-api-key-permission` and its `x-api-key-level`. `*` gives at least its level to every permission `GET /api/api-keys/permissions` marks `inEverything`: today every one but the administration ones, which are granted one by one. A permission added in a later version is part of it only if that version says so. A route the key lacks answers `403` with, for example, `This API key needs write access to maps (it has read)`.
+- **Never a session.** A request with the header ignores any session cookie and gets none, and a key opens no live (Socket.io) connection.
+- **Never sign-in or credentials.** `/api/auth/*`, `/api/setup/*`, `/api/api-keys/*`, `/api/config`, `/health`, the admin routes that set or send someone's credentials, the backup restore and a backup's download (it holds every password hash), installing, updating, restoring or removing a game system package (`/api/admin/game-systems/*` and `POST /api/campaigns/import/game-system`) and discarding a sheet's kept values (`DELETE .../retired/:partId`) answer `403` `API keys cannot be used for this endpoint`.
+- **Administration is read only.** The administration permissions offer Read alone. Saving the instance settings, the test email, making or deleting a backup, deleting orphaned files and deleting an account (`PUT /api/admin/settings`, `POST /api/admin/smtp/test`, `POST /api/admin/backups`, `DELETE /api/admin/backups/:filename`, `DELETE /api/admin/orphaned-files`, `DELETE /api/users/:id`) answer `403` `API keys cannot be used for this endpoint`.
+- **Some campaign actions need a person.** Deleting a campaign, its `GET /api/campaigns/:campaignId/deletion-files` preview and handing it to another GM (`PUT /api/campaigns/:campaignId/gm` and `/dm`) answer `403` `API keys cannot be used for this endpoint`. Removing a member does not.
+- **Some changes need a person.** Inside the routes a key may use, changing an email address, a role or a permission flag answers `403` `This change needs a signed-in session, not an API key`; sending the stored value is no change.
+- **Wrong keys.** A key that does not exist or has expired answers `401`. Past 20 of those from one address in 15 minutes, further wrong keys from it answer `429`; a correct key is never held back.
 
 ### Error Responses for Unauthenticated Requests
 
@@ -61,7 +78,7 @@ A sign-in that is still waiting for its two-factor code gets the same body with 
   "message": "You are not a member of this campaign"
 }
 ```
-HTTP status: `403 Forbidden`. `message` says what was missing, for example `This action requires Dungeon Master (DM) role`.
+HTTP status: `403 Forbidden`. `message` says what was missing, for example `This action requires the GM role`.
 
 ---
 
@@ -87,17 +104,21 @@ request, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/campaigns`,
 These routes are also not a public API: they are not versioned and they carry no
 compatibility promise, so any of them may change shape in a point release.
 
-A program can still call them. There are no API keys or service accounts, but
-signing in with a user's own email and password returns a session cookie that
-authenticates both these routes and the Socket.io connection. A script doing
-that is acting as that user, with exactly that user's permissions — see
-[Authentication](#authentication) below.
+A program can still call them, with a personal API key or by signing in. There
+are no service accounts. An API key acts as the person who made it, within the
+permissions they gave it, for these routes only; signing in with a user's own
+email and password returns a session cookie that authenticates both these
+routes and the Socket.io connection. Either way a script acts as that user,
+with no more than that user's permissions — see
+[Authentication](#authentication) above.
 
 ## REST API Overview
 
 All endpoints are prefixed with `/api`. Requests and responses use JSON (`Content-Type: application/json`) unless noted otherwise (file uploads use multipart/form-data).
 
-A request holding U+0000, the null character, anywhere in its body, a key included, as `%00` in its path or query string, or in an upload's form field or file name, answers `400` with `{ "error": "Validation Error", "message": "Text cannot contain the null character (U+0000)." }` and changes nothing, whichever endpoint it is for: the database cannot store the character. A password is the exception, and is taken as it is sent: `password`, `newPassword` and `currentPassword` on the sign-in, registration, setup, password, account deletion and two-factor routes, and `currentPassword` on `PUT /api/users/:id`, each only at the top of its own route's body. The live table refuses an event holding one with the same message.
+A request holding U+0000, the null character, anywhere in its body, a key included, as `%00` in its path or query string, or in an upload's form field or file name, answers `400` with `{ "error": "Validation Error", "message": "Text cannot contain the null character (U+0000)." }` and changes nothing, whichever endpoint it is for: the database cannot store the character. A password is the exception, and is taken as it is sent: `password`, `newPassword` and `currentPassword` on the sign-in, registration, setup, password, account deletion and two-factor routes, and `currentPassword` on `PUT /api/users/:id` and on making, changing and regenerating an API key, each only at the top of its own route's body. The live table refuses an event holding one with the same message.
+
+Version 1.7.0 renamed the game systems to `FIFTH_EDITION`, `FANTASY_D20` and `HORROR_D100`, and the game master's role, chat message type and drawing audience to `GM`. Every request, socket event, campaign archive and character file may still give the value an older version used, and it is read as the new one; answers carry the new values. The GM's hand-over still answers at its old path, `PUT /api/campaigns/:campaignId/dm`, beside `.../gm`. Its event, `campaign.gm.transferred`, carries `previousGmId` and `newGmId`. 1.7.0 also sent that event as `campaign.dm.transferred`, both with `previousDmId` and `newDmId`, and named a pending invitation's GM as `dm` beside `gm`; 1.8.0 sends none of those.
 
 ### Base URL
 
@@ -130,7 +151,7 @@ Authenticate a user and create a session.
   "user": {
     "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93",
     "email": "user@example.com",
-    "displayName": "Merric Thorngage",
+    "displayName": "Ada Example",
     "platformRole": "USER",
     "mfaEnabled": false,
     "mustChangePassword": false
@@ -161,6 +182,11 @@ a temporary password, or change it from a browser that is still signed in. Give
 the script the new password before it runs again, and have it stop on a `401`
 from this route in place of trying again.
 
+While an administrator has turned **Password sign-in** off, this route answers
+`403` with `"error": "Password Sign-In Off"` and the message `Signing in with a
+password is turned off on this server.`, whatever the email and password; a
+program uses a personal API key instead.
+
 ---
 
 ### `POST /api/auth/logout`
@@ -184,7 +210,7 @@ Create a new user account. Only available when `allowRegistration` is enabled in
 {
   "email": "newuser@example.com",
   "password": "SecurePass123!",
-  "displayName": "Gandalf the Gray"
+  "displayName": "Ada Example"
 }
 ```
 
@@ -195,6 +221,8 @@ Create a new user account. Only available when `allowRegistration` is enabled in
   "user": { ... }
 }
 ```
+
+`user` is the account as `POST /api/auth/login` answers it, with `emailChangeAllowed` and `apiKeysAllowed` among its fields. The pending-approval answer carries no `user`, and no session is started.
 
 **Response (pending approval):**
 ```json
@@ -212,9 +240,22 @@ Create a new user account. Only available when `allowRegistration` is enabled in
 
 Get the currently authenticated user. `mfaBackupCodesRemaining` is how many
 MFA backup codes the account has left (`null` with MFA off); only the count is
-sent. `adminMfaDeadline` is set only for an administrator without MFA.
+sent. `adminMfaDeadline` is set only for an administrator without MFA, and left
+out when the deadline cannot be read; it is `null` for an administrator only
+the OpenID Connect provider can sign in while **Leave two-factor
+authentication to the provider** is on (see [Two-factor authentication
+required for administrators](#two-factor-authentication-required-for-administrators)).
+`hasPassword` is `false` for an account only the provider signs in, and
+`providerConnected` says whether the provider signs the account in.
+`emailChangeAllowed` says whether the person may change their own email
+address: `false` while the provider is set up with **Link existing accounts by
+email** on and they are not an admin, when `PUT /api/users/{id}` refuses the
+change with `403` (see [`PUT /api/users/:id`](#put-apiusersid)). It is left out when the
+server cannot read its sign-in settings.
 
-With no sign-in it answers `401` with the message `Not authenticated`. A sign-in
+With no sign-in it answers `401` with the message `Not authenticated`, adding
+`code: "MFA_PENDING"` while a sign-in in this browser is waiting for its
+two-factor code. A sign-in
 that has reached its 30-day limit is answered `401` with `code: "SIGN_IN_EXPIRED"`
 and ended, as on every route that needs a sign-in.
 
@@ -224,7 +265,7 @@ and ended, as on every route that needs a sign-in.
   "user": {
     "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93",
     "email": "user@example.com",
-    "displayName": "Merric Thorngage",
+    "displayName": "Ada Example",
     "platformRole": "USER",
     "bio": "Professional dungeon delver.",
     "mfaEnabled": true,
@@ -233,6 +274,9 @@ and ended, as on every route that needs a sign-in.
     "templateEditor": false,
     "mustChangePassword": false,
     "adminMfaDeadline": null,
+    "hasPassword": true,
+    "providerConnected": false,
+    "emailChangeAllowed": true,
     "createdAt": "2025-01-15T12:00:00.000Z"
   }
 }
@@ -259,6 +303,8 @@ once even when two requests carry it at the same moment.
 
 A wrong `currentPassword` answers `401`. Ten wrong passwords in 15 minutes for the account, counted together with `DELETE /api/auth/account` and a change of your own email, answer `429` "Too many wrong passwords, please try again later" until the oldest is 15 minutes old.
 
+An account with no password, which only the OpenID Connect provider signs in, cannot set one here: it answers `400` with `"error": "No Password"` and the message `This account has no password: it signs in through your sign-in provider.`
+
 ---
 
 ### `DELETE /api/auth/account`
@@ -274,10 +320,10 @@ no recipient. A personal upload
 that only one campaign uses or shares, a campaign they were in, becomes that
 campaign's.
 Every sign-in of the account ends, on every device, and any open game connection
-of the account is dropped. The instance's only admin is
-refused with `409` until another user has been promoted to admin, and so is
-anyone who sits as DM of a campaign, whether or not they own it, or owns one
-with nobody in the DM seat, until they hand the seat on or delete it.
+of the account is dropped. The instance's only approved admin is
+refused with `409` until another approved user has been promoted to admin, and so is
+anyone who sits as GM of a campaign, whether or not they own it, or owns one
+with nobody in the GM seat, until they hand the seat on or delete it.
 
 **Request:**
 ```json
@@ -285,6 +331,8 @@ with nobody in the DM seat, until they hand the seat on or delete it.
   "password": "your-current-password"
 }
 ```
+
+An account with no password sends no `password`; see [Confirming with the provider](#confirming-with-the-provider).
 
 ---
 
@@ -305,6 +353,80 @@ Returns the instance's appearance settings, with its name, which the browser tab
 }
 ```
 
+### `GET /api/auth/openid`
+
+Public. What the sign-in page offers: `passwordSignIn`, and `openid`, which is `null` unless an OpenID Connect provider is set up. `GET /api/auth/openid/login?next=/page` sends a browser to the provider. A program cannot sign in this way; use a personal API key.
+
+### Confirming with the provider
+
+The routes that ask for the current password (changing your own email, making, regenerating or widening an API key, turning two-factor authentication on or off, new backup codes, deleting the account, connecting the provider, and the sign-in settings) take none from an account that has no password. Such an account signs in again at the provider first, by sending the browser to `GET /api/auth/openid/confirm?next=/page`; that counts for the next of these requests within 5 minutes. Without it, they answer `401`:
+
+```json
+{
+  "error": "Confirmation Required",
+  "code": "CONFIRM_WITH_PROVIDER",
+  "message": "Confirm it is you by signing in again, then try again."
+}
+```
+
+An account that has a password and leaves it out still gets `400`.
+
+---
+
+## API Key Endpoints
+
+All of these need a signed-in session; an API key can never reach them, so no key can make or widen keys. Someone else's key answers `404`, so ids cannot be probed.
+
+Making a key, regenerating one, and a change that gives one more access or a later expiry carry the account's password as `currentPassword`. Left out it answers `400` (`Enter your current password to make an API key`, `... to regenerate an API key`, `... to widen an API key`); wrong, `401` `Current password is incorrect`. Wrong passwords share the account's allowance of 10 in 15 minutes with the password change, then answer `429` `Too many wrong passwords, please try again later`. An account with no password sends none and signs in again at the provider first, or gets `401` with `code: "CONFIRM_WITH_PROVIDER"` (see [Confirming with the provider](#confirming-with-the-provider)).
+
+### `GET /api/api-keys`
+
+Your keys, newest first, never the key itself:
+
+```json
+{
+  "apiKeys": [
+    {
+      "id": "7d1c...",
+      "userId": "a3f0...",
+      "name": "Dice bot for our group chat",
+      "prefix": "cozy_Xy3abQ9",
+      "permissions": { "campaigns": "read", "characters": "write" },
+      "createdAt": "2026-11-16T10:00:00.000Z",
+      "lastUsedAt": null,
+      "expiresAt": "2027-02-14T10:00:00.000Z",
+      "expired": false
+    }
+  ]
+}
+```
+
+An administrator adds `?all=true` for every account's keys, each with its `owner`. Your own list answers whether or not your account still holds API keys, and while keys are turned off for the instance, so a key can always be found and revoked.
+
+### `GET /api/api-keys/permissions`
+
+The permissions your keys can be given, each with the levels your account is offered (`["none", "read", "write"]`, or `["none", "read"]` where nothing under it writes). The administration permissions are offered to administrators only.
+
+### `POST /api/api-keys`
+
+```json
+{ "name": "Dice bot for our group chat", "permissions": { "campaigns": "read" }, "expiresAt": "2027-02-14T10:00:00Z", "currentPassword": "..." }
+```
+
+Answers `201` with `{ "apiKey": { ... }, "key": "cozy_..." }`. This is the only time the key is shown: only its hash is stored. `expiresAt` null or left out never expires; one in the past, an unknown permission, or a level your account is not offered answers `400`.
+
+### `PATCH /api/api-keys/:id`
+
+Change `name`, `permissions` or `expiresAt`. An `expiresAt` left out stays; null makes the key never expire. Raising any permission's level, the `*` floor, or the expiry (a later date, or null) needs `currentPassword`, decided on the whole change before any of it is stored; renaming, lowering and an earlier expiry do not.
+
+### `POST /api/api-keys/:id/regenerate`
+
+`{ "currentPassword": "..." }`. A new key with the same name and permissions, shown once; the old one stops working at once. An expired key answers `400`: give it a new expiry first.
+
+### `DELETE /api/api-keys/:id`
+
+Revokes the key at once (`204`), also while API keys are turned off for the instance or after your account has lost API keys. An administrator may revoke anyone's, and lists every account's with `?all=true` then too.
+
 ---
 
 ## Campaign Endpoints
@@ -315,7 +437,7 @@ List all campaigns the authenticated user is a member of.
 
 **Response:** an object with a `campaigns` list. Each campaign carries its own
 fields, its `owner` and every member in `memberships`, and two fields about the
-caller: `userRole` (`DM`, `PLAYER` or `SPECTATOR`; there is no `role` here) and
+caller: `userRole` (`GM`, `PLAYER` or `SPECTATOR`; there is no `role` here) and
 `characterIds`, the characters they bring to it. Emails are never included. The
 example is shortened; the OpenAPI file has the full shapes.
 
@@ -324,22 +446,22 @@ example is shortened; the OpenAPI file has the full shapes.
   "campaigns": [
     {
       "id": "8d3f6b2a-1c4e-4f7a-b9d2-3e5a7c9f1b04",
-      "name": "The Lost Mines",
-      "description": "A classic starter adventure.",
-      "gameSystem": "DND_5E",
+      "name": "The Hollow Crown",
+      "description": "A ghost story in a mountain valley.",
+      "gameSystem": "FIFTH_EDITION",
       "status": "ACTIVE",
       "ownerId": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93",
-      "owner": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Merric Thorngage", "avatarUrl": null },
+      "owner": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Ada Example", "avatarUrl": null },
       "memberships": [
         {
           "userId": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93",
-          "role": "DM",
+          "role": "GM",
           "characterIds": [],
           "joinedAt": "2025-02-01T10:00:00.000Z",
-          "user": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Merric Thorngage", "avatarUrl": null }
+          "user": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Ada Example", "avatarUrl": null }
         }
       ],
-      "userRole": "DM",
+      "userRole": "GM",
       "characterIds": [],
       "createdAt": "2025-02-01T10:00:00.000Z"
     }
@@ -351,16 +473,18 @@ example is shortened; the OpenAPI file has the full shapes.
 
 ### `POST /api/campaigns`
 
-Create a new campaign. The authenticated user becomes the DM.
+Create a new campaign. The authenticated user becomes the GM.
 
 **Request:**
 ```json
 {
-  "name": "Curse of Strahd",
-  "description": "Gothic horror in Barovia.",
-  "gameSystem": "DND_5E"
+  "name": "The Hollow Crown",
+  "description": "A ghost story in a mountain valley.",
+  "gameSystem": "FIFTH_EDITION"
 }
 ```
+
+`gameSystem` is optional: `FIFTH_EDITION`, `FANTASY_D20`, `HORROR_D100`, the id of an enabled game system package an administrator installed ([`GET /api/game-systems`](#get-apigame-systems) lists them), or `null` for none. Anything else, a disabled package included, answers `400` with "CrazyVTT does not support that game system." A campaign takes a package only here: `PUT` cannot change a campaign to or from one.
 
 ---
 
@@ -372,7 +496,9 @@ Get a single campaign's details. The embedded `maps` and `characters` arrays con
 
 ### `PUT /api/campaigns/:id`
 
-Update campaign properties (DM only). Every field is optional and is validated when present: `name` (1–200 characters), `description` (up to 5000, or `null` to clear), `status` (`PREPARATION`, `COMPLETED` or `ARCHIVED`, and only while no session is running or paused; starting, pausing and ending a session set the others), `gameSystem` (or `null`), `vibeSettings`, `spiritLayerEnabled`, `spiritLayerStyle`, `chatCooldownEnabled`, `chatCooldownSeconds` (1–300), `playersMayDraw` (whether players may draw on the map; the DM always may). A bad value is a `400` whose `message` describes the first problem found. Most name the field; a value of the wrong type for `name` or `description`, a `spiritLayerStyle` over 100 characters and most `vibeSettings` problems get a generic message such as "Invalid input: expected string, received number".
+Update campaign properties (GM only). Every field is optional and is validated when present: `name` (1–200 characters), `description` (up to 5000, or `null` to clear), `status` (`PREPARATION`, `COMPLETED` or `ARCHIVED`, and only while no session is running or paused; starting, pausing and ending a session set the others), `gameSystem` (or `null`), `vibeSettings`, `spiritLayerEnabled`, `spiritLayerStyle`, `chatCooldownEnabled`, `chatCooldownSeconds` (1–300), `playersMayDraw` (whether players may draw on the map; the GM always may). A bad value is a `400` whose `message` describes the first problem found. Most name the field; a value of the wrong type for `name` or `description`, a `spiritLayerStyle` over 100 characters and most `vibeSettings` problems get a generic message such as "Invalid input: expected string, received number".
+
+A `gameSystem` that would change the campaign to or from an installed game system package answers `400` with "A campaign cannot be changed to or from a game system an administrator installed. Make a new campaign instead."; changes between the three systems CrazyVTT ships and none work.
 
 **Request:** Partial campaign fields.
 
@@ -400,7 +526,7 @@ points to read.
           "id": "c4a1e8f2-7b3d-4e9a-8c6f-1d2b5a7e9f30",
           "name": "Elara Moonwhisper",
           "tokenImageUrl": null,
-          "gameSystem": "DND_5E",
+          "gameSystem": "FIFTH_EDITION",
           "userId": "2b7e9c41-6d8a-4f3e-a5c1-9f0d2e4b6a87",
           "hp": { "current": 24, "max": 31, "temp": 0 }
         }
@@ -433,7 +559,7 @@ secret-roll rules.
 A whisper (`type: "WHISPER"`) is returned only to the two people it is
 between: its sender (`userId`) and its recipient (`recipientId`, with
 `recipientName` and `recipient`). Whispers between other people are left out
-of every page, the DM's included. Every other message has `recipientId`,
+of every page, the GM's included. Every other message has `recipientId`,
 `recipientName` and `recipient` set to `null`. A whisper whose recipient's
 account was deleted has `recipientId: null` and is returned to its sender
 alone.
@@ -449,7 +575,7 @@ one. `POST` takes `{ name, expression }`, and may add `characterName` and
 `null` when left out, empty or `null`. The character name names no character
 record.
 
-**They are private to whoever saved them, the DM included.** Every query is
+**They are private to whoever saved them, the GM included.** Every query is
 scoped by the session's own user id; a macro belonging to someone else answers
 `404` rather than `403`, so the reply cannot be used to confirm an id exists.
 
@@ -490,10 +616,10 @@ deletes the notes and macros.
 ### `GET|POST /api/campaigns/:campaignId/documents`
 
 The rulebooks and handouts a campaign's members can read. **`GET` requires
-campaign membership; `POST` requires the DM role.**
+campaign membership; `POST` requires the GM role.**
 
 `GET` returns every document the campaign can see: those uploaded or written
-with `CAMPAIGN` scope inside it, and those a DM has shared from elsewhere. Each
+with `CAMPAIGN` scope inside it, and those a GM has shared from elsewhere. Each
 item carries the asset fields plus `linkedAt`, `linkedBy` and a `shared`
 boolean, which is what tells the two apart, so the client knows whether
 "unshare" is a thing it can offer. A `canEdit` boolean says whether the
@@ -503,17 +629,17 @@ then. That route edits only plain text and Markdown, so a PDF cannot be edited
 whatever `canEdit` says.
 
 `POST` takes `{ assetId }` and shares an existing document. Two checks, in
-order. The asset must be of type `DOCUMENT` **and readable by the DM making the
+order. The asset must be of type `DOCUMENT` **and readable by the GM making the
 request**, or the answer is `404`; that stops sharing from becoming a way to
 hand a campaign somebody else's private file by guessing an id. Then it must be
-**the DM's own upload, or `GLOBAL`**, or the answer is `403` with a message
+**the GM's own upload, or `GLOBAL`**, or the answer is `403` with a message
 saying so; that stops a document shared into one campaign from being passed on
 by a member of it who runs another. An admin may share anything. Sharing the
 same document twice is a no-op, not an error.
 
 ### `DELETE /api/campaigns/:campaignId/documents/:assetId`
 
-Stop sharing a document with the campaign. **Requires DM role.** The document
+Stop sharing a document with the campaign. **Requires GM role.** The document
 itself is untouched; the campaign's members simply stop being able to read it.
 Answers `200` with a message, or `404` if that document was not shared with
 this campaign. A document that is `CAMPAIGN`-scoped inside the campaign has no
@@ -521,7 +647,7 @@ link to remove; delete the asset instead.
 
 ### `POST /api/campaigns/:campaignId/invite`
 
-Invite a user to the campaign. **Requires DM role.**
+Invite a user to the campaign. **Requires GM role.**
 
 **Body:**
 - `userId` *(required)* — the user to invite. They must already have an account, approved by an administrator if the instance asks for approval; an unknown or unapproved account answers `404` "User not found"
@@ -532,46 +658,47 @@ Invite a user to the campaign. **Requires DM role.**
 
 The invitation is created whether or not an email goes out — it is what the invitee accepts from, on their dashboard. `emailSent` reports what actually happened: it is `false` when the caller did not ask, when the instance has no SMTP configured, and when the send failed. A failed send is logged and does not fail the request, because the invitation already exists by that point. This is deliberately unlike `POST /api/admin/users/invite`, which refuses outright without SMTP because there an email is the only way in.
 
-On an instance with SMTP configured, each DM may make 20 invitations an hour that ask for an email, counted whether or not the email then goes out. A request with `sendEmail: true` past that answers `429` and creates no invitation; the same request without `sendEmail` goes through. Requests without an email, every request on an instance without SMTP, and requests answered with an error (`400`, `404` or `500`) are not counted.
+On an instance with SMTP configured, each GM may make 20 invitations an hour that ask for an email, counted whether or not the email then goes out. A request with `sendEmail: true` past that answers `429` and creates no invitation; the same request without `sendEmail` goes through. Requests without an email, every request on an instance without SMTP, and requests answered with an error (`400`, `404` or `500`) are not counted.
 
-### `PUT /api/campaigns/:campaignId/dm`
+### `PUT /api/campaigns/:campaignId/gm`
 
-Hand the Dungeon Master role to another member of the campaign. **Requires the
-sitting DM, the campaign owner, or a platform admin.**
+Hand the GM role to another member of the campaign. **Requires the
+sitting GM, the campaign owner, or a platform admin.** Also answered at
+`PUT /api/campaigns/:campaignId/dm`, the path versions before 1.7.0 gave it.
 
 **Body:**
-- `userId` *(required)* — the member who should become DM. They must already be in the campaign; any role qualifies, including a spectator
+- `userId` *(required)* — the member who should become GM. They must already be in the campaign; any role qualifies, including a spectator
 
 **Response `200`:** `{ message, memberships }` — the full membership list, so a client can re-derive everyone's role in one step
 
-The named member becomes `DM` and the sitting DM becomes `PLAYER`, in a single
-transaction: a campaign is never observable with two DMs or none. A campaign
-still has exactly one DM — the seat moves rather than being shared. Of two
+The named member becomes `GM` and the sitting GM becomes `PLAYER`, in a single
+transaction: a campaign is never observable with two GMs or none. A campaign
+still has exactly one GM — the seat moves rather than being shared. Of two
 hand-overs at the same moment, the second sees the first, and a role change or
-removal of a member who has just been handed the seat is refused as for any DM.
+removal of a member who has just been handed the seat is refused as for any GM.
 
-**The campaign's owner does not change.** Ownership and the DM role are separate
-facts, which is what allows an owner to hand the game to a co-DM or to an
+**The campaign's owner does not change.** Ownership and the GM role are separate
+facts, which is what allows an owner to hand the game to a co-GM or to an
 automated account and remain at the table as an ordinary player. Deleting the
-campaign stays with the owner, and so does handing the DM seat on, so an owner
+campaign stays with the owner, and so does handing the GM seat on, so an owner
 sitting as a player can take the seat back; the owner also cannot be removed
-from the campaign, or leave it. Everything else a DM does follows the role.
+from the campaign, or leave it. Everything else a GM does follows the role.
 
 Rejected with `400` if `userId` is text that is not a user id ("A campaign
 member must be named by their user id"; a missing `userId`, or one that is not
 text, gets a generic message such as "Invalid input: expected string, received
-undefined") or names the sitting DM ("That member is already the
-Dungeon Master"), `404` if the campaign does not exist ("Campaign not found",
+undefined") or names the sitting GM ("That member is already the
+GM"), `404` if the campaign does not exist ("Campaign not found",
 checked before the caller is) or the named user is not a member ("That user is
 not a member of this campaign"), and `403` if the caller is none of the three
-above ("Only the DM, the campaign owner, or an admin can transfer the DM role").
-Note the generic role endpoint still refuses to change a DM's role or create a
+above ("Only the GM, the campaign owner, or an admin can transfer the GM role").
+Note the generic role endpoint still refuses to change a GM's role or create a
 second one — this is the only supported way to move the seat, so that there is
 one atomic path rather than two.
 
 ### `POST /api/campaigns/:campaignId/leave`
 
-Leave the campaign as a player or a spectator: what the DM's removal of a
+Leave the campaign as a player or a spectator: what the GM's removal of a
 member does, asked by the member. **Requires membership of the campaign, any
 role.** No body.
 
@@ -583,24 +710,24 @@ and saved rolls stay with the campaign, and the notes and saved rolls are
 listed under `GET /api/campaigns/left`. Each of the caller's live connections
 to the campaign is sent `campaign.access.revoked` with reason `left` and the
 same message, and leaves it; the campaign is sent `presence.state` and
-`roster.updated` (`member.left`). Only the DM can invite them back.
+`roster.updated` (`member.left`). Only the GM can invite them back.
 
 Rejected with `409` for the campaign's owner, whatever their role ("You own
 this campaign, so you cannot leave it. If you no longer want it, delete it in
-the campaign's settings."), and for the DM ("You run this campaign. Hand the DM
+the campaign's settings."), and for the GM ("You run this campaign. Hand the GM
 seat to someone else in the campaign's settings, then leave it."); `403` for
 anyone who is not a member ("You are not a member of this campaign"), also when
-the DM removed them a moment before; `401` when not signed in. The role is read
+the GM removed them a moment before; `401` when not signed in. The role is read
 in the same transaction as the change, so a hand-over of the seat to the caller
-at the same moment is refused as for any DM.
+at the same moment is refused as for any GM.
 
 ### `DELETE /api/campaigns/:campaignId/messages/join-leave`
 
-Remove the legacy "X has joined / has left the campaign" system messages from a campaign's chat. **Requires DM role.**
+Remove the legacy "X has joined / has left the campaign" system messages from a campaign's chat. **Requires GM role.**
 
 **Response `200`:** `{ message, deleted }` — `deleted` is the row count, `0` when there was nothing to clear.
 
-These messages are no longer written: they fired on every socket authentication and every disconnect, so a page load, a refresh or a brief network drop each added a permanent row, and presence in the roster now conveys the same thing. Rows already in the database are deliberately **not** removed on upgrade — a chat log is a record of a session — so this is how a DM clears the backlog deliberately.
+These messages are no longer written: they fired on every socket authentication and every disconnect, so a page load, a refresh or a brief network drop each added a permanent row, and presence in the roster now conveys the same thing. Rows already in the database are deliberately **not** removed on upgrade — a chat log is a record of a session — so this is how a GM clears the backlog deliberately.
 
 Matching is on `metadata.action` (`user.joined` / `user.left`), **not** on the message text: the wording is display copy that could change or be translated, while the action tag is what the writer meant. Other system messages and the conversation itself are untouched.
 
@@ -614,17 +741,17 @@ Roll history for a campaign, newest first; rolls with the same timestamp are ord
 
 **Response `200`:** `{ rolls, pagination }`, each roll `{ id, userId, userName, characterName, expression, result, breakdown, purpose, secret, timestamp }`.
 
-**Visibility is enforced here, not in the client.** A DM receives every roll in the campaign. Anyone else receives public rolls plus their *own* secret rolls, and never another user's — matching what the live `dice.rolled` socket event delivers. Filtering client-side would still have put the rolls on the wire, so the rule lives in the query.
+**Visibility is enforced here, not in the client.** A GM receives every roll in the campaign. Anyone else receives public rolls plus their *own* secret rolls, and never another user's — matching what the live `dice.rolled` socket event delivers. Filtering client-side would still have put the rolls on the wire, so the rule lives in the query.
 
-Rolls made before the DM last cleared the history are excluded (see `Campaign.rollHistoryClearedAt`). They remain in the table: clearing hides rolls from this endpoint rather than deleting them, so the secret-roll audit trail survives an accidental Clear.
+Rolls made before the GM last cleared the history are excluded (see `Campaign.rollHistoryClearedAt`). They remain in the table: clearing hides rolls from this endpoint rather than deleting them, so the secret-roll audit trail survives an accidental Clear.
 
-In the web client, a player's rolls while the session is **paused** are made in their own browser and never sent, so they never appear here. The DM's rolls are sent as usual, and the server takes a `dice.roll` whatever the session's state, so a script's rolls while paused are kept and listed.
+In the web client, a player's rolls while the session is **paused** are made in their own browser and never sent, so they never appear here. The GM's rolls are sent as usual, and the server takes a `dice.roll` whatever the session's state, so a script's rolls while paused are kept and listed.
 
 ---
 
 ## Token Template Endpoints
 
-All token template endpoints are scoped under a campaign and require DM role.
+All token template endpoints are scoped under a campaign and require GM role.
 
 An `imageUrl` naming an existing asset must name one uploaded as a token picture (type `TOKEN`), or the request answers `400` with `The token image must be a token picture from the asset library.` An update accepts the address already stored, sent back unchanged; a copy to another campaign is held to the rule.
 
@@ -691,7 +818,7 @@ Save a token from the map as a new template. Accepts the same body as create, bu
 
 ### `POST /api/campaigns/:campaignId/token-templates/:id/copy-to/:targetCampaignId`
 
-Copy a token template to another campaign. Requires DM role in both the source and target campaigns.
+Copy a token template to another campaign. Requires GM role in both the source and target campaigns.
 
 **Response:** `201` with the new token template itself, in the target campaign and created by you, in the same shape as `GET /api/campaigns/:campaignId/token-templates/:id`.
 
@@ -701,7 +828,7 @@ Copy a token template to another campaign. Requires DM role in both the source a
 
 ### `GET /api/campaigns/:campaignId/export`
 
-Export a campaign as a `.crazyvtt` ZIP archive. Requires DM role. Each user may export 20 campaigns an hour, and run one archive operation (export, import or preview) at a time; a request past either answers `429` with a `message` saying so.
+Export a campaign as a `.cozyvtt` ZIP archive. Requires GM role. Each user may export 20 campaigns an hour, and run one archive operation (export, import or preview) at a time; a request past either answers `429` with a `message` saying so.
 
 **Query params:**
 - `includeAudio` — `true` to include audio assets (default: `false`): the tracks of the campaign's atmosphere periods and its ambient track. An import plays the imported copies.
@@ -723,9 +850,9 @@ Upload a `.crazyvtt` archive and return its manifest preview without creating an
   "preview": {
     "formatVersion": 1,
     "exportedAt": "2026-04-18T12:00:00.000Z",
-    "exportedFrom": "CrazyVTT v1.6.0",
-    "campaignName": "The Lost Mines",
-    "gameSystem": "DND_5E",
+    "exportedFrom": "CrazyVTT v1.8.2",
+    "campaignName": "The Hollow Crown",
+    "gameSystem": "FIFTH_EDITION",
     "mapCount": 5,
     "tokenCount": 42,
     "creatureCount": 12,
@@ -741,7 +868,7 @@ Upload a `.crazyvtt` archive and return its manifest preview without creating an
 
 ### `POST /api/campaigns/import`
 
-Import a `.crazyvtt` archive and create a new campaign. Requires authentication; any signed-in user may import, and becomes the new campaign's DM. Each user may import 20 campaigns an hour, one archive operation at a time; past either answers `429`.
+Import a `.cozyvtt` archive and create a new campaign. Requires authentication; any signed-in user may import, and becomes the new campaign's GM. Each user may import 20 campaigns an hour, one archive operation at a time; past either answers `429`.
 
 **Request:** `multipart/form-data` with fields:
 - `file` — the `.crazyvtt` archive (required)
@@ -753,7 +880,7 @@ Import a `.crazyvtt` archive and create a new campaign. Requires authentication;
 {
   "message": "Campaign imported successfully",
   "campaignId": "uuid",
-  "campaignName": "The Lost Mines",
+  "campaignName": "The Hollow Crown",
   "mapCount": 4,
   "tokenCount": 42,
   "creatureCount": 12,
@@ -786,8 +913,8 @@ the most one account can. Delete one you no longer need to make room."
 **Request:**
 ```json
 {
-  "name": "Thorin Ironforge",
-  "gameSystem": "DND_5E",
+  "name": "Hale Stonefield",
+  "gameSystem": "FIFTH_EDITION",
   "data": {
     "class": "Fighter",
     "level": 1,
@@ -805,7 +932,11 @@ the most one account can. Delete one you no longer need to make room."
 }
 ```
 
-For a character with a game system, `name` is written into the sheet's `characterName` (`investigatorName` in Call of Cthulhu), and your display name into `playerName`, before the sheet is checked; a Flexible sheet (no game system) gets neither. A D&D 5e sheet needs at least the fields above; a sheet that does not pass answers `400` with `validationErrors`, as on `PUT`.
+For a character with a game system, `name` is written into the sheet's `characterName`, and your display name into `playerName`, before the sheet is checked; a Flexible sheet (no game system) gets neither. A 5E sheet needs at least the fields above; a sheet that does not pass answers `400` with `validationErrors`, as on `PUT`.
+
+`gameSystem` may also be the id of an installed game system package. The sheet is then one object keyed by the ids of the package's fields and sections, checked against the package: a key the package's sheet does not store is dropped, and `name` is written into the field the package names as its name field. An enabled package can be named anywhere. A disabled one only by a character created in a campaign already on it (give `campaignId`); otherwise the answer is `400` with "CrazyVTT does not support that game system." If an administrator replaces the package while the character is being saved, the answer is `409` with `code: "GAME_SYSTEM_CHANGED"` and nothing is saved; send the request again.
+
+Parts the package marks for the GM only are stored only when you are the GM of the campaign the character is created in. Each `number` part marked for the GM only that has a `default` in the package, and that the stored sheet does not hold, is stored at that default, whoever creates the character. The answer's `character` is the character as you read it, so it holds those parts only when you are the GM of its campaign.
 
 A `tokenImageUrl` naming an existing asset must name one uploaded as a token picture (type `TOKEN`), whatever folder the address gives, or the request answers `400` with `The token image must be a token picture from the asset library.` `PUT` checks a new one the same way, and accepts the address already stored, sent back unchanged.
 
@@ -813,34 +944,44 @@ A `tokenImageUrl` naming an existing asset must name one uploaded as a token pic
 
 ### `GET /api/characters/:id`
 
-Get a single character, with its sheet in `data`, its `campaign` (`{ id, name }` or null) and its owner as `user` (`{ id, displayName, avatarUrl }`). The owner may always read it, and so may any member of its campaign while the owner is still a member there; anyone else gets `404`, as for an id that names nothing. On a Call of Cthulhu sheet the Keeper's Notes (`notes`) are sent only to the DM of the character's campaign, and are left out for everyone else, its owner included.
+Get a single character, with its sheet in `data`, its `campaign` (`{ id, name }` or null) and its owner as `user` (`{ id, displayName, avatarUrl }`). The owner may always read it, and so may any member of its campaign while the owner is still a member there; anyone else gets `404`, as for an id that names nothing. On a Horror d100 sheet the GM's Notes (`notes`) are sent only to the GM of the character's campaign, and are left out for everyone else, its owner included.
 
 ---
 
 ### `PUT /api/characters/:id`
 
-Save a character. Every field is optional, but `data` is the **whole sheet**: it replaces the stored one. For a character with a game system it is checked against that system's sheet first, and a field the sheet does not define is dropped. A Flexible character's sheet (no game system) must be an object whose `sections` are laid out as the Flexible sheet's are; keys beside `sections` are kept. Either way a sheet that does not pass answers `400` with `validationErrors`, each giving the `path` of a field and what is wrong with it, and nothing is saved. On a Call of Cthulhu sheet, a save by anyone but the DM of the character's campaign keeps the stored `notes` (Keeper's Notes), whatever it sends for them.
+Save a character. Every field is optional, but `data` is the **whole sheet**: it replaces the stored one. For a character with a game system it is checked against that system's sheet first, and a field the sheet does not define is dropped. A Flexible character's sheet (no game system) must be an object whose `sections` are laid out as the Flexible sheet's are; keys beside `sections` are kept. Either way a sheet that does not pass answers `400` with `validationErrors`, each giving the `path` of a field and what is wrong with it, and nothing is saved. On a Horror d100 sheet, a save by anyone but the GM of the character's campaign keeps the stored `notes` (GM's Notes), whatever it sends for them.
+
+A character that had the value of an unreleased game system before 1.7.0 now has no game system, so it saves as a Flexible sheet like any other with none.
 
 Send `updatedAt` exactly as `GET /api/characters/:id` gave it, and the save is refused with **409 Conflict** if the character has changed since (another save, or hit points changed at the table). Nothing is written; load the character again and make the change on the new version. Leave `updatedAt` out and the save is made whatever changed in between. A successful save returns the character with its new `updatedAt`.
+
+Send `gameSystem` as the sheet was loaded, and for a character on an installed game system `systemChecksum`, the `checksum` `GET /api/game-systems` lists it by, and a sheet loaded before an administrator removed or updated the system is refused with **409 Conflict**, `code` `GAME_SYSTEM_CHANGED`, before `updatedAt` is compared: removing a system turns its characters into Flexible sheets, and an update may take away a field the sheet still holds. Nothing is written; load the character again. A `gameSystem` the character was never on answers `400`, since a character keeps the system it was made with.
 
 **Request:**
 ```json
 {
   "data": {
-    "characterName": "Thorin Ironforge",
+    "characterName": "Hale Stonefield",
     "hp": { "current": 10, "maximum": 12, "temporary": 0 }
   },
   "updatedAt": "2026-09-28T08:15:02.117Z"
 }
 ```
 
-(The `data` above is cut short; a real D&D 5e sheet also needs `class`, `level`, `race`, `proficiencyBonus` and `stats`.)
+(The `data` above is cut short; a real 5E sheet also needs `class`, `level`, `race`, `proficiencyBonus` and `stats`.)
 
 ---
 
 ### `DELETE /api/characters/:id`
 
 Delete a character. Only the owner can delete.
+
+---
+
+### `DELETE /api/characters/:id/retired/:partId`
+
+Discard what a character on an installed game system keeps under `partId` in its values no longer on the sheet (`data.retired`), for good. Its owner (not as a spectator) and the GM of its campaign may; the GM's discard takes every value kept for that part, and the owner's leaves a value of a part only the GM reads. Anyone else, a part with nothing kept, and a character not on an installed game system get `404` "No such value is kept on this sheet."; a `partId` that cannot be a part's id gets `400`. The answer is `{ "message": "Value discarded", "character": … }`, the character as you read it with its new `updatedAt`, so a save sent with that `updatedAt` goes through. The campaign is sent `character.updated` as for a save.
 
 ---
 
@@ -853,19 +994,75 @@ Assign a character to a campaign.
 { "campaignId": "8d3f6b2a-1c4e-4f7a-b9d2-3e5a7c9f1b04" }
 ```
 
+A character coming from another campaign, or from none, loses a Horror d100 sheet's GM's Notes and every part a package marks for the GM only: they were the last campaign's GM's. Each `number` part marked for the GM only that has a `default` in the package is then stored at that default. The answer's `character` holds those parts only when you are the GM of the campaign.
+
+---
+
+### `POST /api/characters/:id/copy`
+
+Copy one of your own characters. The copy is in no campaign, and its sheet is the original's without a Horror d100 sheet's GM's Notes or any part a package marks for the GM only; each such `number` part that has a `default` in the package is stored at that default. The answer, `201` with `{ "message": "Character copied successfully", "character": … }`, is the copy as you read it: in no campaign it has no GM, so those parts are left out.
+
+---
+
+## Game System Endpoints
+
+Any signed-in user may call these two; signed out, they answer `401`.
+
+### `GET /api/game-systems`
+
+The game systems a new campaign or character may choose: the three CrazyVTT ships, then each enabled package an administrator installed, by id.
+
+**Response:**
+```json
+{
+  "systems": [
+    { "id": "FIFTH_EDITION", "builtIn": true, "name": null, "version": null, "checksum": null, "licence": null, "description": null, "tint": null },
+    { "id": "FANTASY_D20", "builtIn": true, "name": null, "version": null, "checksum": null, "licence": null, "description": null, "tint": null },
+    { "id": "HORROR_D100", "builtIn": true, "name": null, "version": null, "checksum": null, "licence": null, "description": null, "tint": null },
+    {
+      "id": "brine-and-bellows",
+      "builtIn": false,
+      "name": "Brine & Bellows",
+      "version": "1.0.0",
+      "checksum": "<64 hex characters>",
+      "licence": { "name": "AGPL-3.0", "notice": "..." },
+      "description": "...",
+      "tint": "blue"
+    }
+  ]
+}
+```
+
+A disabled package is not listed, for anyone. The list never carries a definition.
+
+### `GET /api/game-systems/:id/definition`
+
+An installed package's definition, the file its administrator imported ([GAME_SYSTEM_PACKAGES.md](GAME_SYSTEM_PACKAGES.md) describes it). It can be about 1 MB.
+
+**Response:** `{ "id", "checksum", "definition" }`, with the header `ETag: "<checksum>"`. Send the checksum you hold as `If-None-Match: "<checksum>"` and the answer is `304` with no body until an administrator updates the package.
+
+| Who asks | Enabled package | Disabled package |
+|---|---|---|
+| Someone signed out | `401` | `401` |
+| A platform administrator | `200` | `200` |
+| The owner of a character on it, or a member or the owner of a campaign on it | `200` | `200` |
+| Any other signed-in user | `200` | `404` |
+
+An id that is not installed, a system CrazyVTT ships (it has no definition) and a package the server could not load all answer `404` with "Game system not found", the same answer a disabled package gives someone with nothing on it.
+
 ---
 
 ## Map & Token Endpoints
 
 ### `GET /api/campaigns/:id/maps`
 
-List the campaign's maps. The DM gets every map. Anyone else gets only the map the campaign is currently showing, or an empty list when it is showing none: a map the DM has prepared stays theirs until they switch the table to it.
+List the campaign's maps. The GM gets every map. Anyone else gets only the map the campaign is currently showing, or an empty list when it is showing none: a map the GM has prepared stays theirs until they switch the table to it.
 
 ---
 
 ### `POST /api/campaigns/:id/maps`
 
-Create a new map (DM only).
+Create a new map (GM only).
 
 **Request:**
 ```json
@@ -910,8 +1107,10 @@ revoking it takes effect immediately.
 
 ### `GET /api/character-templates`
 
-Query parameters: `search` (name contains, case-insensitive), `gameSystem` (a
-`GameSystem` value, or `flexible` for system-agnostic templates), `mine`
+Query parameters: `search` (name contains, case-insensitive), `gameSystem`
+(`FIFTH_EDITION`, `FANTASY_D20` or `HORROR_D100`, each also by the value an
+older version used, or `flexible` for system-agnostic templates; anything
+else answers `400`), `mine`
 (`true` to return only your own), `limit` (max 100, default 50), `offset`.
 
 **Response:** `{ templates, total, limit, offset }`. Each template includes
@@ -929,13 +1128,13 @@ into a character or editing it.
 {
   "name": "Novice Fighter",
   "description": "A straightforward melee character",
-  "gameSystem": "DND_5E",
+  "gameSystem": "FIFTH_EDITION",
   "tokenImageUrl": "/api/assets/tokens/uuid",
   "data": { }
 }
 ```
 
-(`data` stands for a whole sheet here. It is checked as sent: the template's `name` is not copied into it, so a D&D 5e template's `data` needs `characterName`, `class`, `level`, `race`, `proficiencyBonus` and `stats`, and `{}` answers `400`.)
+(`data` stands for a whole sheet here. It is checked as sent: the template's `name` is not copied into it, so a 5E template's `data` needs `characterName`, `class`, `level`, `race`, `proficiencyBonus` and `stats`, and `{}` answers `400`.)
 
 - `name` is required; `gameSystem` may be null for a flexible template.
 - `data` is validated against the game system's schema exactly as a character's
@@ -944,8 +1143,8 @@ into a character or editing it.
   sheet reads them first, as they are for a character. A flexible template's
   `data` must be an object laid out as a Flexible sheet, as a Flexible
   character's must; anything else answers `400` with `validationErrors`.
-- A template is stored without the sheet's `playerName`, and a Call of
-  Cthulhu one without its `notes` (Keeper's Notes), here and on `PUT`.
+- A template is stored without the sheet's `playerName`, and a Horror d100
+  one without its `notes` (GM's Notes), here and on `PUT`.
 - **`tokenImageUrl` must reference a `GLOBAL` asset.** A template is visible to
   everyone, so a `USER`- or `CAMPAIGN`-scoped image would 403 for other readers
   and show as broken. A non-global asset returns `400` with an explanation.
@@ -959,7 +1158,12 @@ into a character or editing it.
 
 Accepts `name`, `description`, `tokenImageUrl`, `data`. An empty body returns
 `400`. `gameSystem` is fixed at creation, as it is for a character — the sheet
-data is only meaningful against the system it was built for.
+data is only meaningful against the system it was built for. A template that
+had the value of an unreleased game system before 1.7.0 now has no game system;
+its `data` is checked against the Flexible sheet layout. `gameSystem` and
+`systemChecksum` may be sent with a save as for a character, with the same
+answers: `409` `GAME_SYSTEM_CHANGED` for a sheet loaded before its system was
+removed or updated, and `400` for a system the template was never on.
 
 Send `updatedAt` exactly as `GET /api/character-templates/:id` gave it, and the
 save is refused with **409 Conflict** (`code` `TEMPLATE_CHANGED`) if the
@@ -968,6 +1172,10 @@ window. Nothing is written; load the template again and make the change on the
 new version. Of two saves sent with the same `updatedAt`, only one goes
 through. Leave `updatedAt` out and the save is made whatever changed in
 between. A successful save returns the template with its new `updatedAt`.
+
+### `DELETE /api/character-templates/:id/retired/:partId`
+
+As `DELETE /api/characters/:id/retired/:partId`, for a template: whoever may edit the template may, and every value kept for the part goes. The answer is the template with its new `updatedAt`.
 
 ### `DELETE /api/character-templates/:id`
 
@@ -986,7 +1194,7 @@ All creature endpoints are mounted under `/api/campaigns/:campaignId/creatures`.
 
 **`imageUrl` on create and update** accepts a bare asset id, stored as `/api/assets/tokens/:id`, or
 an asset's own `/api/assets/<kind>/:id` address, stored as sent. Anything else, an address on another
-site included, answers `403`, as does an asset the DM may not read unless this campaign already uses
+site included, answers `403`, as does an asset the GM may not read unless this campaign already uses
 that exact address. An existing asset that is not a token picture (type `TOKEN`) answers `400` with
 `The token image must be a token picture from the asset library.` Send `""` or `null` to clear it. Duplicating a creature stores a bare id it copies
 as the full path, and refuses with the same `400` a creature stored before this rule whose picture is
@@ -995,7 +1203,7 @@ tolerate both when reading.
 
 ### `GET /api/campaigns/:id/creatures`
 
-List creature templates available in this campaign (SRD + campaign-specific custom creatures). DM only: a template carries the DM's notes, stat block and hit points.
+List creature templates available in this campaign (SRD + campaign-specific custom creatures). GM only: a template carries the GM's notes, stat block and hit points.
 
 **Query params:**
 - `search` — Filter by name (case-insensitive partial match)
@@ -1019,13 +1227,13 @@ List creature templates available in this campaign (SRD + campaign-specific cust
 
 ### `GET /api/campaigns/:id/creatures/:creatureId`
 
-Get a single creature template. DM only.
+Get a single creature template. GM only.
 
 ---
 
 ### `POST /api/campaigns/:id/creatures`
 
-Create a new custom creature template (DM only).
+Create a new custom creature template (GM only).
 
 **Request:**
 ```json
@@ -1040,11 +1248,13 @@ Create a new custom creature template (DM only).
 }
 ```
 
+`gameSystem` is optional: `FIFTH_EDITION`, `FANTASY_D20`, `HORROR_D100`, `null`, or the id of the installed package the campaign is on, enabled or disabled. Any other value, another installed package among them, answers `400` "gameSystem: CrazyVTT does not support that game system."
+
 ---
 
 ### `PUT /api/campaigns/:id/creatures/:creatureId`
 
-Update a custom creature template (DM only). Cannot edit SRD creatures — returns `403`.
+Update a custom creature template (GM only). Cannot edit SRD creatures — returns `403`.
 
 Accepts any subset of the create fields; an empty body returns `400`.
 
@@ -1060,19 +1270,20 @@ every write — see [Stat block validation](#stat-block-validation).
 |---|---|---|
 | `ac` | number | Required. 0–99 |
 | `speed` | string | Required |
-| `abilities` | object | Required. `str`/`dex`/`con`/`int`/`wis`/`cha`, each 0–30. Ability **scores** (D&D 5e's model) |
+| `abilities` | object | Required. `str`/`dex`/`con`/`int`/`wis`/`cha`, each 0–30, or 0–999 when `gameSystem` is `HORROR_D100`. Ability **scores** (5E's model; a Horror d100 creature keeps its characteristics here) |
 | `hpMax`, `hitDice` | number, string | Optional |
-| `attributeModifiers` | object | Optional. Same six keys, each −10 to +20. Ability **modifiers**, for systems that print modifiers instead of scores (Pathfinder 2e) |
-| `challengeRating` | string | Optional, at most 10 characters; the server checks only the length. D&D 5e's are `"0"`, `"1/8"`, `"1/4"`, `"1/2"` and `"1"` to `"30"`, and there this determines the proficiency bonus |
+| `attributeModifiers` | object | Optional. Same six keys, each −10 to +20. Ability **modifiers**, for systems that print modifiers instead of scores (Fantasy d20) |
+| `challengeRating` | string | Optional, at most 10 characters; the server checks only the length. 5E's are `"0"`, `"1/8"`, `"1/4"`, `"1/2"` and `"1"` to `"30"`, and there this determines the proficiency bonus |
 | `level` | number | Optional, −1 to 30. Creature level, for systems that rate by level rather than CR |
 | `savingThrows` | object | Optional. Keys to **final totals**, each −50 to +50 |
-| `skills` | object | Optional. Same shape as `savingThrows` |
+| `skills` | object | Optional. Same shape as `savingThrows`, but up to 999 when `gameSystem` is `HORROR_D100` (its skills are percentages) |
 | `proficiencies` | object | Optional. Why each total is what it is — see below |
-| `gameSystem` | string | Optional |
+| `gameSystem` | string | Optional. The system the stat block was written for; it sets the bounds on `abilities` and `skills` |
+| `values` | object | Optional. A creature of an installed game system package: its parts by the ids of the package's `creatures` block. Taken only when `gameSystem` names a package the server holds that has the block, each value held to its part and anything else dropped; on any other stat block it answers `400` |
 
 `savingThrows` and `skills` keys are **not enumerated**, because the stat block is
-shared across systems: D&D 5e uses the six ability keys (`str`…`cha`), Pathfinder
-2e uses `fortitude`/`reflex`/`will`, and skills may be canonical camelCase
+shared across systems: 5E uses the six ability keys (`str`…`cha`), Fantasy
+d20 uses `fortitude`/`reflex`/`will`, and skills may be canonical camelCase
 (`sleightOfHand`) or a custom name. Which keys are *offered* is a client concern.
 
 **`proficiencies`** — all optional:
@@ -1099,13 +1310,15 @@ metadata means the stored totals are taken as given.
 
 ### Stat block validation
 
-Enforced on every creature, token-template and campaign-import write:
+Enforced on every creature, token, token-template and campaign-import write:
 
 - Save and skill bonuses: integers, −50 to +50, at most 60 entries per record.
   The range is a cross-system backstop against absurd data, not a rules check —
-  Pathfinder 2e modifiers legitimately exceed +30 at high level, so a bound
-  fitted to D&D 5e would reject real creatures.
+  Fantasy d20 modifiers legitimately exceed +30 at high level, so a bound
+  fitted to 5E would reject real creatures.
 - Ability scores: integers 0–30. Attribute modifiers: −10 to +20.
+- A stat block whose own `gameSystem` is `HORROR_D100` takes scores
+  from 0 to 999 and skills from −50 to 999; its saves keep −50 to +50.
 - Up to 20 unknown top-level keys are preserved, so older stat blocks survive a
   round trip; more than 20 answers `400`.
 - The whole stat block, as stored, may be at most 64 KB (65,536 characters of
@@ -1124,13 +1337,15 @@ in its `warnings` and `skipped`.
 
 ### `DELETE /api/campaigns/:id/creatures/:creatureId`
 
-Delete a custom creature template (DM only). Cannot delete SRD creatures — returns `403`.
+Delete a custom creature template (GM only). Cannot delete SRD creatures — returns `403`.
 
 ---
 
 ### `POST /api/campaigns/:id/creatures/:creatureId/duplicate`
 
-Duplicate a creature of this campaign, or an SRD creature, as a new custom creature in this campaign (DM only); a creature of another campaign answers `404`. The duplicate gets `source: 'custom'` and ` (Custom)` appended to the name.
+Duplicate a creature of this campaign, or an SRD creature, as a new custom creature in this campaign (GM only); a creature of another campaign answers `404`. The duplicate gets `source: 'custom'` and ` (Custom)` appended to the name. Its stat block is checked as one sent to the create route: the duplicate holds what that check keeps, and one the check refuses, such as one stored before a check existed, is copied as it is stored, without `values`.
+
+A creature that had the value of an unreleased game system before 1.7.0 now has no game system and is copied like any other.
 
 **Response:** `201` with the new creature template.
 
@@ -1138,7 +1353,7 @@ Duplicate a creature of this campaign, or an SRD creature, as a new custom creat
 
 ### `GET /api/campaigns/:id/creatures/favorites/list`
 
-List the current user's favorited creatures in this campaign. DM only, like the library it points into.
+List the current user's favorited creatures in this campaign. GM only, like the library it points into.
 
 **Response:**
 ```json
@@ -1152,7 +1367,7 @@ List the current user's favorited creatures in this campaign. DM only, like the 
 
 ### `POST /api/campaigns/:id/creatures/:creatureId/favorite`
 
-Toggle favorite for the current user in this campaign (DM only). If already favorited, removes the favorite; otherwise, adds it.
+Toggle favorite for the current user in this campaign (GM only). If already favorited, removes the favorite; otherwise, adds it.
 
 **Response:**
 ```json
@@ -1181,7 +1396,7 @@ Check whether SRD creatures have been seeded, and whether you may run the import
 
 ### `POST /api/campaigns/:id/creatures/seed`
 
-Seed SRD creatures from Open5e. Administrators only: anyone else, a campaign's DM included, gets `403` with "Only an administrator can import the SRD creatures, because every campaign on this server shares them. Ask an administrator to import them." The campaign in the address plays no part, and the creatures appear in every campaign's library. Safe to call multiple times; existing SRD creatures are not duplicated. Returns `409` if seeding is already in progress, and `502`, having written nothing, when Open5e cannot be read, does not answer a page within 15 seconds, or answers something the import will not follow; the `message` says which. A creature whose stat block the Creature Library would refuse is left out and counted in `rejected`.
+Seed SRD creatures from Open5e. Administrators only: anyone else, a campaign's GM included, gets `403` with "Only an administrator can import the SRD creatures, because every campaign on this server shares them. Ask an administrator to import them." The campaign in the address plays no part, and the creatures appear in every campaign's library. Safe to call multiple times; existing SRD creatures are not duplicated. Returns `409` if seeding is already in progress, and `502`, having written nothing, when Open5e cannot be read, does not answer a page within 15 seconds, or answers something the import will not follow; the `message` says which. A creature whose stat block the Creature Library would refuse is left out and counted in `rejected`.
 
 SRD creatures stored before hit points were tracked are updated in place with `hpMax` and `hitDice`; only those missing keys are added, and custom creatures are never modified.
 
@@ -1204,7 +1419,7 @@ SRD creatures stored before hit points were tracked are updated in place with `h
 
 ### `GET /api/assets`
 
-List assets accessible to the authenticated user (Global + their own User scope + Campaign scope for their campaigns). In a campaign where you are a player or a spectator, its map pictures are left out except those you uploaded, those embedded in a plain text or Markdown handout the campaign's DM wrote or uploaded and shared with the campaign, and those the current map of a table you sit at shows you: this campaign's, or another of your campaigns' while the picture's uploader is a member of it too. The same pictures answer `404` when read.
+List assets accessible to the authenticated user (Global + their own User scope + Campaign scope for their campaigns). In a campaign where you are a player or a spectator, its map pictures are left out except those you uploaded, those embedded in a plain text or Markdown handout the campaign's GM wrote or uploaded and shared with the campaign, and those the current map of a table you sit at shows you: this campaign's, or another of your campaigns' while the picture's uploader is a member of it too. The same pictures answer `404` when read.
 
 **Query params:**
 - `type` — filter by `MAP`, `TOKEN`, `AUDIO`, `AVATAR`, `DOCUMENT`. With no `type`, documents are left out: they have their own page in the app, and a rulebook does not belong among map thumbnails
@@ -1244,7 +1459,7 @@ controls only then.
       "description": null,
       "tags": [],
       "createdAt": "2025-02-01T10:00:00.000Z",
-      "uploadedBy": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Merric Thorngage" },
+      "uploadedBy": { "id": "5f0c2a8e-3b1d-4c7a-9e2f-6a4b8d1c0e93", "displayName": "Ada Example" },
       "campaign": null,
       "canChange": true
     }
@@ -1288,7 +1503,7 @@ Read access is the shared `canReadAsset` rule: `GLOBAL` for anyone signed in,
 `CAMPAIGN` for that campaign's members, `USER` for its uploader, **plus anyone
 in a campaign that is currently playing this track** as its atmosphere, while
 its uploader is a member of that campaign too. That
-last clause is what lets a DM play a track from their personal library, since
+last clause is what lets a GM play a track from their personal library, since
 the sound is fetched by each player's browser rather than relayed by the server.
 It covers that one track and lasts only while it is set. Anyone else gets `404`,
 not `403`.
@@ -1353,7 +1568,7 @@ Write a text or Markdown document without uploading a file.
 - `description` *(optional)*
 
 Scope is decided by the same rule as an upload: `GLOBAL` needs a platform
-admin or `globalAssetManager`, `CAMPAIGN` needs that campaign's DM. The result
+admin or `globalAssetManager`, `CAMPAIGN` needs that campaign's GM. The result
 is an ordinary asset of type `DOCUMENT`, and it counts against the upload
 rate limit, since it creates a file on disk exactly as an upload does.
 
@@ -1363,7 +1578,7 @@ rate limit, since it creates a file on disk exactly as an upload does.
 
 Replace the text of a `.txt` or `.md` document. **Whoever may delete it**:
 for a campaign's own document, its uploader while still a member, the
-campaign's DM, or a platform admin; for a global document, a platform admin or
+campaign's GM, or a platform admin; for a global document, a platform admin or
 its uploader while they still manage global assets; for a personal document,
 its uploader or a platform admin. Anyone else gets `404`. A PDF answers `400`: only text and
 Markdown can be edited in place. Takes `{ content }` under the same limits as
@@ -1377,7 +1592,7 @@ live refresh.
 Write a new picture over a picture drawn in CrazyVTT, as **Save** in Mapmaker
 does: a campaign map picture tagged `cozyvtt-drawn-map`. The asset keeps its
 id, so every address naming it shows the new picture; no earlier version is
-kept. **Only the DM of the asset's campaign**, a platform admin included in
+kept. **Only the GM of the asset's campaign**, a platform admin included in
 the refusal (`403`). An asset the caller may not read answers `404`; any other
 picture answers `400` with `Only a picture drawn in CrazyVTT can be saved over.
 Upload a new picture instead.` The multipart body carries one `file`, checked
@@ -1400,7 +1615,7 @@ Who may delete depends on the asset's scope:
 |---|---|
 | `GLOBAL` | A platform admin, or the uploader if they hold `globalAssetManager`. The permission covers your own global uploads — it does not let you remove another manager's |
 | `USER` | The owner, or a platform admin |
-| `CAMPAIGN` | Its DM, a platform admin, or the uploader while still a member of that campaign and while nothing but their own characters, the tokens they control and the documents they wrote uses it (otherwise 403, "Others in the campaign use this asset, so only the campaign's DM can delete it", or "A character template uses this asset, so only the campaign's DM can delete it" when a character template, which everyone on the instance is offered, is the only other use) |
+| `CAMPAIGN` | Its GM, a platform admin, or the uploader while still a member of that campaign and while nothing but their own characters, the tokens they control and the documents they wrote uses it (otherwise 403, "Others in the campaign use this asset, so only the campaign's GM can delete it", or "A character template uses this asset, so only the campaign's GM can delete it" when a character template, which everyone on the instance is offered, is the only other use) |
 
 `globalAssetManager` is read from the database on each request rather than the
 session, so revoking it takes effect immediately.
@@ -1413,7 +1628,7 @@ can read the asset now, the route
 answers `409` with `code: "ASSET_IN_USE"` and a `usage` list, and deletes
 nothing. Send `?force=true` to delete it anyway. Names in the list are limited to
 what the caller may see: an admin sees everything, anyone else sees only the
-campaigns they are the DM of, their own characters and shared character
+campaigns they are the GM of, their own characters and shared character
 templates, and documents of their own, global ones and those of campaigns they
 run, and the rest is counted without names.
 
@@ -1435,6 +1650,8 @@ Accept a campaign invitation and optionally assign characters.
 ```json
 { "characterIds": ["c4a1e8f2-7b3d-4e9a-8c6f-1d2b5a7e9f30", "e9b2d4f6-0a1c-4b3e-9d5f-7a8c2e4b6d18"] }
 ```
+
+Each character brought in loses a Horror d100 sheet's GM's Notes and every part a package marks for the GM only, and each such `number` part that has a `default` in the package is stored at that default, as `POST /api/characters/:id/assign` does.
 
 ---
 
@@ -1536,8 +1753,8 @@ and `bio`; an admin may change anyone's, and only an admin may set
 `platformRole`, `globalAssetManager` and `templateEditor` (403 otherwise).
 Changing `platformRole` signs the user out everywhere, because the role is
 carried in the session; it is written to the admins' activity log, and a user
-made an admin has 7 days to set up two-factor authentication. Setting it to `USER` for the instance's only admin is
-refused with `409`. There is no approval field to set here.
+made an admin has 7 days to set up two-factor authentication. Setting it to `USER` for the instance's only approved admin is
+refused with `409` (an admin waiting for approval does not count). There is no approval field to set here.
 
 `displayName` is cleaned as registration cleans it (invisible characters, angle
 brackets and surrounding spaces removed, Unicode NFC) and must then be 1 to 50
@@ -1551,10 +1768,27 @@ avatar pictures, keeping any that a map, token or anything else still uses.
 
 Changing **your own** `email` needs `currentPassword` in the same request (`400`
 without it, `401` when it is wrong); an admin changing someone else's does not.
+An account with no password confirms at the provider instead (see [Confirming
+with the provider](#confirming-with-the-provider)). While the OpenID Connect
+provider is set up with **Link existing accounts by email** on, only an admin
+can change an address: anyone else changing their own gets `403` "Your email
+address identifies you to the sign-in provider. Ask an administrator to change
+it.", before the limit below counts it. The signed-in user's
+`emailChangeAllowed` says beforehand whether this applies (see
+[`GET /api/auth/me`](#get-apiauthme)).
 A wrong one counts against 10 wrong passwords per 15 minutes for the account,
 shared with `POST /api/auth/change-password` and `DELETE /api/auth/account`,
 then `429` "Too many wrong passwords, please try again later". An address
 another account has is refused with `400` "Email already in use".
+Changing your own address is also limited to 5 attempts an hour for the
+account, from every sign-in. A request counts once its display name and
+avatar pass their checks and its `email` is a valid address other than yours
+in any letter case: with the right password, a wrong one or none, and whether
+or not the address is taken. The next is refused with `429` "You have tried to change your email
+address 5 times in the last hour, the most this server allows. Please try
+again later." and `Retry-After`, before the password is checked; the refusal
+is not counted. Other profile changes do not count, and an admin changing
+someone else's address is not limited.
 When the address changes, any unused password-reset or invitation link for the
 account stops working, and the old address is emailed a notice if the instance
 has SMTP configured.
@@ -1583,14 +1817,14 @@ change their own password with `POST /api/auth/change-password`, which asks for 
 
 ### `DELETE /api/users/:id` *(Admin only)*
 
-Delete a user account. Their memberships, characters, notes and dice macros go with it, and so do their avatar and the personal uploads nothing names and no campaign shares (removed just after the answer is sent); their chat messages, dice rolls, drawings on maps, other uploads, published character templates, token templates and creatures stay with no owner, and whispers sent to them stay with their senders. A personal upload that only one campaign uses or shares, a campaign they were in, becomes that campaign's. A campaign they own passes to its sitting DM.
+Delete a user account. Their memberships, characters, notes and dice macros go with it, and so do their avatar and the personal uploads nothing names and no campaign shares (removed just after the answer is sent); their chat messages, dice rolls, drawings on maps, other uploads, published character templates, token templates and creatures stay with no owner, and whispers sent to them stay with their senders. A personal upload that only one campaign uses or shares, a campaign they were in, becomes that campaign's. A campaign they own passes to its sitting GM.
 
-**409** while they sit in the DM seat of any campaign, whether or not they own it, or own a campaign whose DM seat is empty. The body lists each such campaign and its other members, so the admin can hand the DM seat over (`PUT /api/campaigns/:id/dm`, which an admin may call for any campaign) or delete the campaign, then try again. The instance's only admin is refused with `409` too, with no list:
+**409** while they sit in the GM seat of any campaign, whether or not they own it, or own a campaign whose GM seat is empty. The body lists each such campaign and its other members, so the admin can hand the GM seat over (`PUT /api/campaigns/:id/gm`, which an admin may call for any campaign) or delete the campaign, then try again. The instance's only approved admin is refused with `409` too, with no list:
 
 ```json
 {
   "error": "Conflict",
-  "message": "This user runs \"Friday Game\". Hand each one's DM seat to another member, or delete it, then delete the user.",
+  "message": "This user runs \"Friday Game\". Hand each one's GM seat to another member, or delete it, then delete the user.",
   "campaigns": [
     { "id": "…", "name": "Friday Game", "members": [{ "userId": "…", "displayName": "Bob", "role": "PLAYER" }] }
   ]
@@ -1660,7 +1894,9 @@ Get platform statistics (user count, active campaigns, storage usage, etc.).
 Whether the database answers and the live-connection server is running, for the
 **Status** card on the Admin Panel's **Dashboard** tab: `{ status, services: { api, database, websocket }, connections }`,
 with `status` `healthy` only when every part is `ok`. Always `200`; the public
-`GET /health` is the one for uptime monitors.
+`GET /health` is the one for uptime monitors. The Status card no longer shows
+`services.websocket` as its **WS** part, which is `ok` whenever the backend
+runs: the browser checks live connections itself.
 
 ---
 
@@ -1718,11 +1954,69 @@ it was is written to the backup list first, and the response names it as `safety
 
 One restore runs at a time: a second sent while the first takes its upload or writes that
 backup answers `409`. A refused file answers `400` (not named `.zip`, not a ZIP archive,
-more than 100,000 entries, not a complete CrazyVTT backup, a backup of a schema other than
+more than 100,000 entries, a file name it cannot write, not a complete CrazyVTT backup, a backup of a schema other than
 the one `DATABASE_URL` names, or an upload that could not be read, such as one cut off) or `413` (over 4 GB, or
 unpacking to more than 10 GiB), with the reason. While the database is being replaced,
 live connections are closed and every other API request, a second restore included,
 answers `503` with `Retry-After: 60` until the restore ends.
+
+---
+
+### Game system packages *(Admin only)*
+
+A game system package is one JSON file that describes a game system ([GAME_SYSTEM_PACKAGES.md](GAME_SYSTEM_PACKAGES.md)). These routes manage the packages an instance holds. Each change holds as soon as its route answers, with no restart: an imported package can be chosen for a new campaign or character at once, and [the two game system routes](#game-system-endpoints) list it and send its definition.
+
+| Route | What it does |
+|---|---|
+| `GET /api/admin/game-systems` | Lists every game system: the three CrazyVTT ships, then each imported package |
+| `POST /api/admin/game-systems/preview` | Reads a package file and stores nothing |
+| `POST /api/campaigns/import/game-system` | Takes a campaign archive (up to 500 MB, under the campaign import's address) and answers `{ "packageFile": "<text>" }`, the package file it carries, to preview and import as above. Stores nothing |
+| `POST /api/admin/game-systems` | Imports a package |
+| `PUT /api/admin/game-systems/:id` | Replaces an installed package with a new file of the same id |
+| `GET /api/admin/game-systems/:id/restore` | What restoring the version the last update replaced would change, answered as a preview is. Stores nothing |
+| `POST /api/admin/game-systems/:id/restore` | Puts that version back, as an update to it |
+| `PATCH /api/admin/game-systems/:id` | Body `{ "enabled": true }` or `{ "enabled": false }`. A disabled package is no longer offered for new campaigns and characters; everything already on it keeps working |
+| `GET /api/admin/game-systems/:id/removal` | What is on a package and what removing it would convert, as counts. Stores nothing |
+| `DELETE /api/admin/game-systems/:id` | Removes a package; one something is on only with `{ "confirmId": "<its id>" }`, converting what is on it |
+
+**The file.** Preview, import and update take `multipart/form-data` with the package in a part named `file`, at most 1 MB. The server reads it in memory and never writes it to disk. A file it refuses is answered with up to 50 `issues`, each a `path` (where in the file) and a `reason` (a sentence): as `400` on import and update, and as `200` with `"ok": false` on preview. One file per administrator is read at a time; another sent meanwhile answers `429`.
+
+**A row.** The list, and the `system` of an import, update, restore or `PATCH`, look like this. A package's definition is never sent.
+
+```json
+{
+  "id": "brine-and-bellows",
+  "builtIn": false,
+  "enabled": true,
+  "name": "Brine & Bellows",
+  "version": "1.0.0",
+  "authors": ["The CrazyVTT project"],
+  "licenceName": "AGPL-3.0",
+  "description": "A small game of harbour smiths who mend ships between storms.",
+  "checksum": "9f2c…",
+  "importedBy": { "id": "…", "displayName": "Admin" },
+  "importedAt": "2026-11-13T10:00:00.000Z",
+  "updatedAt": "2026-11-13T10:00:00.000Z",
+  "counts": { "campaigns": 0, "characters": 0, "characterTemplates": 0, "creatures": 0 },
+  "previousVersion": null
+}
+```
+
+A system CrazyVTT ships has `builtIn: true` and no name, version or checksum. It cannot be updated, disabled or removed: each answers `409` "This game system is part of CrazyVTT and cannot be changed or removed."
+
+**Import.** `201` with the row. `409` when a package of that id is installed ("A game system with this id is already installed. Update it instead.").
+
+**Update.** The file's id must be the one in the address (`400` otherwise; `404` when nothing of that id is installed). The update brings every character and character template on the system to the new version in its transaction: a value the new version has no place for moves into the sheet's `retired` record (`data.retired`, read-only, which [the discard route](#delete-apicharactersidretiredpartid) empties) and its field is left empty. The answer carries `changes`: the parts of the sheet `added`, `removed`, `changed` (stored differently: another type, narrower number bounds, choices, columns or fixed rows taken away, and the like) and `widened` (taking more: wider number bounds, choices, stored columns or fixed rows added, and the like, where a value `retired` keeps comes back if it fits), and `retiredValues`, how many characters and templates had values moved and brought back. A part only the GM read that the new version opens starts empty, each character's value of it moved to `retired` as the GM's. Every creature template, token template and token whose stat block is labelled with the system keeps the `values` the new version takes and has the rest written into its notes, counted in `creatureValues`. It is refused with `409`, with the same report and nothing changed, only when a sheet's `retired` record would pass 1 MB. The definition an update replaces is kept, and `previousVersion` names it. The OpenAPI document lists every kind of change and answer.
+
+**Restore.** `POST .../restore` takes no body and installs the kept definition through the same steps, rules and answers as an update, with "Game system restored"; the definition it replaces becomes the kept one, so a second restore goes forward again. `409` when the package was never updated, or its kept definition cannot be read.
+
+**Preview.** `200` with `"ok": true` and a `summary`: the row's descriptive fields, the package's `startingSheets`, and `installed`, which is `null` unless a package of that id is installed. Then it gives the installed `version` and `checksum`, the `changes` and `retiredValues` an update would give, and `updateRefused` with its `refusal`.
+
+**Remove.** A package nothing is on: `204`. Otherwise `409` with `counts` and nothing removed, unless the body is `{ "confirmId": "<the package's id>" }`: then its characters and templates become Flexible sheets, the GM-only parts of a character in a campaign become a personal note of its GM, its campaigns and creatures are left with no game system, all in one transaction, and the answer is `200` with `counts`. `GET .../removal` gives the same `counts` first, with `inUse` and `unreadable`. A sheet holding more than a Flexible sheet can keeps what fits, and the rest goes to another note of the campaign's GM, or onto further Flexible sheets of the same owner for a character in no campaign or a template; no sheet holds a removal back. A removal refused for an installed package that cannot be read answers `409`, and so does one that runs out of time; nothing changes in either case.
+
+An update, a restore, an enable or disable and a removal wait up to 3 seconds for anything still being saved that names the system, such as a campaign import in progress. If it has not finished they answer `409` "Something on this game system is being saved right now. Nothing was changed. Try again in a moment." An enable or a disable the database does not finish in 33 seconds, and a removal without `confirmId` not finished in 40, are answered the same way. An update or a restore not finished in 40 seconds answers `409` with a message of its own, and so does a removal with `confirmId`. Each statement of these waits at most 5 seconds for a row or a map something else holds; one that waits longer ends the change as something being saved does (`409` "Something on this game system is being saved right now. Nothing was changed. Try again in a moment."). Nothing is changed in any of these.
+
+Every import, update, restore, enable, disable and removal is written to the activity log with the administrator, the package's id, its version and its checksum.
 
 ---
 
@@ -1749,7 +2043,7 @@ Public. Returns the upload limits the server enforces, derived from the `MAX_<TY
 
 Sizes are in bytes. `maxUploadBytes` is the largest configured limit — the cap applied while parsing an upload, before the asset type is known. See [Upload Size Limits](DEPLOYMENT.md#upload-size-limits) for the environment variables and the matching reverse-proxy setting.
 
-`smtp.configured` is a bare boolean and deliberately nothing more — the host, port, username and TLS mode stay on the admin-only `GET /api/admin/config`. It exists so the campaign invite dialog can disable its "also email them" option on an instance with no mail server, which a campaign DM could not otherwise discover, since a DM is not necessarily a platform admin.
+`smtp.configured` is a bare boolean and deliberately nothing more — the host, port, username and TLS mode stay on the admin-only `GET /api/admin/config`. It exists so the campaign invite dialog can disable its "also email them" option on an instance with no mail server, which a campaign GM could not otherwise discover, since a GM is not necessarily a platform admin.
 
 ---
 
@@ -1774,8 +2068,8 @@ Run the wizard: create the first administrator, apply the instance settings and 
 
 ### `POST /api/rulebooks/upload`
 Upload a PDF rulebook for automated indexing, section chunking, and spell/item extraction.
-- **Access:** Platform Admin or Campaign DM
-- **Payload:** `multipart/form-data` with `file`, `title`, `system` (`DND_5E`, `PF_2E`, `COC_7E`, etc.)
+- **Access:** Platform Admin or Campaign GM
+- **Payload:** `multipart/form-data` with `file`, `title`, `system` (for example `5.5e` or `5e`)
 - **Response:** `202 Accepted` with `{ rulebookId, status: "PROCESSING" }`
 
 ### `GET /api/rulebooks`
@@ -1799,19 +2093,19 @@ List all shops configured for a campaign.
 
 ### `POST /api/campaigns/:campaignId/shops`
 Create a new shop in the campaign.
-- **Access:** Campaign DM
+- **Access:** Campaign GM
 - **Payload:** `{ name, description, type, buyModifier, sellModifier, currency, restockRule }`
 - **Response:** `201 Created`
 
 ### `POST /api/campaigns/:campaignId/shops/:shopId/buy`
 Execute a player purchase from shop inventory.
-- **Access:** Character Owner or Campaign DM
+- **Access:** Character Owner or Campaign GM
 - **Payload:** `{ items: [{ itemId, quantity }] }`
 - **Response:** `200 OK` with `{ success: true, transaction }`
 
 ### `POST /api/campaigns/:campaignId/shops/:shopId/sell`
 Sell items from player inventory to the shop.
-- **Access:** Character Owner or Campaign DM
+- **Access:** Character Owner or Campaign GM
 - **Payload:** `{ items: [{ itemId, quantity }] }`
 - **Response:** `200 OK` with `{ success: true, transaction }`
 
@@ -1825,11 +2119,11 @@ Get inventory items for a character in the campaign.
 
 ### `POST /api/campaigns/:campaignId/characters/:characterId/currency/add`
 Add currency denominations (cp, sp, ep, gp, pp) to character wallet/containers.
-- **Access:** Character Owner or Campaign DM
+- **Access:** Character Owner or Campaign GM
 
 ### `POST /api/campaigns/:campaignId/characters/:characterId/currency/remove`
 Remove the specified currency denominations from a character's containers.
-- **Access:** Character Owner or Campaign DM
+- **Access:** Character Owner or Campaign GM
 
 ---
 
@@ -1843,7 +2137,7 @@ listens for or emits.
 
 ### Key Phase 9–12 Real-Time Event Handlers
 - **Spell AoE (Phase 10):** `spell:cast`, `spell:resolve`, `spell:review`
-- **Universal DM Override (Phase 11):** `override:issue`, `override:revert`, `override:history`
+- **Universal GM Override (Phase 11):** `override:issue`, `override:revert`, `override:history`
 - **Dual-Mode Dice (Phase 12):** `dice.roll.v2`, `dice.setMode`, `dice.audit`, `dice.reshuffleDeck`
 - **Collaborative Character (Phase 2):** `character:draft:join`, `character:draft:patch`, `character:draft:lock`
 - **Real-Time Actions (Phase 4):** `action:preview`, `action:execute`, `action:reaction`
@@ -1864,7 +2158,7 @@ Not all of them. The invitation routes (`/api/invitations/...`) send `message`
 alone, except the `400` `Validation Error` for a malformed `characterIds` on
 accept and the shared `401`, and the character check (`GET /api/characters/:id/validate`) answers with
 `isValid` and a list of `errors`. Some errors add a `code` for a program to act on, such as
-`PASSWORD_CHANGE_REQUIRED`, `MFA_ENROLMENT_REQUIRED` and `SIGN_IN_EXPIRED`. Read the status code first, then `code` if there is
+`PASSWORD_CHANGE_REQUIRED`, `MFA_ENROLMENT_REQUIRED`, `SIGN_IN_EXPIRED` and `CONFIRM_WITH_PROVIDER`. Read the status code first, then `code` if there is
 one, then `message`.
 
 ### Common HTTP Status Codes
@@ -1905,7 +2199,10 @@ when it sees it.
 
 ### Two-factor authentication required for administrators
 
-An administrator account must use two-factor authentication. One without it has 7 days to set it
+An administrator account must use two-factor authentication, unless only the OpenID Connect provider
+can sign it in and **Leave two-factor authentication to the provider** is on: one connected to the
+provider with no password, or any connected administrator while **Password sign-in** is off. Its
+second factor is then the provider's. Any other administrator without it has 7 days to set it
 up, given as `adminMfaDeadline` on the `user` that `GET /api/auth/me` and the sign-in replies return
 (`null` for everyone else). The 7 days run from the latest of when the rule started on the instance,
 the account's creation, its promotion to admin, an administrator's **Reset MFA** on it, and an invitation link
@@ -1933,16 +2230,16 @@ authentication is set up on the account, and then has to send a code at every si
 
 ## Phase Feature APIs
 
-All endpoints below are under `/api/campaigns` and require an authenticated campaign membership unless marked DM-only. The server applies the existing `campaignMember`/`campaignDM` gates before business logic.
+All endpoints below are under `/api/campaigns` and require an authenticated campaign membership unless marked GM-only. The server applies the existing `campaignMember`/`campaignDM` gates before business logic.
 
 | Area | Endpoint | Access |
 |------|----------|--------|
-| Rulebooks | `POST /:campaignId/rulebooks`, `POST /:rulebookId/process`, `POST /:rulebookId/activate` | DM |
-| Shops | `GET/POST /:campaignId/shops`, `PUT/DELETE /:shopId`, `POST /:shopId/items` | DM for writes |
-| Shop transactions | `POST /:shopId/buy`, `POST /:shopId/sell`, `POST /:shopId/restock` | Member / DM |
+| Rulebooks | `POST /:campaignId/rulebooks`, `POST /:rulebookId/process`, `POST /:rulebookId/activate` | GM |
+| Shops | `GET/POST /:campaignId/shops`, `PUT/DELETE /:shopId`, `POST /:shopId/items` | GM for writes |
+| Shop transactions | `POST /:shopId/buy`, `POST /:shopId/sell`, `POST /:shopId/restock` | Member / GM |
 | Inventory | `GET/POST/PATCH /:campaignId/characters/:characterId/inventory`, containers, currency, and attunement subroutes | Member |
-| Loot | `POST /:campaignId/loot`, assign/confirm/suggest/complete/cancel subroutes | Member / DM |
-| Map layers and tiles | `/maps/:mapId/layers` and `/tiles` | DM for mutations |
+| Loot | `POST /:campaignId/loot`, assign/confirm/suggest/complete/cancel subroutes | Member / GM |
+| Map layers and tiles | `/maps/:mapId/layers` and `/tiles` | GM for mutations |
 
 Live-only phase flows use the authenticated campaign WebSocket room: `character:draft:*`, `movement:*`, `spell:cast`, `spell:resolve`, `override:*`, `action:*`, and `layer:*`.
 
@@ -1954,12 +2251,13 @@ Shop buy/sell mutations are limited to 30 requests per minute per client. Rulebo
 | Login, per account (from every address) | 10 wrong passwords | 1 hour | Wrong passwords only; each lock is noted in the admins' activity log |
 | Two-factor code at sign-in | 5 wrong codes per address, and 5 per account | 15 minutes | Wrong codes and backup codes only |
 | Checking the code when turning two-factor on | 5 failures | 15 minutes | Every answer that is not a success |
-| Change password, delete account, change own email (per account) | 10 wrong passwords | 15 minutes | Wrong current passwords only |
+| Change password, delete account, change own email, make or change an API key, connect the sign-in provider, save the sign-in settings (per account) | 10 wrong passwords | 15 minutes | Wrong current passwords only |
+| Change own email (per account) | 5 attempts | 1 hour | Every attempt to change your own address, whatever its answer; a refusal is not counted |
 | Register | 10 requests | 1 hour | Every request |
 | Forgot password | 5 requests | 15 minutes | Every request |
 | File upload, a new typed document, Universal VTT map import (per user) | 30 requests | 1 minute | Every request |
 | Campaign import, import preview, campaign export | 20 of each, per user | 1 hour | Every request but one refused for overlapping another; also one of the three at a time per user |
-| Invitation emails (per DM) | 20 invitations that ask for an email | 1 hour | Invitations created with `sendEmail: true` on an instance with SMTP, whether or not the email goes out; a refused invitation is not counted |
+| Invitation emails (per GM) | 20 invitations that ask for an email | 1 hour | Invitations created with `sendEmail: true` on an instance with SMTP, whether or not the email goes out; a refused invitation is not counted |
 | All the notes of a campaign you have left (per user) | 60 requests | 1 hour | Every request |
 | General API | 300 requests | 1 minute | Every request |
 | Dice rolls (WebSocket) | 50 rolls, and 200 | 1 second, and 1 minute | Every roll |
@@ -1982,7 +2280,7 @@ too counts only wrong codes. Where every request counts, the success
 is the thing being limited: sending a password-reset email, or creating an
 account.
 
-On top of the chat limit, a DM can switch on a cooldown of between 1 and 300
+On top of the chat limit, a GM can switch on a cooldown of between 1 and 300
 seconds between messages for their campaign; it is **off by default**. The
 WebSocket limits are counted per user, across every connection they have open,
 and are set well above what a busy table sends. The other live table events have

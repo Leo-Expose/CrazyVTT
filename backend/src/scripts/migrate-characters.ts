@@ -18,8 +18,11 @@
 
 // Loads backend/.env, which the database client does not read itself.
 import 'dotenv/config';
-import { PrismaClient, GameSystem, type Prisma } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { createPrismaClient } from '../config/prismaClient';
+import type { GameSystem } from '../game-systems';
+import { builtInEntries, systemEntry } from '../game-systems/registry';
+import { toJson } from '../utils/prisma-json';
 
 interface MigrationReport {
   totalCharacters: number;
@@ -43,19 +46,11 @@ interface MigrationReport {
 }
 
 /**
- * Infer game system from character data structure
+ * Guess a game system from the shape of a sheet stored with none. Each
+ * system's registry entry says how far the sheet looks like one of its own.
+ * A signature comes before a looser likeness, whichever system has it; of
+ * two systems as sure as each other, the one listed first is the guess.
  */
-/**
- * A JSON object probed only for the *presence* of nested keys.
- *
- * `inferGameSystem` sniffs the shape of a sheet written before game systems
- * were recorded, and never reads a leaf's value -- so it is the nesting that
- * needs describing, not the leaf types.
- */
-interface ShapeProbe {
-  [key: string]: ShapeProbe | undefined;
-}
-
 function inferGameSystem(rawData: unknown): {
   system: GameSystem | null;
   confidence: 'high' | 'medium' | 'low';
@@ -64,75 +59,14 @@ function inferGameSystem(rawData: unknown): {
   if (!rawData || typeof rawData !== 'object') {
     return { system: null, confidence: 'low', reason: 'Invalid or empty data' };
   }
-  const data = rawData as ShapeProbe;
 
-  // D&D 5e Detection
-  // Look for: stats.strength.score, stats.dexterity, proficiencyBonus
-  if (data.stats?.strength?.score !== undefined &&
-      data.stats?.dexterity?.score !== undefined &&
-      data.proficiencyBonus !== undefined) {
-    return {
-      system: GameSystem.DND_5E,
-      confidence: 'high',
-      reason: 'Has stats.strength.score, stats.dexterity, and proficiencyBonus (D&D 5e signature)'
-    };
-  }
+  const likenesses = builtInEntries().flatMap((entry) => {
+    const likeness = entry.looksLike(rawData);
+    return likeness ? [{ system: entry.id, ...likeness }] : [];
+  });
+  const guess = likenesses.find((likeness) => likeness.confidence === 'high') ?? likenesses[0];
+  if (guess) return guess;
 
-  // Pathfinder 2e Detection
-  // Look for: attributes.strength.score + skills with proficiencyRank
-  if (data.attributes?.strength?.score !== undefined &&
-      data.attributes?.dexterity?.score !== undefined &&
-      (data.skills?.acrobatics?.proficiencyRank !== undefined ||
-       data.perception?.proficiencyRank !== undefined)) {
-    return {
-      system: GameSystem.PATHFINDER_2E,
-      confidence: 'high',
-      reason: 'Has attributes.strength.score and proficiencyRank fields (Pathfinder 2e signature)'
-    };
-  }
-
-  // Call of Cthulhu 7e Detection
-  // Look for: characteristics.STR.regular, characteristics.STR.half, characteristics.STR.fifth
-  if (data.characteristics?.STR?.regular !== undefined &&
-      data.characteristics?.STR?.half !== undefined &&
-      data.characteristics?.STR?.fifth !== undefined) {
-    return {
-      system: GameSystem.CALL_OF_CTHULHU_7E,
-      confidence: 'high',
-      reason: 'Has characteristics.STR with regular/half/fifth values (Call of Cthulhu 7e signature)'
-    };
-  }
-
-  // Additional heuristics for lower confidence detection
-
-  // Check for D&D 5e class-specific fields
-  if (data.class && data.level && data.race && data.stats) {
-    return {
-      system: GameSystem.DND_5E,
-      confidence: 'medium',
-      reason: 'Has class, level, race, and stats (likely D&D 5e)'
-    };
-  }
-
-  // Check for Pathfinder 2e-specific fields
-  if (data.ancestry && data.heritage && data.attributes) {
-    return {
-      system: GameSystem.PATHFINDER_2E,
-      confidence: 'medium',
-      reason: 'Has ancestry, heritage, and attributes (likely Pathfinder 2e)'
-    };
-  }
-
-  // Check for Call of Cthulhu-specific fields
-  if (data.occupation && data.era && data.characteristics) {
-    return {
-      system: GameSystem.CALL_OF_CTHULHU_7E,
-      confidence: 'medium',
-      reason: 'Has occupation, era, and characteristics (likely Call of Cthulhu 7e)'
-    };
-  }
-
-  // Unable to infer game system
   return {
     system: null,
     confidence: 'low',
@@ -146,7 +80,7 @@ function inferGameSystem(rawData: unknown): {
 function holdBack(
   confidence: 'high' | 'medium' | 'low',
   inferred: GameSystem,
-  campaign: { gameSystem: GameSystem | null } | null
+  campaign: { gameSystem: string | null } | null
 ): string | null {
   if (confidence !== 'high') return `${confidence}-confidence guess, never applied`;
   if (campaign && campaign.gameSystem === null) return 'in a Flexible campaign, which a typed character cannot stay in';
@@ -220,9 +154,13 @@ async function migrateCharacters(
 
     if (!dryRun && heldBack === null) {
       // Only while it still has no game system, in case it was given one since.
+      // A sheet in a shape an older version stored, as a Horror d100 sheet
+      // always is here, is given the sheet read now in the same write, as
+      // every stored one has.
+      const converted = systemEntry(inference.system).sheetConversion?.asSent(character.data) ?? character.data;
       await prisma.character.updateMany({
         where: { id: character.id, gameSystem: null },
-        data: { gameSystem: inference.system },
+        data: converted !== character.data ? { gameSystem: inference.system, data: toJson(converted) } : { gameSystem: inference.system },
       });
     }
   }
@@ -316,9 +254,9 @@ Description:
   with the character's id.
 
 Detection Heuristics:
-  - D&D 5e: stats.strength.score + proficiencyBonus
-  - Pathfinder 2e: attributes.strength.score + proficiencyRank fields
-  - Call of Cthulhu 7e: characteristics.STR.regular/half/fifth
+  - 5E: stats.strength.score + proficiencyBonus
+  - Fantasy d20: attributes.strength.score + proficiencyRank fields
+  - Horror d100: STR stored as a value with its half and fifth (the sheet before 1.7.0)
 
 Confidence Levels:
   HIGH:   Strong signature match, applied with --execute

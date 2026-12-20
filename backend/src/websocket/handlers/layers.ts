@@ -41,7 +41,7 @@ function isPlainPayload(value: unknown): value is Record<string, unknown> {
 export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): void {
   /**
    * LAYER.UPDATE - Update layer properties (visibility, lock, order, data)
-   * DM only
+   * GM only
    */
   socket.on('layer:update', async (data: {
     mapId: string;
@@ -59,8 +59,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'layer:update')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can update layers' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can update layers' });
         return;
       }
 
@@ -117,7 +117,7 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
 
   /**
    * LAYER.REORDER - Reorder layers
-   * DM only
+   * GM only
    */
   socket.on('layer:reorder', async (data: { mapId: string; layerIds: string[] }) => {
     try {
@@ -127,8 +127,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'layer:reorder')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can reorder layers' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can reorder layers' });
         return;
       }
 
@@ -178,7 +178,7 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
 
   /**
    * LAYER.DATA.UPDATE - Update layer tile data (for tile-based layers)
-   * DM only
+   * GM only
    */
   socket.on('layer:data:update', async (data: {
     mapId: string;
@@ -192,8 +192,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'layer:data:update')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can update layer data' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can update layer data' });
         return;
       }
 
@@ -247,7 +247,7 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
 
   /**
    * TILE.PLACE - Place a single tile (optimized for real-time stamping)
-   * DM only
+   * GM only
    */
   socket.on('tile:place', async (data: {
     mapId: string;
@@ -268,8 +268,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'tile:place')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can place tiles' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can place tiles' });
         return;
       }
 
@@ -343,7 +343,7 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
 
   /**
    * TILE.REMOVE - Remove a tile
-   * DM only
+   * GM only
    */
   socket.on('tile:remove', async (data: { mapId: string; layerId: string; x: number; y: number }) => {
     try {
@@ -353,8 +353,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'tile:remove')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can remove tiles' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can remove tiles' });
         return;
       }
 
@@ -406,7 +406,7 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
 
   /**
    * TILE.RECTANGLE - Fill a rectangle with a tile
-   * DM only
+   * GM only
    */
   socket.on('tile:rectangle', async (data: {
     mapId: string;
@@ -428,8 +428,8 @@ export function registerLayerHandlers(io: Server, socket: AuthenticatedSocket): 
       }
       if (!withinCeiling(socket, 'tile:rectangle')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can fill rectangles' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can fill rectangles' });
         return;
       }
 

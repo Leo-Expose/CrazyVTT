@@ -12,7 +12,7 @@ import { useGameStore } from '@/stores/gameStore';
 import { characterMenuRows, openCharacterMenu } from '@/test/characterMenuRows';
 
 const h = vi.hoisted(() => ({
-  seat: { role: 'DM', userId: 'dm' },
+  seat: { role: 'GM', userId: 'dm' },
   currentMap: { id: 'map-1', width: 20, height: 20 } as { id: string; width: number; height: number } | null,
   api: {
     getCampaignCharacters: vi.fn(),
@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
     addToken: vi.fn(),
   },
   emitCharacterTemporaryHp: vi.fn(),
+  rollDice: vi.fn(),
 }));
 
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: () => undefined }) }));
@@ -34,7 +35,7 @@ vi.mock('@/contexts/CampaignContext', () => ({
   }),
 }));
 vi.mock('@/contexts/WebSocketContext', () => ({
-  useWebSocket: () => ({ socket: { on: vi.fn(), off: vi.fn(), emitCharacterTemporaryHp: h.emitCharacterTemporaryHp } }),
+  useWebSocket: () => ({ socket: { on: vi.fn(), off: vi.fn(), emitCharacterTemporaryHp: h.emitCharacterTemporaryHp, rollDice: h.rollDice } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: h.seat.userId } }) }));
 vi.mock('@/services/api', () => ({ api: h.api, default: h.api }));
@@ -44,9 +45,19 @@ vi.mock('../../character/CharacterSheetViewerModal', () => ({
 vi.mock('../../character/CharacterSheetEditorModal', () => ({
   default: ({ character }: { character: { id: string } }) => <div role="dialog" aria-label={`Editor of ${character.id}`} />,
 }));
+// The picker says whose rolls it was given and where, and hands back a roll
+// as the real one does: an ordinary one, and one marked secret.
 vi.mock('../CharacterRollPicker', () => ({
-  default: ({ characterId, anchorX, anchorY }: { characterId: string; anchorX: number; anchorY: number }) =>
-    <div data-testid="character-rolls">{`${characterId} at ${anchorX}, ${anchorY}`}</div>,
+  default: ({ characterId, anchorX, anchorY, onRoll, readerIsGm }: {
+    characterId: string; anchorX: number; anchorY: number; readerIsGm?: boolean;
+    onRoll: (expression: string, purpose: string, characterName?: string, secret?: boolean) => unknown;
+  }) => (
+    <>
+      <div data-testid="character-rolls" data-reader-is-gm={String(readerIsGm === true)}>{`${characterId} at ${anchorX}, ${anchorY}`}</div>
+      <button type="button" onClick={() => onRoll('1d100', 'Grit — target: 41', 'Ash')}>Picked roll</button>
+      <button type="button" onClick={() => onRoll('1d100', 'Secret — target: 12', 'Ash', true)}>Picked secret roll</button>
+    </>
+  ),
 }));
 
 import CampaignRoster from '../CampaignRoster';
@@ -54,17 +65,17 @@ import { LayoutProvider } from '@/contexts/LayoutContext';
 
 const member = (userId: string, userName: string, role: CampaignRole): RosterMember => ({
   userId, userName, userAvatar: null, role, joinedAt: '2026-10-01T00:00:00.000Z',
-  characters: role === CampaignRole.DM ? [] : [{
+  characters: role === CampaignRole.GM ? [] : [{
     id: `${userId}-char`, name: `${userName}'s hero`, tokenImageUrl: null, gameSystem: null, userId, hp: { current: 7, max: 10, temp: 0 },
   }],
 });
 
 beforeEach(() => {
-  h.seat.role = 'DM';
+  h.seat.role = 'GM';
   h.seat.userId = 'dm';
   h.currentMap = { id: 'map-1', width: 20, height: 20 };
   h.api.getCampaignCharacters.mockReset().mockResolvedValue({
-    roster: [member('dm', 'Mara', CampaignRole.DM), member('p1', 'Ash', CampaignRole.PLAYER), member('p2', 'Bea', CampaignRole.PLAYER)],
+    roster: [member('dm', 'Mara', CampaignRole.GM), member('p1', 'Ash', CampaignRole.PLAYER), member('p2', 'Bea', CampaignRole.PLAYER)],
   });
   h.api.getCharacter.mockReset().mockImplementation(async (id: string) => ({ character: { id } }));
   h.api.assignCharacterToCampaign.mockReset().mockResolvedValue({});
@@ -85,7 +96,7 @@ const EVERY_ITEM = [
 ];
 
 describe("a roster character's menu", () => {
-  it("offers the DM everything on a player's character", async () => {
+  it("offers the GM everything on a player's character", async () => {
     render(<CampaignRoster />);
     await rightClick("Ash's hero");
 
@@ -93,7 +104,7 @@ describe("a roster character's menu", () => {
     expect(openCharacterMenu()!.getAttribute('style')).toBe('left: 40px; top: 60px; visibility: visible;');
   });
 
-  it('offers the DM no Add to Map with no map showing', async () => {
+  it('offers the GM no Add to Map with no map showing', async () => {
     h.currentMap = null;
     render(<CampaignRoster />);
     await rightClick("Ash's hero");
@@ -147,14 +158,30 @@ describe("what a roster character's menu items do", () => {
     expect(screen.getByTestId('character-rolls')).toHaveTextContent('p1-char at 40, 60');
   });
 
+  it('Roll... sends a roll the picker marks secret as a secret roll, and any other to the table', async () => {
+    h.rollDice.mockReset().mockResolvedValue({ ok: true, id: 'r1' });
+    expect(await choose('Roll...')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Picked secret roll' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Picked roll' }));
+    expect(h.rollDice.mock.calls).toEqual([
+      [{ expression: '1d100', purpose: 'Secret — target: 12', characterName: 'Ash', secret: true }],
+      [{ expression: '1d100', purpose: 'Grit — target: 41', characterName: 'Ash' }],
+    ]);
+  });
+
+  it('Roll... tells the picker whether the reader is the GM', async () => {
+    expect(await choose('Roll...')).toBe(true);
+    expect(screen.getByTestId('character-rolls')).toHaveAttribute('data-reader-is-gm', 'true');
+  });
+
   it('Edit Character Sheet opens the editor and closes the menu', async () => {
     expect(await choose('Edit Character Sheet')).toBe(true);
     expect(await screen.findByRole('dialog', { name: 'Editor of p1-char' })).toBeInTheDocument();
   });
 
-  it('Add to Map places the character at the middle of the map and closes the menu', async () => {
+  it('Add to Map places the character near the middle of the map, on a free square, and closes the menu', async () => {
     expect(await choose('Add to Map')).toBe(true);
-    expect(h.api.addToken).toHaveBeenCalledWith('c1', 'map-1', expect.objectContaining({ characterId: 'p1-char', position: { x: 10, y: 10 } }));
+    expect(h.api.addToken).toHaveBeenCalledWith('c1', 'map-1', expect.objectContaining({ characterId: 'p1-char', position: { x: 10, y: 10 }, autoPlace: true }));
   });
 
   it('Remove from Campaign asks first and closes the menu', async () => {
@@ -182,7 +209,7 @@ describe("a roster character's menu on the compact layout", () => {
 // for a second grant is the dialog's (TemporaryHpDialog.test.tsx).
 describe('Temporary HP... on a roster character', () => {
   const inSystem = (gameSystem: string, temp = 0): RosterMember[] => [
-    member('dm', 'Mara', CampaignRole.DM),
+    member('dm', 'Mara', CampaignRole.GM),
     ...[member('p1', 'Ash', CampaignRole.PLAYER), member('p2', 'Bea', CampaignRole.PLAYER)].map((m) => ({
       ...m, characters: m.characters.map((c) => ({ ...c, gameSystem, hp: { current: 7, max: 10, temp } })),
     })) as RosterMember[],
@@ -191,16 +218,16 @@ describe('Temporary HP... on a roster character', () => {
 
   beforeEach(() => { h.emitCharacterTemporaryHp.mockReset(); });
 
-  it("follows Roll... for the DM and for the character's owner", async () => {
-    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('DND_5E') });
+  it("follows Roll... for the GM and for the character's owner", async () => {
+    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('FIFTH_EDITION') });
     render(<CampaignRoster />);
     await rightClick("Ash's hero");
     expect(characterMenuRows().slice(0, 3)).toEqual(['[eye] View Character Sheet', '[dices] Roll...', TEMPORARY_HP]);
   });
 
-  it("is not offered on another player's character, nor in Call of Cthulhu", async () => {
+  it("is not offered on another player's character, nor in Horror d100", async () => {
     h.seat = { role: 'PLAYER', userId: 'p1' };
-    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('PATHFINDER_2E') });
+    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('FANTASY_D20') });
     const { unmount } = render(<CampaignRoster />);
     await rightClick("Ash's hero");
     expect(characterMenuRows()).toContain(TEMPORARY_HP);
@@ -209,14 +236,14 @@ describe('Temporary HP... on a roster character', () => {
     expect(characterMenuRows()).not.toContain(TEMPORARY_HP);
     unmount();
 
-    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('CALL_OF_CTHULHU_7E') });
+    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('HORROR_D100') });
     render(<CampaignRoster />);
     await rightClick("Ash's hero");
     expect(characterMenuRows()).not.toContain(TEMPORARY_HP);
   });
 
   it('grants them over the socket, asking first when the character has some', async () => {
-    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('DND_5E', 3) });
+    h.api.getCampaignCharacters.mockResolvedValue({ roster: inSystem('FIFTH_EDITION', 3) });
     render(<CampaignRoster />);
     await rightClick("Ash's hero");
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Temporary HP/ })); });

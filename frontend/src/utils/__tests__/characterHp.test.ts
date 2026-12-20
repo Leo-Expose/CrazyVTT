@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { extractCharacterHp } from '../characterHp';
+import { systemRules } from '../rules/systemRules';
 
 // ============================================
 // extractCharacterHp
@@ -7,55 +8,55 @@ import { extractCharacterHp } from '../characterHp';
 
 describe('extractCharacterHp', () => {
   it('returns null when data is null', () => {
-    expect(extractCharacterHp('DND_5E', null)).toBeNull();
+    expect(extractCharacterHp(systemRules('FIFTH_EDITION'), null)).toBeNull();
   });
 
   it('returns null when data is undefined', () => {
-    expect(extractCharacterHp('DND_5E', undefined)).toBeNull();
+    expect(extractCharacterHp(systemRules('FIFTH_EDITION'), undefined)).toBeNull();
   });
 
   it('returns null when gameSystem is null', () => {
-    expect(extractCharacterHp(null, { hp: { maximum: 30, current: 20 } })).toBeNull();
+    expect(extractCharacterHp(systemRules(null), { hp: { maximum: 30, current: 20 } })).toBeNull();
   });
 
   it('returns null for an unknown game system', () => {
-    expect(extractCharacterHp('UNKNOWN_SYSTEM', { hp: { maximum: 30, current: 20 } })).toBeNull();
+    expect(extractCharacterHp(systemRules('UNKNOWN_SYSTEM'), { hp: { maximum: 30, current: 20 } })).toBeNull();
   });
 
-  // ---- DND_5E ----
+  // ---- FIFTH_EDITION ----
 
-  describe('DND_5E', () => {
+  describe('FIFTH_EDITION', () => {
     it('extracts hp with current and temp', () => {
-      const result = extractCharacterHp('DND_5E', {
+      const result = extractCharacterHp(systemRules('FIFTH_EDITION'), {
         hp: { maximum: 30, current: 18, temporary: 5 },
       });
       expect(result).toEqual({ current: 18, max: 30, temp: 5 });
     });
 
     it('defaults current to maximum when current is missing', () => {
-      const result = extractCharacterHp('DND_5E', { hp: { maximum: 30 } });
+      const result = extractCharacterHp(systemRules('FIFTH_EDITION'), { hp: { maximum: 30 } });
       expect(result).toEqual({ current: 30, max: 30, temp: 0 });
     });
 
     it('defaults temp to 0 when temporary is missing', () => {
-      const result = extractCharacterHp('DND_5E', { hp: { maximum: 30, current: 20 } });
+      const result = extractCharacterHp(systemRules('FIFTH_EDITION'), { hp: { maximum: 30, current: 20 } });
       expect(result!.temp).toBe(0);
     });
 
     it('returns null when maximum is 0', () => {
-      expect(extractCharacterHp('DND_5E', { hp: { maximum: 0, current: 0 } })).toBeNull();
+      expect(extractCharacterHp(systemRules('FIFTH_EDITION'), { hp: { maximum: 0, current: 0 } })).toBeNull();
     });
 
     it('returns null when hp is absent', () => {
-      expect(extractCharacterHp('DND_5E', {})).toBeNull();
+      expect(extractCharacterHp(systemRules('FIFTH_EDITION'), {})).toBeNull();
     });
   });
 
-  // ---- PATHFINDER_2E ----
+  // ---- FANTASY_D20 ----
 
-  describe('PATHFINDER_2E', () => {
-    it('extracts hp identically to DND_5E', () => {
-      const result = extractCharacterHp('PATHFINDER_2E', {
+  describe('FANTASY_D20', () => {
+    it('extracts hp identically to FIFTH_EDITION', () => {
+      const result = extractCharacterHp(systemRules('FANTASY_D20'), {
         hp: { maximum: 40, current: 35, temporary: 2 },
       });
       expect(result).toEqual({ current: 35, max: 40, temp: 2 });
@@ -68,42 +69,42 @@ describe('extractCharacterHp', () => {
   // system code, so it reads no hit points, as any unknown code does.
   describe('FLEXIBLE', () => {
     it('is not a game system, so no hit points are read', () => {
-      expect(extractCharacterHp('FLEXIBLE', { hp: { maximum: 20, current: 15 } })).toBeNull();
+      expect(extractCharacterHp(systemRules('FLEXIBLE'), { hp: { maximum: 20, current: 15 } })).toBeNull();
     });
   });
 
-  // ---- CALL_OF_CTHULHU_7E ----
+  // ---- HORROR_D100 ----
 
-  describe('CALL_OF_CTHULHU_7E', () => {
-    it('extracts hp from derivedStats.hp', () => {
-      const result = extractCharacterHp('CALL_OF_CTHULHU_7E', {
-        derivedStats: { hp: { maximum: 12, current: 8 } },
+  describe('HORROR_D100', () => {
+    it('extracts hp from hitPoints', () => {
+      const result = extractCharacterHp(systemRules('HORROR_D100'), {
+        hitPoints: { maximum: 12, current: 8 },
       });
       expect(result).toEqual({ current: 8, max: 12, temp: 0 });
     });
 
     it('always returns temp: 0', () => {
-      const result = extractCharacterHp('CALL_OF_CTHULHU_7E', {
-        derivedStats: { hp: { maximum: 12, current: 10 } },
+      const result = extractCharacterHp(systemRules('HORROR_D100'), {
+        hitPoints: { maximum: 12, current: 10 },
       });
       expect(result!.temp).toBe(0);
     });
 
     it('defaults current to maximum when missing', () => {
-      const result = extractCharacterHp('CALL_OF_CTHULHU_7E', {
-        derivedStats: { hp: { maximum: 12 } },
+      const result = extractCharacterHp(systemRules('HORROR_D100'), {
+        hitPoints: { maximum: 12 },
       });
       expect(result).toEqual({ current: 12, max: 12, temp: 0 });
     });
 
-    it('returns null when derivedStats is absent', () => {
-      expect(extractCharacterHp('CALL_OF_CTHULHU_7E', {})).toBeNull();
+    it('returns null when hitPoints is absent', () => {
+      expect(extractCharacterHp(systemRules('HORROR_D100'), {})).toBeNull();
     });
 
     it('returns null when hp.maximum is 0', () => {
       expect(
-        extractCharacterHp('CALL_OF_CTHULHU_7E', {
-          derivedStats: { hp: { maximum: 0, current: 0 } },
+        extractCharacterHp(systemRules('HORROR_D100'), {
+          hitPoints: { maximum: 0, current: 0 },
         })
       ).toBeNull();
     });
@@ -114,9 +115,9 @@ describe('extractCharacterHp', () => {
   // branches were collapsed into one reader; without this the sheet would draw
   // a bar against a NaN maximum.
   it('rejects a NaN maximum rather than returning a NaN bar', () => {
-    expect(extractCharacterHp('DND_5E', { hp: { maximum: NaN, current: 5 } })).toBeNull();
+    expect(extractCharacterHp(systemRules('FIFTH_EDITION'), { hp: { maximum: NaN, current: 5 } })).toBeNull();
     expect(
-      extractCharacterHp('CALL_OF_CTHULHU_7E', { derivedStats: { hp: { maximum: NaN } } })
+      extractCharacterHp(systemRules('HORROR_D100'), { hitPoints: { maximum: NaN } })
     ).toBeNull();
   });
 });

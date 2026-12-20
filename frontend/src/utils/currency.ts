@@ -305,15 +305,14 @@ export type FormattedPoolCurrency = {
  */
 export function formatPoolCurrency(
   currency: PoolCurrencyAmount,
-  gameSystem: string = 'DND_5E'
+  gameSystem: string = 'FIFTH_EDITION'
 ): FormattedPoolCurrency {
   const parts: string[] = [];
   const shortParts: string[] = [];
   let totalInLowest: number;
 
   switch (gameSystem) {
-    case 'DND_5E':
-    case 'DND_5E_2024': {
+    case 'FIFTH_EDITION': {
       const rates = { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };
       totalInLowest = 
         currency.cp * rates.CP +
@@ -329,7 +328,7 @@ export function formatPoolCurrency(
       if (currency.cp > 0) { parts.push(`${currency.cp}cp`); shortParts.push(`${currency.cp}cp`); }
       break;
     }
-    case 'PATHFINDER_2E': {
+    case 'FANTASY_D20': {
       const rates = { CP: 1, SP: 10, GP: 100, PP: 1000 };
       totalInLowest = 
         currency.cp * rates.CP +
@@ -348,7 +347,7 @@ export function formatPoolCurrency(
       if (currency.nuyen > 0) { parts.push(`${currency.nuyen.toLocaleString()}¥`); shortParts.push(`${currency.nuyen.toLocaleString()}¥`); }
       break;
     }
-    case 'CALL_OF_CTHULHU_7E': {
+    case 'HORROR_D100': {
       totalInLowest = Math.round(currency.cash * 100);
       if (currency.cash > 0) { parts.push(`$${currency.cash.toFixed(2)}`); shortParts.push(`$${currency.cash.toFixed(2)}`); }
       break;

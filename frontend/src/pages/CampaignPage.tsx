@@ -23,6 +23,7 @@ import { LayoutProvider, useCompactLayout } from '@/contexts/LayoutContext';
 import { useGameStore } from '@/stores/gameStore';
 import { useInitiativeSync } from '@/hooks/useInitiativeSync';
 import { usePresenceSync } from '@/hooks/usePresenceSync';
+import { useCampaignSystem } from '@/hooks/useCampaignSystem';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 
 // Campaign components
@@ -77,15 +78,15 @@ function CampaignPageContent() {
   const { user } = useAuth();
 
   /**
-   * Owning a campaign and running it are different things once the DM seat can
+   * Owning a campaign and running it are different things once the GM seat can
    * move. The owner keeps the powers that are theirs — deleting the campaign,
    * and taking the seat back — so they need a way into the settings panel even
-   * when somebody else is the DM. Without this, handing the game over left the
+   * when somebody else is the GM. Without this, handing the game over left the
    * campaign with nobody able to delete it: the owner had the permission and no
-   * route to it, the new DM had the route and no permission.
+   * route to it, the new GM had the route and no permission.
    */
   const isOwner = isCampaignOwner(campaign, user?.id);
-  const canOpenSettings = userRole === 'DM' || isOwner;
+  const canOpenSettings = userRole === 'GM' || isOwner;
   const { socket, joinedEpoch, status } = useWebSocket();
   const movementToken = useGameStore((state) => state.tokenOrder[0] ? state.tokens[state.tokenOrder[0]] : undefined);
 
@@ -96,6 +97,9 @@ function CampaignPageContent() {
   useInitiativeSync();
   // Who is online, for the roster's dots and the chat's To list, the same way.
   usePresenceSync(campaign?.id);
+  // The campaign's game system: an installed package's definition is fetched
+  // and held, so the table answers for it as the registry does.
+  useCampaignSystem(campaign?.gameSystem);
 
   // After a WebSocket reconnect, catch up via REST. The real-time stream
   // only pushes deltas; moves, wall edits and fog ops, a pause or an end, a
@@ -132,6 +136,8 @@ function CampaignPageContent() {
     // changes identity and cannot re-trigger this on its own.)
   }, [socket, refreshCurrentMap]);
   const [isMapManagerOpen, setIsMapManagerOpen] = useState(false);
+  // The empty table's Create Map button opens the Library with Create Map on it.
+  const [mapManagerCreates, setMapManagerCreates] = useState(false);
   const [isTokenManagerOpen, setIsTokenManagerOpen] = useState(false);
   const [isSpiritLayerOpen, setIsSpiritLayerOpen] = useState(false);
   const [isAtmospherePanelOpen, setIsAtmospherePanelOpen] = useState(false);
@@ -146,7 +152,7 @@ function CampaignPageContent() {
   const [isActionsOpen, setIsActionsOpen] = useState(false);
   const [shopForInterface, setShopForInterface] = useState<{ shopId: string; characterId: string } | null>(null);
   const [isSpellPlacerOpen, setIsSpellPlacerOpen] = useState(false);
-  const [selectedSpellTemplate, setSelectedSpellTemplate] = useState<AoETemplateDefinition>(DEFAULT_SPELL_TEMPLATES.DND_5E[0]);
+  const [selectedSpellTemplate, setSelectedSpellTemplate] = useState<AoETemplateDefinition>(DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION[0]);
   const [isOverrideMenuOpen, setIsOverrideMenuOpen] = useState(false);
   const [isMovementModeOpen, setIsMovementModeOpen] = useState(false);
   const { overrides, revertOverride, issueOverride } = useDMOverride(campaign?.id);
@@ -177,7 +183,7 @@ function CampaignPageContent() {
 
   // ============================================
   // Session WebSocket listeners
-  // All clients (DM + Players) listen so campaign status stays in sync
+  // All clients (GM + Players) listen so campaign status stays in sync
   // ============================================
   useEffect(() => {
     // Register on the live socket only once it is actually connected. The socket
@@ -263,12 +269,17 @@ function CampaignPageContent() {
     );
   }
 
+  const info = <CampaignInfo key="info" onLeft={endTable} />;
+  const roster = <CampaignRoster key="roster" />;
+  // Token Roster: GM only
+  const tokenRoster = userRole === 'GM' ? <TokenRoster key="tokens" onEditToken={editToken} /> : null;
+
   // The map, the session panels and the Party content, each drawn once here
   // and moved into the slots of the arrangement on screen, so a change of
   // arrangement remounts none of them.
   const tableParts: Record<TablePart, ReactNode> = {
     map: (
-      // The banner over a map the DM is preparing, then the map below it.
+      // The banner over a map the GM is preparing, then the map below it.
       <div className="flex h-full w-full flex-col">
         <PreparingBanner />
         <div className="min-h-0 flex-1">
@@ -279,20 +290,22 @@ function CampaignPageContent() {
               </div>
             }
           >
-            <MapCanvas onEditToken={editToken} onShowShortcuts={() => setIsShortcutsOpen(true)} />
+            <MapCanvas
+              onEditToken={editToken}
+              onShowShortcuts={() => setIsShortcutsOpen(true)}
+              onCreateMap={() => { setMapManagerCreates(true); setIsMapManagerOpen(true); }}
+            />
           </Suspense>
         </div>
       </div>
     ),
     session: <SessionPanels />,
+    // On a phone the sheet opens on the roster, the member's own characters
+    // first, with Campaign Info and Leave Campaign at its foot. The parts are
+    // keyed, so a change of arrangement moves them and mounts none again.
     party: (
       <div className="space-y-4">
-        <CampaignInfo onLeft={endTable} />
-        <CampaignRoster />
-        {/* Token Roster — DM only */}
-        {userRole === 'DM' && (
-          <TokenRoster onEditToken={editToken} />
-        )}
+        {compact ? [roster, tokenRoster, info] : [info, roster, tokenRoster]}
       </div>
     ),
   };
@@ -336,56 +349,57 @@ function CampaignPageContent() {
         )}
       </TableHosts>
 
-      {/* Map Manager slide-over panel (DM only) */}
-      {userRole === 'DM' && (
+      {/* Map Manager slide-over panel (GM only) */}
+      {userRole === 'GM' && (
         <MapManager
           isOpen={isMapManagerOpen}
-          onClose={() => setIsMapManagerOpen(false)}
+          createOnOpen={mapManagerCreates}
+          onClose={() => { setIsMapManagerOpen(false); setMapManagerCreates(false); }}
         />
       )}
 
-      {/* Token Manager slide-over panel (DM only) */}
-      {userRole === 'DM' && (
+      {/* Token Manager slide-over panel (GM only) */}
+      {userRole === 'GM' && (
         <TokenManager
           isOpen={isTokenManagerOpen}
           onClose={() => setIsTokenManagerOpen(false)}
         />
       )}
 
-      {/* Spirit Layer Controls slide-over panel (DM only) */}
-      {userRole === 'DM' && (
+      {/* Spirit Layer Controls slide-over panel (GM only) */}
+      {userRole === 'GM' && (
         <SpiritLayerControls
           isOpen={isSpiritLayerOpen}
           onClose={() => setIsSpiritLayerOpen(false)}
         />
       )}
 
-      {/* Atmosphere Panel slide-over (DM only) */}
-      {userRole === 'DM' && (
+      {/* Atmosphere Panel slide-over (GM only) */}
+      {userRole === 'GM' && (
         <AtmospherePanel
           isOpen={isAtmospherePanelOpen}
           onClose={() => setIsAtmospherePanelOpen(false)}
         />
       )}
 
-      {/* Creature Library slide-over (DM only) */}
-      {userRole === 'DM' && (
+      {/* Creature Library slide-over (GM only) */}
+      {userRole === 'GM' && (
         <CreatureLibrary
           isOpen={isCreatureLibraryOpen}
           onClose={() => setIsCreatureLibraryOpen(false)}
         />
       )}
 
-      {/* Token Template Library slide-over (DM only) */}
-      {userRole === 'DM' && (
+      {/* Token Template Library slide-over (GM only) */}
+      {userRole === 'GM' && (
         <TokenTemplateLibrary
           isOpen={isTokenTemplateLibraryOpen}
           onClose={() => setIsTokenTemplateLibraryOpen(false)}
         />
       )}
 
-      {/* NPC Quick Editor — DM only */}
-      {userRole === 'DM' && quickEdit && campaign && (
+      {/* NPC Quick Editor — GM only */}
+      {userRole === 'GM' && quickEdit && campaign && (
         <NpcQuickEditor
           token={quickEdit.token}
           campaignId={campaign.id}
@@ -393,7 +407,7 @@ function CampaignPageContent() {
           onClose={() => setQuickEdit(null)}
           onTokenUpdate={(updated) => {
             // A stat block saves when the editor closes, so its answer often
-            // arrives after the DM closed the editor or opened another token.
+            // arrives after the GM closed the editor or opened another token.
             // Update the editor only while it still shows this token.
             setQuickEdit((open) => (open?.token.id === updated.id ? { ...open, token: updated } : open));
             useGameStore.getState().replaceToken(updated, quickEdit.mapId);
@@ -401,7 +415,7 @@ function CampaignPageContent() {
         />
       )}
 
-      {/* Campaign Settings slide-over panel — the DM, or the owner, who sees
+      {/* Campaign Settings slide-over panel — the GM, or the owner, who sees
           only the parts that are theirs (see CampaignSettingsModal). */}
       {canOpenSettings && (
         <CampaignSettingsModal
@@ -416,7 +430,7 @@ function CampaignPageContent() {
           isOpen={isDocumentsOpen}
           onClose={() => setIsDocumentsOpen(false)}
           campaignId={campaign.id}
-          isDM={userRole === 'DM'}
+          isGM={userRole === 'GM'}
         />
       )}
 
@@ -465,7 +479,7 @@ function CampaignPageContent() {
       {isSpellPlacerOpen && (
         <ErrorBoundary>
           <SpellTemplatePlacer
-            gameSystem={campaign?.gameSystem ?? 'DND_5E'}
+            gameSystem={campaign?.gameSystem ?? 'FIFTH_EDITION'}
             active={isSpellPlacerOpen}
             selectedTemplate={selectedSpellTemplate}
             onSelectTemplate={setSelectedSpellTemplate}
@@ -476,7 +490,7 @@ function CampaignPageContent() {
         </ErrorBoundary>
       )}
 
-      {isOverrideMenuOpen && movementToken && userRole === 'DM' && (
+      {isOverrideMenuOpen && movementToken && userRole === 'GM' && (
         <ErrorBoundary>
           <DMOverrideMenu
             isOpen={isOverrideMenuOpen}
@@ -496,7 +510,7 @@ function CampaignPageContent() {
           <MovementModeSelector
             token={movementToken}
             currentMode={movementToken.movement?.movementMode ?? MovementMode.WALK}
-            isDM={userRole === 'DM'}
+            isGM={userRole === 'GM'}
             position={{ x: window.innerWidth / 2, y: window.innerHeight / 2 }}
             onModeChange={(mode) => {
               if (movementToken.movement) {
@@ -509,7 +523,7 @@ function CampaignPageContent() {
         </ErrorBoundary>
       )}
 
-      {/* DM Override Audit Trail Modal */}
+      {/* GM Override Audit Trail Modal */}
       {isOverridesOpen && (
         <DMOverrideHistory
           isOpen={isOverridesOpen}

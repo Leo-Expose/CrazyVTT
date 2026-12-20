@@ -12,7 +12,579 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 The notes for 1.5.4 and earlier were shortened in 1.6.0. The full notes of each release are in `CHANGELOG.md` at its tag, such as [v1.5.4](https://github.com/CheekyChinchilla/CozyVTT/blob/v1.5.4/CHANGELOG.md).
 
+Game systems and the game master's role are called by their current names throughout.
+
 ---
+
+## [1.8.2] - 2026-12-10
+
+### Upgrading from 1.8.1
+
+```bash
+git pull origin main
+docker compose up -d --build
+```
+
+Or, with the published images, `git pull origin main`, `docker compose pull`, `docker compose up -d`.
+
+There is no database change and no new setting, and nothing existing is removed. The backend, frontend and proxy containers are recreated; the proxy's now comes from an image of its own (see **Changed**). Certificates in `nginx/certs`, your files in `nginx/conf.d` and the proxy settings in `.env` work as they did.
+
+**This release changes `docker-compose.yml`, `nginx/nginx.conf`, `nginx/locations.conf` and `nginx/trusted-proxies.envsh`.** If you have never edited them, there is nothing else to do. If you have, `git status` lists the file as `modified`, and `git pull` stops and names it. Set your change aside, update, and put it back:
+
+```bash
+git stash
+git pull origin main
+git stash pop
+```
+
+Then, whichever applies:
+
+- **You edited `docker-compose.yml`**, to remove the `nginx` service for a proxy or tunnel of your own, for example. The release changed that service's block, so if you removed or changed it, `git stash pop` reports a conflict in `docker-compose.yml`. For a removed block, delete everything from the `<<<<<<< Updated upstream` line to the `>>>>>>> Stashed changes` line, both included, then run `git reset` and `git stash drop`: [Updating after you've edited `docker-compose.yml`](docs/DEPLOYMENT.md#updating-after-youve-edited-docker-composeyml) has the steps. Your proxy needs no change.
+- **You edited one of the three `nginx` files and build on your server.** `docker compose up -d --build` builds your edited file into the proxy, as before.
+- **You edited one of them and run the published images.** Your edited file is no longer read: the published proxy image holds CozyVTT's own files. Mount your copy over the image's with the lines in [Your own proxy settings](docs/DEPLOYMENT.md#your-own-proxy-settings), or move the setting to `.env` or to a file in `nginx/conf.d/`, which that section also covers and which follows releases.
+
+An install that switches the bundled proxy off in `docker-compose.override.yml` has nothing to do: the proxy's image is neither downloaded nor built.
+
+To go back, run `git checkout v1.8.1` and then `docker compose up -d --build`, or `docker compose pull` and `docker compose up -d` with the published images. No backup needs restoring.
+
+### Added
+
+- **CozyVTT installs from two files, with no copy of the repository.** A new server needs only `docker-compose.yml` and `.env`: Docker downloads the published images, the proxy's among them. The install from `git clone` works as before, and is the one for changing the source. See [Quick Install with the Published Images](docs/DEPLOYMENT.md#quick-install-with-the-published-images).
+
+- **The published images run on 64-bit ARM servers.** ([#124](https://github.com/CheekyChinchilla/CozyVTT/issues/124)) `docker compose pull` now finds images for a Raspberry Pi 4 or 5 with a 64-bit system and for ARM cloud servers, beside those for Intel and AMD. They pass the same browser tests on GitHub's ARM machines; a small board's memory and storage, and the 16K memory pages Raspberry Pi OS uses by default on a Raspberry Pi 5, are not tried. See [Running the published images](docs/DEPLOYMENT.md#running-the-published-images).
+
+- **A character sheet rolls from the keyboard.** Each stat that rolls is reached with **Tab** and rolls on **Enter** or **Space**, in the sheet's **Roll mode**. On an ability, a save, a skill or an attack of a 5E or Fantasy d20 sheet, **Shift+F10** or the menu key opens the roll menu a right-click opens. See [Rolling from your sheet](docs/PLAYER_GUIDE.md#rolling-from-your-sheet).
+
+### Changed
+
+- **Changes for scripts and integrations.** See [API changes in 1.8.2](docs/api-changes/1.8.2.md).
+
+- **The proxy runs from an image of its own.** CozyVTT's nginx settings are inside a third image, `ghcr.io/cheekychinchilla/cozyvtt-proxy`, built or published beside the other two. Certificates in `nginx/certs` and your settings in `nginx/conf.d` are still read from the folder. An edited `nginx/nginx.conf` or `nginx/locations.conf` needs a look: see **Upgrading** above and [Your own proxy settings](docs/DEPLOYMENT.md#your-own-proxy-settings).
+
+- **After a restore, the Admin Panel says the session has ended, as the API's reply does.** It reads "Your session has ended. Sign in again." above **Go to Login**.
+
+- **Two libraries the app's tests run on, @testing-library/jest-dom and jsdom, are updated to their current major versions.** Nothing looks or works differently.
+
+- **The library behind the resizable session panels, react-resizable-panels, is updated to a recent release within the versions it already used.** Nothing looks or works differently.
+
+### Fixed
+
+- **A token dropped past the edge of a map the GM has just made smaller goes back to where it is.** The server refused the drop, but the mover's screen and the screens that watched the drag kept the token where it was dropped until the map was reloaded. They are now told where the token is, as after any other refused drop.
+
+- **Opening and saving a 5E or Horror d100 sheet leaves its header colour alone.** A sheet stored with a colour name the editor's list does not have was saved with the first colour's name, though nobody had picked it. The stored name is now saved back until another colour is chosen, as the Fantasy d20 editor already did. A stored value that could not be saved again is replaced by the first colour, in all three editors.
+
+- **Holding Enter on a roll button of an installed game system's sheet rolls once.** It rolled again for as long as the key was held.
+
+- **A Horror d100 creature's stat block shows its skills as percentages.** It reads "Spot 45%" where it read "Spot +45". 5E and Fantasy d20 skills keep their sign.
+
+## [1.8.1] - 2026-12-08
+
+### Upgrading from 1.8.0
+
+```bash
+git pull origin main
+docker compose up -d --build
+```
+
+There is no database change, no new required setting and no manual step. The backend and frontend containers are rebuilt and recreated, because both have changed; the database and the proxy keep running. Nothing existing is changed or removed.
+
+These commands build the images on your server, as before. Using the published images is optional: see **Added** below. There is one new optional setting, `COZYVTT_IMAGE_TAG`, which only matters with the published images; leave it out and nothing changes.
+
+This release changes the two `image:` lines of `docker-compose.yml`. If you have edited that file yourself, `git pull` stops and names it. Set your changes aside, update, and put them back:
+
+```bash
+git stash
+git pull origin main
+git stash pop
+docker compose up -d --build
+```
+
+If `git stash pop` reports a conflict, [Updating after you've edited `docker-compose.yml`](docs/DEPLOYMENT.md#updating-after-youve-edited-docker-composeyml) explains how to settle it. An install that keeps its changes in `docker-compose.override.yml` and has left `docker-compose.yml` alone needs none of this.
+
+To go back, run `git checkout v1.8.0` and `docker compose up -d --build`. No backup needs restoring. To upgrade again later, run `git checkout main` before `git pull origin main`.
+
+#### What you will notice
+
+- **Docker lists the two images under new names.** `docker images` shows `ghcr.io/cheekychinchilla/cozyvtt-backend` and `cozyvtt-frontend`, each tagged with the version, whether you built them or pulled them. The images under the old names, `cozyvtt-backend:latest` and `cozyvtt-frontend:latest`, are no longer used; `docker image rm cozyvtt-backend:latest cozyvtt-frontend:latest` frees their space.
+
+- **The table calls hit points by an installed game system's own word.** Where it gives one, such as Vigor, every place at the table that said HP uses it, **Temporary Vigor...** among them.
+
+- **Profile may show a sentence in place of Change Email.** While accounts are linked to an identity provider by email, it says that only an administrator can change your address.
+
+- **The page behind an open window stays still.** Scrolling beside a window or a character sheet no longer moves the page underneath.
+
+- **The API key buttons in Profile and the Admin Panel are bigger on a touch screen.** They are 44 pixels across, as the rest of the page is.
+
+- **A 5E sheet saved before exhaustion had levels may show an Exhausted box.** It is under **Conditions** on the Combat tab of the editor, for you to untick.
+
+### Added
+
+- **Published images, so a server can skip the build.** ([#124](https://github.com/CheekyChinchilla/CozyVTT/issues/124)) Each release's backend and frontend images are published at `ghcr.io/cheekychinchilla`, for 64-bit Intel and AMD servers. `docker compose pull` and `docker compose up -d` run them in place of building; `docker compose up -d --build` builds as before, and is still the way on ARM. You still need the cloned folder and `git pull`. See [Running the published images](docs/DEPLOYMENT.md#running-the-published-images).
+
+### Changed
+
+- **Changes for scripts and integrations.** See [API changes in 1.8.1](docs/api-changes/1.8.1.md).
+
+- **A restore's preview lists everything the restore gives back.** The preview of **Restore version** and a number, such as **Restore version 1.0.0**, missed a choice, column, table row or wider range of numbers the earlier version had, into which kept values return. **Update**'s preview lists them too. See [Game systems (admins)](docs/USER_GUIDE.md#game-systems-admins).
+
+- **The table calls an installed game system's hit points by its own word.** The roster, tokens, the initiative order and the GM's token tools, templates included, said HP for every game system. See [An installed game system's parts for the GM](docs/GM_GUIDE.md#an-installed-game-systems-parts-for-the-gm).
+
+- **Eight of the libraries the backend and the app are built on are updated to recent releases within the versions they already used.** Nothing looks or works differently.
+
+### Fixed
+
+- **Every switch keeps one size, and a screen reader reads its name and state.** **Allow API Keys** in the Admin Panel narrowed when its description wrapped, and the Atmosphere panel's **Loop track** was read as an unnamed button.
+
+- **The API key buttons in Profile and the Admin Panel are big enough for a finger.** **Edit**, **Regenerate** and **Revoke** in Profile, **Copy** beside a new key, and **Revoke** in **API keys on this instance** are 44 pixels across on a touch screen; they were 28 or smaller. See [API keys](docs/USER_GUIDE.md#api-keys).
+
+- **A screen reader says whether an entry in a list on a Flexible sheet is ticked.** Each tick is read as a checkbox with the entry's words, ticked or not; it was a picture with no words. Lists on sheets from a game system package read the same way.
+
+- **The page behind an open window stays still.** Scrolling over the dimmed area beside a window, or beside a character sheet, moved the page underneath. The page now keeps its place until the last open window closes.
+
+- **The old Exhausted condition can be cleared in the 5E editor.** A sheet saved before exhaustion had levels can hold it, and the editor had no box for it. On such a sheet the Combat tab now shows an **Exhausted** box under **Conditions** to untick. See [Rolling Your Own Initiative](docs/PLAYER_GUIDE.md#rolling-your-own-initiative).
+
+- **Profile says when only an administrator can change your email address.** While accounts are linked to an identity provider by email, **Change Email** opened its form and refused the change only once it was filled in. The page now shows the reason in place of the button. See [Changing Your Email Address](docs/USER_GUIDE.md#changing-your-email-address).
+
+- **The steps for going back to 1.7 check out `v1.7.1`.** 1.7.1 is 1.7.0 with a backend image that builds on the current base image, and it is the version to go back to from 1.8. See [Going back to the version you came from](docs/DEPLOYMENT.md#going-back-to-the-version-you-came-from).
+
+- **When the identity provider does not confirm it was someone, the backend log says why.** Someone told "Your sign-in provider did not confirm it was you" left no line in the log; now one names their account and which check failed. See [When a sign-in fails](docs/OPENID_CONNECT.md#when-a-sign-in-fails).
+
+- **A Horror d100 creature's skill can't be added twice in different capitals.** Adding "spot" to a creature that had "Spot" made a second skill, and a second roll. Now the skill is not added again, whatever its capitals or the spaces around it, and a line under the box says it is already listed.
+
+- **The GM's condition box says when a token already has what you typed.** Typing a condition the token carries and pressing Enter emptied the box, added nothing and gave no reason. Now a line under the box says, for example, "Hexed is already on this token."
+
+- **New characters on an installed game system start with the GM's number fields at their defaults.** A player's character, or one from a template, left them empty. They start so again when the character joins another campaign. See [An installed game system's parts for the GM](docs/GM_GUIDE.md#an-installed-game-systems-parts-for-the-gm).
+
+- **The Admin Panel's Users tab fits a phone's screen.** Its **Invite User**, **Create User** and **Refresh** buttons made the page wider than a phone, so it scrolled sideways and the **Create User** window ran off the right edge. They now wrap below the heading, as the **Backups** tab's and the Character Templates page's buttons do.
+
+- **The buttons in a row of the Users tab are big enough for a finger.** The role, **Global Assets**, **Templates** and **API Keys** badges and the row's action buttons are 44 pixels across on a touch screen; the badges were about 20 tall.
+
+- **After a restore, the Game systems tab names the version installed.** Above "Game system restored" it still said which version restoring would put back, the one just installed, beside a button now offering the other. Now that sentence shows only with the preview, and the result names the version, such as "Version 1.0.0 is installed now." See [Game systems (admins)](docs/USER_GUIDE.md#game-systems-admins).
+
+- **The roster shows a character's name beside an installed game system's badge.** A longer badge cut the name to its first letter. The name now keeps its room and a long badge is cut short; a name or badge that is cut shows in full when you point at it.
+
+## [1.8.0] - 2026-12-06
+
+### Upgrading from 1.7.0
+
+**This release changes your database. Back up before you upgrade.** Every campaign, character, template and creature you have is kept, on the game system it is on now.
+
+1. Back up, with the stack running (see [Database Backups](docs/DEPLOYMENT.md#database-backups)):
+
+   ```bash
+   ./backend/scripts/backup.sh
+   ```
+
+   It ends with `Backup complete:` and the file it wrote, `./backups/cozyvtt_YYYYMMDD_HHMMSS.sql.gz`. Copy the `backend/uploads/` folder somewhere safe as well; this puts it in one file in your home folder (`sudo`, because on Docker the folder belongs to the backend's user):
+
+   ```bash
+   sudo tar -czf ~/cozyvtt-uploads-before-1.8.0.tar.gz -C backend uploads
+   ```
+
+   It prints nothing, and `ls -lh ~/cozyvtt-uploads-before-1.8.0.tar.gz` then shows the file. A backup made with **Create Backup** in the Admin Panel holds the database and the uploads and does as well.
+
+2. Rebuild and restart:
+
+   ```bash
+   git pull origin main
+   docker compose up -d --build
+   ```
+
+On the first start three database migrations run, one after the other, before CozyVTT answers anyone. The first gives the game systems a table of their own, which campaigns, characters, character templates and creatures name theirs from, so it writes those four tables out again; it also adds indexes the database lacked and removes the instance timezone setting, which nothing read. The second adds a table for personal API keys; keys stay turned off until an administrator allows them under **Allow API Keys** in **Settings**. The third adds the settings for signing in through an identity provider, which starts off, and lets an account made by a provider have no password. No row is deleted. Each migration is undone as a whole if any part of it fails, on its own: if one fails, those before it stay done.
+
+The first start takes longer than usual on a large instance, and the database's disk needs free space of about the size of those four tables; if the disk fills, the first migration fails with nothing changed. It fails the same way if another program has made a view on those tables, such as a reporting tool; the section linked below shows how to find and remove one. To see how it went:
+
+```bash
+docker compose logs backend | grep -i migrat
+```
+
+You should see `Migrations completed successfully`. If the backend keeps restarting instead, see [The backend keeps restarting, and its log says `Migration failed`](docs/DEPLOYMENT.md#the-backend-keeps-restarting-and-its-log-says-migration-failed).
+
+**A database server of your own needs PostgreSQL 13 or newer.** The bundled one is 15, so this matters only where `DATABASE_URL` points at another server. On an older one the backend stops before the migration, changes nothing, and its log says `CozyVTT needs PostgreSQL 13 or newer`. See [Requirements](docs/DEPLOYMENT.md#requirements).
+
+`.env` needs no change, and there is no manual step. New optional settings there, all for signing in through an identity provider, are listed in `.env.example`. Left unset, as they start, each leaves the choice to **Sign-in** in **Settings**, where password sign-in is on and the identity provider off. The backend and frontend containers are rebuilt with the new code. `docker-compose.yml` changes: it passes the new settings on to the backend, in 20 new lines after `APP_URL`. If you have edited `docker-compose.yml`, `git pull` stops at it. Set your edits aside and bring them back with `git stash`, `git pull origin main` and `git stash pop`, as described in [Updating after you've edited `docker-compose.yml`](docs/DEPLOYMENT.md#updating-after-youve-edited-docker-composeyml). If `git stash pop` reports a conflict there, because you changed the lines around `APP_URL` too, keep both your lines and the new ones: remove only the `<<<<<<< Updated upstream`, `=======` and `>>>>>>> Stashed changes` lines, then run `git reset` and `git stash drop` as the guide says. To keep this from happening again, move your changes into `docker-compose.override.yml` ([how](docs/DEPLOYMENT.md#optional-avoid-the-conflicts-entirely-advanced)). `nginx/nginx.conf` does not change, and a proxy of your own in place of the bundled nginx needs nothing new.
+
+Coming from 1.6.0 or earlier, read the **Upgrading** notes of every release in between too, oldest first. The commands are the same.
+
+An install without Docker upgrades with the commands in [Without Docker](docs/DEPLOYMENT.md#without-docker), whose `npx prisma migrate deploy` runs all three migrations. That command makes no check of the PostgreSQL version, so check it beforehand: on the database's machine, `sudo -u postgres psql -c 'SHOW server_version;'` prints it.
+
+**Going back to 1.7.0** has two ways, both in [Going back to the version you came from](docs/DEPLOYMENT.md#going-back-to-the-version-you-came-from), since 1.7.0 cannot read the changed database. Restoring the backup from step 1 always works, and takes back everything done since the upgrade. The script in [Putting the game systems back as 1.7.0 keeps them](docs/DEPLOYMENT.md#putting-the-game-systems-back-as-170-keeps-them-without-a-restore-optional) keeps the play since, and needs every game system package you imported removed first. Restoring the backup takes the API keys table and the sign-in settings away with the rest; the script leaves both in place, unused by 1.7.0. After the script, an account that signs in only through your identity provider cannot sign in on 1.7.0 until it is given a password; [that section](docs/DEPLOYMENT.md#putting-the-game-systems-back-as-170-keeps-them-without-a-restore-optional) says how, and what to do first if you are such an administrator. Going back never undoes a removal: a character a removed package was on stays a Flexible sheet, and only a backup from before the removal has it as it was.
+
+#### What you will notice
+
+- **The Admin Panel has a Game Systems tab.** It lists the three game systems CozyVTT ships; nothing else changes until an administrator imports a package. See [Game systems](docs/USER_GUIDE.md#game-systems-admins).
+
+- **The Admin Panel's Settings tab has Allow API Keys, off, and API keys on this instance.** Once it is on, the **Users** tab shows an **API Keys** badge beside each account that is not an administrator's. See [API keys](docs/USER_GUIDE.md#api-keys).
+
+- **The Admin Panel's Settings tab has a Sign-in section.** Password sign-in stays on, and signing in through an identity provider is off until you set it up. See [Signing In Through an Identity Provider](docs/OPENID_CONNECT.md).
+
+#### What to do afterwards, if it applies to you
+
+- **Reload any CozyVTT page left open through the upgrade.** Until you do, it runs 1.7.0's code against this release.
+
+### Added
+
+- **Administrators can add game systems from package files.** The **Game Systems** tab previews a package file or campaign archive, then imports, updates, disables or removes it, asking for a backup before an update; **About CozyVTT** shows each enabled package's licence. See [Game systems](docs/USER_GUIDE.md#game-systems-admins), and [Game System Packages](docs/GAME_SYSTEM_PACKAGES.md#try-it) to write one or try the example.
+
+- **Campaigns, characters and creatures can be on an installed game system.** Its sheets roll at the table and follow its hit points, initiative and conditions, and its creatures have stat blocks of its own. Archives and character files import only where the package is installed and enabled. See [The sheet of an installed game system](docs/PLAYER_GUIDE.md#the-sheet-of-an-installed-game-system).
+
+- **An update of a game system package keeps every value its new version has no place for.** A character's go to **Values no longer on the sheet**, a creature's into its notes. **Restore version** puts back the version an update replaced. See [Game systems](docs/USER_GUIDE.md#game-systems-admins).
+
+- **A game system in use can be removed without losing what is on it.** Its characters become Flexible sheets, GM-only values go to the GM's notes, and its campaigns and creatures go on with no game system. **Remove** asks for the package's id; download a backup first, as it cannot be undone. See [Game systems](docs/USER_GUIDE.md#game-systems-admins).
+
+- **Deleting a campaign can delete the files only it uses.** The last confirmation lists them, with a box to delete them along with the campaign; left unticked, every file moves to its uploader's personal library as before. See [Campaign Settings](docs/GM_GUIDE.md#campaign-settings).
+
+- **`d%` rolls a d100 in the dice roller.** See [The Dice Roller](docs/PLAYER_GUIDE.md#the-dice-roller).
+
+- **A script or another tool can use CozyVTT as you with a personal API key.** ([#109](https://github.com/CheekyChinchilla/CozyVTT/issues/109), [#111](https://github.com/CheekyChinchilla/CozyVTT/pull/111)) Keys are off until an administrator turns on **Allow API Keys** in **Settings**. Then administrators and the accounts given **API Keys** in **Users** make them under **Security** in **Profile**, each limited to the areas chosen. See [API keys](docs/USER_GUIDE.md#api-keys). Contributed by [hunter-read](https://github.com/hunter-read).
+
+- **People can sign in through your own identity provider.** ([#110](https://github.com/CheekyChinchilla/CozyVTT/issues/110), [#119](https://github.com/CheekyChinchilla/CozyVTT/pull/119)) Set up an OpenID Connect provider under **Sign-in** in **Settings**, beside passwords or instead of them. It can decide who is an administrator. See [Signing In Through an Identity Provider](docs/OPENID_CONNECT.md). Contributed by [hunter-read](https://github.com/hunter-read).
+
+### Changed
+
+- **Changes for scripts and integrations.** See [API changes in 1.8.0](docs/api-changes/1.8.0.md).
+
+- **A creature keeps the game system its stat block was made for.** In a Fantasy d20 or Horror d100 campaign, a creature from **Import 5E SRD** keeps its 5E stat block, editor and rolls, **Advantage** included. It rolls initiative from its Dexterity in a Fantasy d20 campaign and a plain d20 in Horror d100. See [Combat and Initiative](docs/GM_GUIDE.md#combat-and-initiative).
+
+- **The chat's To list goes back to Everyone once a whisper is sent.** The message area is tinted while a whisper is chosen. See [Whispering to one person](docs/USER_GUIDE.md#whispering-to-one-person).
+
+- **A table with no map has a Create Map button for the GM.** It opens the same window as **Create Map** in the **Map Library**; players see no button. See [Adding Maps to Your Campaign](docs/GM_GUIDE.md#adding-maps-to-your-campaign).
+
+- **A token added without dragging it goes near the middle of what you are looking at, on a free square.** That covers **Add to Map**, the Creature Library, token templates and the Token Manager. A name already on the map is numbered, such as "Goblin 2". See [Placing Tokens on the Map](docs/GM_GUIDE.md#placing-tokens-on-the-map).
+
+- **Damage and healing can be typed.** A box beside the hit point buttons on the roster and in **Edit Token** takes a whole number, and **Damage** and **Heal** apply it. See [The Campaign Roster](docs/GM_GUIDE.md#the-campaign-roster).
+
+- **A creature's Roll... list starts with its attacks and actions.** Saving throws, skills and ability checks follow. See [Rolling for NPC Tokens](docs/GM_GUIDE.md#rolling-for-npc-tokens).
+
+- **The Creature Library offers its Challenge Rating filter where creatures have one.** CR is a 5E rating, so a Fantasy d20 or Horror d100 campaign shows the filter once **All game systems** is chosen. See [The Creature Library](docs/GM_GUIDE.md#the-creature-library).
+
+- **The dashboard shows your pending invitations and your campaigns first.** The cards for characters, assets, documents and templates follow them, on a phone too. See [What's on the Dashboard](docs/USER_GUIDE.md#whats-on-the-dashboard).
+
+- **On a phone, Party opens on your own characters.** Campaign Info and **Leave Campaign** sit below the roster. See [On a phone](docs/PLAYER_GUIDE.md#on-a-phone).
+
+- **The Admin Panel's backups and restores run PostgreSQL 17's `pg_dump` and `psql`.** 17 is the nearest to the database's own version, 15, that the backend image's base now offers. A backup made by an earlier version restores as before. See [Database Backups](docs/DEPLOYMENT.md#database-backups).
+
+### Removed
+
+- **The GM's hand-over and a pending invitation's GM are no longer sent with the names versions before 1.7.0 used, for the event or for its fields.** A script or tool made for 1.6.0 or earlier that reads them needs the new names, which 1.7.0 already sent beside the old. See [API changes in 1.8.0](docs/api-changes/1.8.0.md).
+
+### Fixed
+
+- **A field you tap while a window is still opening keeps the focus.** On a slow device the window could move the focus to its first button a moment later, sending what you typed there.
+
+- **Closing a window opened by a button that was busy at the time, such as Save while it saves, puts the keyboard focus back on that button.** The focus was left on the page itself. That includes **Keep editing** after a character changed while you were editing it.
+
+- **A 5E ability score or a Fantasy d20 attribute score saves with its modifier and every total worked out from it.** That holds for a **Save** pressed straight from the score's box too, and a 5E score over 30 is caught as you type. See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
+
+- **A refused save of a character sheet or template names each field in words, such as "Strength modifier" or "Spellcasting spell save DC".** See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
+
+- **The dice roller takes `adv` or `dis` after a roll with one d20, such as `d20 adv` or `d20+5 dis`.** A refused roll quotes only what you typed. See [The Dice Roller](docs/PLAYER_GUIDE.md#the-dice-roller).
+
+- **A table with no map says "No map loaded" once, and tells players their GM has yet to put one on the table.** The GM's message points to **Map Library**. See [Adding Maps to Your Campaign](docs/GM_GUIDE.md#adding-maps-to-your-campaign).
+
+- **After a reconnect, the map and the roster show tokens and hit points as they are now.** Tokens moved, placed, removed, hurt or given a condition while you were away show at once, with no reload, and a change to hit points made while the roster is being read stays on screen. See [I lost connection mid-session](docs/USER_GUIDE.md#i-lost-connection-mid-session).
+
+- **A token no longer keeps its initiative number once it leaves the initiative tracker.** Removing it, or ending the fight, clears the number its **Initiative** box in **Edit Token** showed long after. See [Combat and Initiative](docs/GM_GUIDE.md#combat-and-initiative).
+
+- **Create Map in a Fantasy d20 campaign starts on the Alternating diagonal rule, the system's default.** It started on Flat in every campaign. See [Adding Maps to Your Campaign](docs/GM_GUIDE.md#adding-maps-to-your-campaign).
+
+- **A Horror d100 creature in a Horror d100 campaign takes its DEX as its initiative, as a character does.** Its token rolled a d20; now nothing is rolled and nothing appears in the dice log. In any other campaign it still rolls a plain d20. See [Combat and Initiative](docs/GM_GUIDE.md#combat-and-initiative).
+
+- **A condition typed with a "+" at the start, such as "+2 AC", shows an amber badge on its token.** It was drawn grey, like the count of conditions not shown. See [The Initiative Tracker](docs/PLAYER_GUIDE.md#the-initiative-tracker).
+
+- **Edit Token shows no Temp HP box on a Horror d100 creature.** The box and **Temporary HP...** follow the game system a creature's stat block was made for, so a 5E creature keeps them in a Horror d100 campaign, and one holding some shows the box to take them off. See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
+
+- **Roll... on a Horror d100 creature offers its rolls.** In a Horror d100 campaign it said "No stat block on this token" although the creature had one. It now lists each characteristic and skill as a 1d100 roll with its target, and the damage of its attacks. See [Rolling for NPC Tokens](docs/GM_GUIDE.md#rolling-for-npc-tokens).
+
+- **A creature's damage rolls are numbered in order.** Where an action's text held dice CozyVTT cannot roll, the next roll's number skipped one, such as **Damage 3** straight after **Damage 1**.
+
+- **A Flexible sheet's list can be used from the keyboard, by touch and with a screen reader.** A screen reader names each entry by the list's title and its place, such as "Inventory, entry 2". **Move up** and **Move down** move an entry, and the list's controls are 44 pixels on a touch screen. See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
+
+- **When a database migration fails, the backend's log names the migration that failed.** The command it suggested lists only the migrations still to run, so the failed one was never named. See [The backend keeps restarting, and its log says `Migration failed`](docs/DEPLOYMENT.md#the-backend-keeps-restarting-and-its-log-says-migration-failed).
+
+- **A screen reader reads the Temp HP box in Edit Token as "Temp HP (temporary hit points)".** The box had no name.
+
+- **On a touch screen, the choices offered when a character changed while you were editing it are big enough for a finger.** See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
+
+- **An instance always keeps an administrator who can sign in.** An administrator waiting for approval does not count, so the last approved administrator can give up the role or delete their account only once another administrator is approved. See [Per-User Permissions](docs/DEPLOYMENT.md#per-user-permissions).
+
+- **A screen reader names more controls.** The **Allow Public Registration** and **Require Admin Approval** switches, the **Global Assets** and **Templates** badges in **Users**, the **Map Name** box, the Creature Library's search and the box that confirms deleting your account had no name, or one shared by every row. **Skip to main content** now works on the two-factor pages.
+
+- **The sign-up page says registration is closed when the server takes none.** Opened by its address with public registration off, it showed its form, and sending it was refused.
+
+- **An administrator without two-factor authentication can sign in and open CozyVTT when their two-factor deadline cannot be read.** Both answered with an error. The reminder to turn on two-factor shows again once it can be read.
+
+### Security
+
+- **A security advisory against the library behind the live connections is cleared, in the backend and the frontend.** The update changes nothing in how the app behaves.
+
+- **A security advisory against a library the backend's database migration tool uses is cleared.** The update changes nothing in how the app behaves.
+
+## [1.7.1] - 2026-12-07
+
+### Upgrading from 1.7.0
+
+1.7.1 is 1.7.0 with a backend image that builds on the current base image. Nothing else differs: there is no database change and no new setting, and nothing existing is changed or removed. It is the version to check out when going back to 1.7 from a later release: follow that release's steps for going back, with `v1.7.1` wherever they name `v1.7.0`.
+
+```bash
+git fetch --tags origin
+git checkout v1.7.1
+docker compose up -d --build
+```
+
+The backend and frontend containers are rebuilt and recreated. `docker compose ps` should show the backend as `healthy` within a minute or two.
+
+### Fixed
+
+- **The backend image builds on the current base image.** It installs the PostgreSQL 17 client, which every recent release of the base image packages. Backups made by 1.7.0 restore as before.
+
+## [1.7.0] - 2026-11-12
+
+### Upgrading from 1.6.0
+
+**This release changes your database. Back up before you upgrade.** The names CozyVTT stores for its game systems and for the game master's role have changed, and the Horror d100 character sheet has been rebuilt on the open d100 rules. Every campaign, character and template you have is kept. Every saved Horror d100 character is converted to the rebuilt sheet and keeps its original values beside the new ones. Once you have upgraded, the only way back to 1.6.0 is the backup you take now.
+
+1. Back up, with the stack running (see [Database Backups](docs/DEPLOYMENT.md#database-backups)):
+
+   ```bash
+   ./backend/scripts/backup.sh
+   ```
+
+   It ends with `Backup complete:` and the file it wrote, `./backups/cozyvtt_YYYYMMDD_HHMMSS.sql.gz`. Copy the `backend/uploads/` folder somewhere safe as well. A backup made with **Create Backup** in the Admin Panel holds both and does as well.
+
+2. Rebuild and restart:
+
+   ```bash
+   git pull origin main
+   docker compose up -d --build
+   ```
+
+On the first start two things happen by themselves, in this order, before CozyVTT answers anyone:
+
+1. **A database migration renames the stored values.** Each campaign, character, character template and creature keeps its game system under the system's new name, and each GM keeps the role under its new name. The GM's chat messages, the drawings for the GM alone, and the stat blocks of creatures and tokens are renamed the same way. Anything a script stored for the unfinished fourth game system is kept and now has no game system. No row is deleted, and the migration is undone as a whole if any part of it fails.
+2. **The backend converts every saved Horror d100 character and character template to the rebuilt sheet,** one at a time. **What you will notice** below says what changes on them. Sheets of the other systems are left as they are.
+
+The first start takes longer than usual on a large instance. The migration writes the campaigns, characters, character templates and creatures out again, so the database's disk needs free space of about their size for it; if the disk fills, the migration fails with nothing changed. To see how it went:
+
+```bash
+docker compose logs backend | grep -i -e migrat -e "Horror d100"
+```
+
+You should see `Migrations completed successfully`. If the instance has Horror d100 characters or templates from before this release, a line reading `Converted the stored Horror d100 sheets to the rebuilt sheet` follows, with how many were converted (`converted`), how many of those kept a value it could not place (`keptValues`) and how many could not be converted (`failed`). Each sheet that kept such a value has a line of its own with the sheet's id, and so does each that could not be converted. A sheet that could not be converted is still shown in the rebuilt shape, and every later start tries it again.
+
+There is no new or removed setting, and no manual step. The backend and frontend containers are rebuilt with the new code. `nginx/nginx.conf` and `docker-compose.yml` do not change, so `git pull` does not stop at your own edits to them, and a proxy of your own in place of the bundled nginx needs nothing new.
+
+Coming from 1.5.4 or earlier, read the **Upgrading** notes of every release in between too, oldest first. The commands are the same, and the migration and the conversion run whatever version you come from.
+
+An install without Docker upgrades with the commands in [Without Docker](docs/DEPLOYMENT.md#without-docker): its `npx prisma migrate deploy` runs the migration, and the restart after it converts the sheets.
+
+**If the migration fails.** The backend's log shows `Migration failed`, and `docker compose ps` shows the backend as `Restarting`. Your data is as it was before the upgrade. The database has noted a migration that did not finish, though, and the backend does not start until you clear that note and let the migration run again. The log gives the cause once, at the first failure, and the section linked below shows how to find it. Where there is a cause you can remove, such as a full disk, remove it first. Then:
+
+```bash
+docker compose run --rm -u appuser --entrypoint ./node_modules/.bin/prisma backend migrate resolve --rolled-back 20261220010000_name_systems_and_gm_role
+docker compose up -d
+```
+
+The first command should say the migration is marked as rolled back. The backend may then take a minute or two to come up, after which `docker compose ps` shows it as `healthy`. `docker compose exec` is no use here, because it needs a running backend. Without Docker, run `npx prisma migrate resolve --rolled-back 20261220010000_name_systems_and_gm_role` in the `backend` folder, then `npx prisma migrate deploy` again. If the migration fails a second time, go back to 1.6.0 as described next and open an issue with the last lines of `docker compose logs backend`. See [The backend keeps restarting, and its log says `Migration failed`](docs/DEPLOYMENT.md#the-backend-keeps-restarting-and-its-log-says-migration-failed).
+
+**Going back to 1.6.0 needs the backup from step 1.** 1.6.0 cannot read a database this release has renamed, so checking out the old code is not enough. From the CozyVTT folder, with your own backup's name in the second line:
+
+```bash
+docker compose stop backend
+./backend/scripts/restore.sh ./backups/cozyvtt_20260101_030000.sql.gz
+git checkout v1.6.0
+docker compose up -d --build
+```
+
+The backend is stopped first so that this release cannot upgrade the restored database again. The restore script asks you to type `yes`, and prints `Restore complete` when it is done; leave out the restart it then suggests, since the last line starts 1.6.0. Everyone signs in again afterwards. With a backup from the Admin Panel, a `.zip`, use these three lines in place of the second, then delete `restore-me.sql.gz`:
+
+```bash
+(umask 077; sudo unzip -p backend/backups/backup-2026-01-01T03-00-00.zip database.sql | gzip > restore-me.sql.gz)
+./backend/scripts/restore.sh restore-me.sql.gz
+sudo unzip -o backend/backups/backup-2026-01-01T03-00-00.zip 'uploads/*' -d backend/
+```
+
+The restore also takes back everything done since the upgrade. After going back, reload every open CozyVTT tab, since a page still open from this release sends 1.6.0 requests it refuses. To upgrade again later, run `git checkout main` before `git pull origin main`. Without Docker, stop the backend, restore the backup with `DATABASE_URL` set as [Via the included scripts](docs/DEPLOYMENT.md#via-the-included-scripts) shows, run `git checkout v1.6.0`, then run the commands in [Without Docker](docs/DEPLOYMENT.md#without-docker) from `cd backend` on, which build and start 1.6.0.
+
+**Campaign exports and character files go forward only.** A campaign archive or a character file made by any older version imports into this release with its game system, and a Horror d100 character file is converted as it is imported. The files this release writes carry the new names. 1.6.0 and older refuse such a character file, and import such an archive with no game system and without its drawings for the GM alone.
+
+**Backups from older versions still restore.** A backup made by any version from 1.5.0 to 1.6.0 restores into this release and ends up renamed and converted, as an upgraded instance does. The Admin Panel's restore does that before it finishes. After `restore.sh`, restart the backend straight away, because the running backend cannot read the restored database until it has. See [Database Backups](docs/DEPLOYMENT.md#database-backups).
+
+#### What you will notice
+
+- **People who registered, and the administrator the setup wizard made, show when they last signed in.** In the Admin Panel's **Users** tab, an account that still shows **Never signed in** gets its date the next time its owner opens CozyVTT.
+
+- **Someone who uploaded a campaign picture but does not run the campaign may be asked to try again later before deleting or moving it.** That happens while handouts from before 1.6.0 are still being checked for the pictures they show.
+
+- **The game systems are now called 5E (SRD 5.1), Fantasy d20 (ORC) and Horror d100.** Every campaign, character and template keeps its system under the new name.
+
+- **The campaign's game master is now called the GM.** A player sees it in the **Campaign Roster**, in **Campaign Info** and in the chat's **To** list.
+
+- **The Admin Panel's Status card may say Degraded where it said Healthy.** Its **WS** part now tries a live connection from your browser, so behind a proxy that does not pass WebSocket connections it says **Polling only**. See [Minimum proxy requirements](docs/DEPLOYMENT.md#minimum-proxy-requirements).
+
+- **A Horror d100 character's characteristics are on a new scale: each old number divided by 5 and rounded to the nearest whole number.** A STR of 60 is now 12, and a click on it rolls at five times that, 60%.
+
+- **A Horror d100 character's APP is now CHA.** Its number is converted like the others, and EDU is now optional.
+
+- **Luck on a Horror d100 sheet is a roll at five times POW.** The Luck score a character had is kept in **Original values** and is no longer used.
+
+- **Every Horror d100 skill the rebuilt sheet lists keeps the value it had.** Some sit under new names, such as **Insight** for Psychology and **Fine Manipulation** for Locksmith.
+
+- **Charm, Intimidate, Survival and Art/Craft are under Own Skills where a character had used them.** One left at its starting value, with no specialisation, note or tick, is off the sheet and still listed in **Original values**.
+
+- **A Horror d100 character's hit points and power points are worked out again from the new characteristics.** The damage taken and the points spent are kept.
+
+- **A Horror d100 character's maximum Sanity is now 100 less its Knowledge (Blasphemous Lore), and at most 99.** Current Sanity above the new maximum comes down to it, and the Sanity numbers the character had are in **Original values**.
+
+- **MOV is 10 on every converted Horror d100 character.** You can change it in the editor.
+
+- **Each filled box of the Horror d100 Backstory tab is now a titled note on the Story tab.** So are a character's talents, its long-term insanity tick and the notes it had under Luck, and notes can be added, renamed, moved and removed.
+
+- **Original values, at the bottom of a converted character's Story tab, lists the numbers it had before the upgrade.** The character's owner and the campaign's GM see it, and nobody can change it. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+#### What to do afterwards, if it applies to you
+
+- **Reload any CozyVTT page left open through the upgrade.** Until you do, it can lose the GM's controls, and it shows a Horror d100 sheet wrongly and cannot save one.
+
+- **If you play Horror d100, ask each player to look over their character.** Any number on it can be set to what your table wants, and **Original values** shows what it was. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **If the backend log names a Horror d100 sheet that kept values it could not place, open that character.** The values are listed under **Kept as written** in its **Original values**, for its owner or the GM to put where they belong.
+
+- **If you copied very deeply nested folders into `backend/uploads/` by hand, make a new backup after the upgrade.** A restore now refuses a backup holding a name over 1,024 bytes; this version's **Create Backup** leaves such a file out and logs its name. See [Database Backups](docs/DEPLOYMENT.md#database-backups).
+
+- **If a campaign has a picture or sound uploaded before 1.5.2 under a file name over 500 characters, export it again.** An archive made before this version leaves that file out when it is imported. See [Campaign Export & Import](docs/GM_GUIDE.md#campaign-export--import).
+
+- **If other people use your instance, keep About CozyVTT where they can open it.** The licences of the game rules CozyVTT uses ask for their credits, which that window shows, so a change of your own to the app must leave it in place. See [the hardening checklist](docs/DEPLOYMENT.md#hardening-checklist).
+
+### Added
+
+- **The GM can make a member a spectator, or a player again.** Choose **Player** or **Spectator** beside them on the **Members** tab of **Campaign Settings**, and their open page follows at once. Each button on a member's row is now big enough for a finger. See [Changing a member's role](docs/GM_GUIDE.md#changing-a-members-role).
+
+- **You can change your email address from your Profile & Settings page.** **Change Email** asks for your current password, and the old address is sent a notice when your instance sends email. Five tries an hour are allowed. See [Changing Your Email Address](docs/USER_GUIDE.md#changing-your-email-address).
+
+- **A player with no token on a lit map is told why it is black.** A line at the foot of the map tells them to ask the GM for a token to see through, in the spirit realm too. **Preview Player View** shows it. See [Why parts of the map are dark](docs/PLAYER_GUIDE.md#why-parts-of-the-map-are-dark).
+
+- **A 5E character can roll initiative with advantage.** Tick **Advantage on initiative** on the sheet's **Combat** tab, and initiative rolls two d20s and keeps the higher. A level of exhaustion or the Poisoned condition on the sheet cancels it. See [Rolling Your Own Initiative](docs/PLAYER_GUIDE.md#rolling-your-own-initiative).
+
+- **About CozyVTT shows the credits for the game rules it uses, and CozyVTT's own licence notices.** Open it from the dashboard, your profile, the sign-in page or a campaign's **Campaign Info**. See [Credits](docs/USER_GUIDE.md#credits).
+
+- **A Horror d100 sheet lists armor.** Each piece has a name, an armor value and notes, on the **Combat** tab. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+### Changed
+
+- **Changes for scripts and integrations.** See [API changes in 1.7.0](docs/api-changes/1.7.0.md).
+
+- **CozyVTT stores the game systems and the GM's role under its own names.** The upgrade renames them in your database, and campaign archives and character files written from now on carry the new names. Files from older versions still import; an older version does not read the new ones in full. See [Importing a Campaign](docs/GM_GUIDE.md#importing-a-campaign).
+
+- **The Horror d100 sheet is rebuilt on the open d100 rules.** Characteristics are on the rules' scale, with CHA in place of APP and EDU optional, and each rolls at five times its value. Hit points, power points, the damage modifier and maximum Sanity follow the rules' formulas. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **Every saved Horror d100 character and template is converted to the rebuilt sheet.** Each keeps its damage taken, its text and the value of every skill the rebuilt sheet has, and **Original values** on the Story tab shows the owner and the GM every number it had. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **The initiative tracker shows you its up and down arrows while you move through a combatant's row with the keyboard.** They show over the combatant's picture. A screen reader now names the combatant on each row's dice button and bin. See [Managing Turn Order](docs/GM_GUIDE.md#managing-turn-order).
+
+- **Mapmaker adds your rooms' walls in one step when you save.** A save with many rooms can no longer be stopped part-way by the request limit everyone on one internet connection shares. Mapmaker says how many walls the map could not take, and why. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **Mapmaker shows a texture while you drag.** A **Brush** stroke, a filled **Rectangle** or **Ellipse** and a **Room**'s floor showed in their plain colour until you let go. They now show in the **Texture** they are painted in. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **The backend no longer installs the unzipper package and the ten packages it brought.** Campaign imports and backup restores read archives with yauzl, which brings one. Every archive CozyVTT has written is read as before.
+
+- **Horror d100 skills are the open rules' list, in six categories, each with its base chance.** Skills with specialties, such as Firearm, Knowledge and Science, take the rows you add, **Own Skills** takes any other skill, and every skill has a line for notes. A value can be anything from 0 up. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **The Horror d100 Backstory tab is now the Story tab, with notes you title yourself.** **Add Note** adds one, and each can be renamed, moved up or down and removed. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **A Horror d100 weapon's damage takes `+dm` for the damage modifier.** `+DB` rolls it too, and a modifier of None adds nothing. **Add Weapon** starts a weapon as a fist, **Brawl** at `1D3+dm`, and each weapon has a line for notes. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+- **A Horror d100 roll is named for what it tests.** A click on STR rolls Effort, and the other characteristics roll Stamina, Idea, Luck, Agility, Charm and Knowledge, each at five times the characteristic. SIZ has no roll. See [Rolling from your sheet](docs/PLAYER_GUIDE.md#rolling-from-your-sheet).
+
+- **A Horror d100 character's hit points can go below 0.** The **−** and **−5** buttons on the roster card stopped at 0. The open rules keep count below it, so the card now shows a negative number. See [Campaign Info](docs/PLAYER_GUIDE.md#left-sidebar--campaign-info).
+
+- **Opening and saving a Horror d100 sheet changes only what you edit.** The editor used to work the derived numbers out again each time it opened.
+
+- **The token editor offers four Horror d100 conditions: Major Wound, Dying, Unconscious and Temporary Insanity.** The rebuilt sheet has no fifth. A token that carries it keeps it, shown as one you typed, and a character's tick for it became a note on the Story tab. See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
+
+- **A Horror d100 creature's sixth characteristic is labelled CHA.** It was APP, and no creature's numbers change. See [Saving Throws and Skills](docs/GM_GUIDE.md#saving-throws-and-skills).
+
+- **The example characters are rewritten.** The ready-made characters and the example character files are new, the Horror d100 detective spends the skill points the open d100 rules give a starting character, and the 5E **Background** box and **Create Campaign**'s name box show new examples. Characters you already made from them stay as they are.
+
+- **The token editor's Effects list no longer offers Hexed.** A token already marked **Hexed** keeps it, shown as a condition of your own. See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
+
+- **CozyVTT calls the campaign's game master the GM everywhere.** The screens, messages and guides say GM, and the invitation email, **Create Campaign** and an empty dashboard say game master. See the [GM Guide](docs/GM_GUIDE.md).
+
+- **The 5E sheet's text for each level of exhaustion is reworded.** The effects are the same. The examples under the spell save DC, in the Creature Library's and the Token Manager's name boxes and for a saved roll's name are new.
+
+- **The Creature Library shows the SRD 5.1's credit wherever its creatures may be shown.** The credit is the SRD's own sentence in larger type, with a line saying CozyVTT reformatted and reworded the material, and it shows for **Favorites** and for copies too. The source filter's **SRD (Official)** is now **SRD 5.1**.
+
+- **The three game systems have new names.** The fifth edition fantasy system is **5E (SRD 5.1)**, the three-action fantasy system is **Fantasy d20 (ORC)**, whose first **Theme Color** choice is now called **Royal Blue**, and the percentile horror system is **Horror d100**. See [Character Sheets by Game System](docs/USER_GUIDE.md#character-sheets-by-game-system).
+
+- **The third-party credits are now in `THIRD_PARTY_CREDITS.md`.** The file was `THIRD_PARTY_LICENSES.md`; its content is the same, and a bookmark to the old name needs the new one.
+
+### Removed
+
+- **The unfinished sheet for a fourth game system is gone.** The app never offered it, but a script could make campaigns, characters, templates and creatures for it. All are kept, with no game system: such a campaign plays as one with none, and such a character or template opens as a Flexible sheet. See [Unsupported system](docs/USER_GUIDE.md#unsupported-system).
+
+- **The Horror d100 sheet no longer has half and fifth values, a Luck score, Build, or a lore box of its own.** A character's old Luck score, Build and MOV are in **Original values**, and Knowledge (Blasphemous Lore) on the Skills tab holds the larger of the lore skill and the old box, at most 99. See [Horror d100](docs/USER_GUIDE.md#horror-d100).
+
+### Fixed
+
+- **A token moved just after you lost control of it goes back where it stands on your screen.** A move with the arrow keys, or a drag your screen still allowed, was refused but stayed where you put it until the token moved again or the page was reloaded.
+
+- **A campaign page that reconnects after you left, were removed or the campaign was deleted says so and goes to your dashboard.** It stayed on a table that no longer worked. Opening a campaign you are not in does the same. See [If you leave or are removed](docs/PLAYER_GUIDE.md#if-you-leave-or-are-removed).
+
+- **A campaign page joining the table as you leave the campaign says you left.** It used to say you were removed.
+
+- **The setup wizard's administrator and people who registered now show when they last signed in.** In the Admin Panel's **Users** tab they showed **Never signed in**, with **Invite** offered. Accounts already in use correct themselves when their owner next opens CozyVTT. See [User Accounts](docs/USER_GUIDE.md#user-accounts).
+
+- **Someone who uploaded a campaign picture but does not run the campaign, a former GM among them, can no longer delete or move it while a handout from before 1.6.0 still shows it.** Those handouts are checked first, and you are asked to try again later while some are unchecked. See [Viewing and Managing Assets](docs/USER_GUIDE.md#viewing-and-managing-assets).
+
+- **The notes under the portrait in the sheet editors stay under the portrait.** On a wider screen **Saves as personal token** ran into the field beside it, such as the Horror d100 **Age** box. They now wrap to the portrait's width.
+
+- **A Fantasy d20 sheet waits for you to choose its Class DC's Key Attribute.** New sheets started with Strength, and on a sheet with none the editor showed a different Class DC from the sheet. Both now read 10 until you choose one. See [Fantasy d20 (ORC)](docs/USER_GUIDE.md#fantasy-d20-orc).
+
+- **A Horror d100 creature can have characteristics over 30 and skills over 50.** The Creature Library and the token editor would not save them. A characteristic and a skill can now each be up to 999. See [Saving Throws and Skills](docs/GM_GUIDE.md#saving-throws-and-skills).
+
+- **In a 5E campaign, a creature made for another game system rolls a plain d20 for initiative.** Its Dexterity was read as a 5E score, which could give it up to +10. See [Adding Combatants](docs/GM_GUIDE.md#adding-combatants).
+
+- **Mapmaker's notice of room walls not added after a save reads correctly.** It had a capital letter mid-sentence when none were added, and a second full stop after some reasons. On a map that holds as many walls as it can, it now says to remove some before drawing the rest. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **A turn the server refuses shows the token facing the way the server holds it, another member's turn included.** If someone else turned the token while your turn waited, the refusal showed the facing from before your turn until something on the map changed again. See [Turning a Token](docs/GM_GUIDE.md#turning-a-token).
+
+- **A quick third tap or click where you ended a wall line starts a new line there.** It did nothing with a mouse, on a zoomed-out touch screen or with **Snap to grid** off. A double tap or double-click no longer drops a wall polygon under three corners. See [The Wall Drawing Tool](docs/GM_GUIDE.md#the-wall-drawing-tool).
+
+- **The Admin Panel's Status card checks live connections from your browser.** Its **WS** light was green whenever the backend ran, even behind a proxy that refused live connections. Each part now says **Working** or **Down** in words, and **WS** can say **Polling only**. See [Health Check Endpoint](docs/DEPLOYMENT.md#health-check-endpoint).
+
+- **On a touch screen, Mapmaker shows the see-through stamp as soon as your finger touches the map.** It showed only once the finger slid, so you could not see where a tap would paint the stamp before lifting. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **Done in Mapmaker finishes the polygon or curve you are drawing.** It dropped them. Each is painted as `Enter` paints it, and a polygon with fewer than three corners is kept for when you open Mapmaker again. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **Mapmaker adds your rooms' walls where their floors are, even if the map's size is changed on another device while you save.** The walls went in at the size your screen still showed, away from the floors.
+
+- **Mapmaker puts down a selection you moved or pasted, and keeps it in your draft, when you switch to another tab or app.** A phone that closed the page in the background lost it, with no draft at all if it was your only change. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
+
+- **A damaged or hand-made backup or campaign archive no longer stops the server.** A backup holding a file name the server cannot write ended the backend, and an archive the import refused could too. Both are now refused with the reason, and nothing changes. See [Database Backups](docs/DEPLOYMENT.md#database-backups).
+
+- **A damaged campaign archive is refused with a plain message.** One whose directory placed a file far past its end was answered as a server problem. The import window now says "The file is not a ZIP archive, or it is damaged." See [Campaign Export & Import](docs/GM_GUIDE.md#campaign-export--import).
+
+- **A campaign exports and imports with a picture or sound uploaded before 1.5.2 under a file name over 500 characters.** The import left that file out. The archive now carries the name shortened to 255 characters. See [Campaign Export & Import](docs/GM_GUIDE.md#campaign-export--import).
+
+- **After you remove a member, the keyboard focus stays in the Members list.** It fell to the page, so you had to tab from the top again. It now moves to the next member, or the one above when you removed the last. See [Removing a Player](docs/GM_GUIDE.md#removing-a-player).
+
+- **A creature's ability score of 0 stays 0 in the Creature Library and the token editor.** Typing 0, or emptying the box, changed it to 10. An emptied box now keeps its score, and one past the highest allowed drops to it when you leave the box. See [Saving Throws and Skills](docs/GM_GUIDE.md#saving-throws-and-skills).
+
+- **Campaign Info names your role as Player or Spectator.** **Your role** showed it in capitals, as PLAYER or SPECTATOR.
+
+- **What you draw with the wall tool on a touch screen shows at once.** A **Polygon**'s corners and edges stayed hidden, and walls kept their old colour after you picked a **Wall color**, until something else redrew the map. See [The Wall Drawing Tool](docs/GM_GUIDE.md#the-wall-drawing-tool).
+
+- **A creature's score boxes show the whole score.** In **Edit Token** a score of two or more digits could be cut off at the edge of its box. Scores of up to four digits now fit there and in the Creature Library's form. See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
+
+- **A backend stopped while it is still starting no longer takes ten and a half minutes to stop.** Stopped, restarted or upgraded while it waited for the database or ran its migrations, it ran until Docker ended it at that limit. It now stops once that step is done. See [Stopping and Starting](docs/DEPLOYMENT.md#stopping-and-starting).
+
+- **A roll's subtracted modifier shows with a minus.** Under a roll such as `1d20-1`, the small box for the modifier read "+1". It now reads "-1", and a multiplied or divided one reads "×2" or "÷2".
+
+- **The roll menu heads a Horror d100 character's first rolls Characteristics.** It read **Abilities**, which the sheet does not call them.
+
+- **Add Combatant names each token's kind as NPC, Player or Object.** It read "Npc".
+
+- **A GM's own secret roll says it is hidden from the players.** It said the GM could still see it, which is how it reads for a player's roll.
 
 ## [1.6.0] - 2026-11-09
 
@@ -42,9 +614,9 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 - **The chat has a To list above the message box.** It starts at **Everyone**, so a message goes to the whole table until someone chooses a person.
 - **On a phone or a tablet, the map's toolbar, the menus and many buttons are bigger, and text in boxes is at least 16 pixels high.** With a mouse they look as before.
 - **Players can draw on the map.** **Players may draw** is on in every campaign after the upgrade (turn it off in **Campaign Settings**, on the **General** tab), and drawings show over fog and the dark for everyone, so a note to keep from players needs **Only I can see this**.
-- **A D&D 5e or Pathfinder 2e sheet you can roll from has Roll mode in its header.** It starts at **Normal** each time the sheet opens, so a click rolls as before.
+- **A 5E or Fantasy d20 sheet you can roll from has Roll mode in its header.** It starts at **Normal** each time the sheet opens, so a click rolls as before.
 - **In a long session the chat holds the newest 400 messages.** **Load More**, at the top of the chat, brings back older ones.
-- **A player can no longer turn their token while the session is paused or has ended.** The DM turns any token at any time.
+- **A player can no longer turn their token while the session is paused or has ended.** The GM turns any token at any time.
 - **Below 1,024 pixels wide the campaign page has a phone layout, and the Desktop Required notice is gone.** That is a phone, most tablets held upright, or a narrow browser window at the usual text size.
 - **A player's Asset Library no longer lists the pictures of maps the table is not on.** Each comes back while the table is on a map using it.
 - **Just after the upgrade, a map picture in an older handout may not load for players.** The server reads each handout once, a few at a time as the table plays; opening the handout again afterwards shows the picture.
@@ -58,19 +630,19 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 ### Added
 
-- **Whisper to one person in the chat.** ([#45](https://github.com/CheekyChinchilla/CozyVTT/issues/45)) Choose someone in the **To** list above the chat box, or type `/w` and their name; only the two of you see it, and the DM sees a whisper only when they are one of the two. Whispers are stored like the rest of the chat, so whoever runs the server can read them in its database and backups. See [Whispering to one person](docs/USER_GUIDE.md#whispering-to-one-person).
+- **Whisper to one person in the chat.** ([#45](https://github.com/CheekyChinchilla/CozyVTT/issues/45)) Choose someone in the **To** list above the chat box, or type `/w` and their name; only the two of you see it, and the GM sees a whisper only when they are one of the two. Whispers are stored like the rest of the chat, so whoever runs the server can read them in its database and backups. See [Whispering to one person](docs/USER_GUIDE.md#whispering-to-one-person).
 
-- **Draw on the map.** ([#46](https://github.com/CheekyChinchilla/CozyVTT/issues/46)) **Draw**, in the map's toolbar, has a pen, lines, arrows, shapes and text labels that everyone on the map sees, over tokens, fog and the dark. The DM can keep a drawing to themselves with **Only I can see this**, and players draw while **Players may draw** is on, except while the session is paused or has ended. See [Drawing on the map](docs/DM_GUIDE.md#drawing-on-the-map) and [Drawing and pointing](docs/PLAYER_GUIDE.md#drawing-and-pointing).
+- **Draw on the map.** ([#46](https://github.com/CheekyChinchilla/CozyVTT/issues/46)) **Draw**, in the map's toolbar, has a pen, lines, arrows, shapes and text labels that everyone on the map sees, over tokens, fog and the dark. The GM can keep a drawing to themselves with **Only I can see this**, and players draw while **Players may draw** is on, except while the session is paused or has ended. See [Drawing on the map](docs/GM_GUIDE.md#drawing-on-the-map) and [Drawing and pointing](docs/PLAYER_GUIDE.md#drawing-and-pointing).
 
 - **A laser pointer for the map.** **Laser pointer**, in the drawing tools, draws a trail everyone sees as you drag, which fades within 3 seconds and is never kept. See [Drawing and pointing](docs/PLAYER_GUIDE.md#drawing-and-pointing).
 
-- **Draw a map in CrazyVTT.** ([#46](https://github.com/CheekyChinchilla/CozyVTT/issues/46)) **Create Map** has **Draw a map**, a blank map you paint with **Mapmaker**: brushes, shapes, textures, rooms that add their own walls, stamps, fill, text and more. **Save** writes the painting over the map's picture after asking and keeps no earlier version, so download the picture first to keep it; an unsaved painting is kept as a draft in the browser. See [Drawing a map](docs/DM_GUIDE.md#drawing-a-map).
+- **Draw a map in CozyVTT.** ([#46](https://github.com/CheekyChinchilla/CozyVTT/issues/46)) **Create Map** has **Draw a map**, a blank map you paint with **Mapmaker**: brushes, shapes, textures, rooms that add their own walls, stamps, fill, text and more. **Save** writes the painting over the map's picture after asking and keeps no earlier version, so download the picture first to keep it; an unsaved painting is kept as a draft in the browser. See [Drawing a map](docs/GM_GUIDE.md#drawing-a-map).
 
-- **Prepare a map while your players keep playing.** **Open to prepare**, on a map's card in the **Map Library**, opens a map on the DM's screen only; players are sent nothing of it until **Bring everyone here**. See [Preparing a map while the table plays](docs/DM_GUIDE.md#preparing-a-map-while-the-table-plays).
+- **Prepare a map while your players keep playing.** **Open to prepare**, on a map's card in the **Map Library**, opens a map on the GM's screen only; players are sent nothing of it until **Bring everyone here**. See [Preparing a map while the table plays](docs/GM_GUIDE.md#preparing-a-map-while-the-table-plays).
 
 - **The campaign page fits a phone.** ([#31](https://github.com/CheekyChinchilla/CozyVTT/issues/31)) Below 1,024 pixels wide the map fills the screen, with **Map**, **Chat**, **Dice**, **Initiative**, **Party** and **More** along the bottom, each opening its panel as a sheet over the map. Every control there is at least 44 by 44 pixels, and the on-screen keyboard never covers what you type. See [The campaign page on a phone or tablet](docs/USER_GUIDE.md#the-campaign-page-on-a-phone-or-tablet).
 
-- **CrazyVTT can go on a phone's or a tablet's home screen,** from the browser's own menu. It opens full screen at the dashboard, without the browser's address bar; on Android, Chrome installs it full screen only from an `https://` address. See [Adding CrazyVTT to your home screen](docs/USER_GUIDE.md#adding-cozyvtt-to-your-home-screen).
+- **CrazyVTT can go on a phone's or a tablet's home screen,** from the browser's own menu. It opens full screen at the dashboard, without the browser's address bar; on Android, Chrome installs it full screen only from an `https://` address. See [Adding CrazyVTT to your home screen](docs/USER_GUIDE.md#adding-crazyvtt-to-your-home-screen).
 
 - **The table works by touch on a tablet.** Pinch to zoom, drag to move the view, slide a finger to carry a token, and press and hold a token or a door for its menu or empty ground to ping it. A tap on a token shows its card, and the new **Ping** button pings the next spot you tap. See [On a touch screen](docs/PLAYER_GUIDE.md#on-a-touch-screen).
 
@@ -78,27 +650,27 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **A roll from a character sheet shows that it went.** The stat pressed gives a short pulse, a phone that allows it gives a short buzz, and while the **Dice** panel is off the screen a message gives the result, such as "Longsword Attack: 17". See [Rolling from your sheet](docs/PLAYER_GUIDE.md#rolling-from-your-sheet).
 
-- **Roll with advantage or disadvantage from a sheet on a phone or a tablet.** On a D&D 5e or Pathfinder 2e sheet, press and hold a stat for its **Normal**, **Advantage** and **Disadvantage** menu. A D&D 5e or Pathfinder 2e sheet also has **Roll mode** in its header on every device, which applies to every check, save, skill and attack you roll from it until you change it or close the sheet. See [Rolling from your sheet](docs/PLAYER_GUIDE.md#rolling-from-your-sheet).
+- **Roll with advantage or disadvantage from a sheet on a phone or a tablet.** On a 5E or Fantasy d20 sheet, press and hold a stat for its **Normal**, **Advantage** and **Disadvantage** menu. A 5E or Fantasy d20 sheet also has **Roll mode** in its header on every device, which applies to every check, save, skill and attack you roll from it until you change it or close the sheet. See [Rolling from your sheet](docs/PLAYER_GUIDE.md#rolling-from-your-sheet).
 
 - **Move, turn and step through tokens from the keyboard.** Click a token to select it, then use the arrow keys to move it, **[** and **]** to turn it, **,** and **.** to step to the next token and **Enter** for its menu. Keyboard moves follow the same rules as the mouse. See [Moving Your Token](docs/PLAYER_GUIDE.md#moving-your-token).
 
-- **A list of the map's keyboard shortcuts.** Press **?** on the map, or click **Keyboard shortcuts** in the header, to see every key the map takes. See [Keyboard Shortcuts](docs/DM_GUIDE.md#keyboard-shortcuts).
+- **A list of the map's keyboard shortcuts.** Press **?** on the map, or click **Keyboard shortcuts** in the header, to see every key the map takes. See [Keyboard Shortcuts](docs/GM_GUIDE.md#keyboard-shortcuts).
 
 - **While you hold a token, the map shows how far it has come.** The bottom left of the map shows the distance, such as "Carried 15 ft (3 sq)", measured as the **Ruler** measures. See [Moving Your Token](docs/PLAYER_GUIDE.md#moving-your-token).
 
-- **Follow my selection in Player Preview.** The box beside **Preview Player View** offers **Follow my selection**, which shows what the token you select sees; it never falls back to your own view. See [Previewing the Player View](docs/DM_GUIDE.md#previewing-the-player-view).
+- **Follow my selection in Player Preview.** The box beside **Preview Player View** offers **Follow my selection**, which shows what the token you select sees; it never falls back to your own view. See [Previewing the Player View](docs/GM_GUIDE.md#previewing-the-player-view).
 
 - **The AoE Shape panel has a Snap to grid box.** Unticked, a shape goes exactly where you click or tap, which a finger or a stylus could not do before. On a touch screen, slide from a cone's or a line's origin to aim it. See [Measuring and Spell Areas](docs/PLAYER_GUIDE.md#measuring-and-spell-areas).
 
-- **On a touch screen the DM moves a combatant up or down the order with arrows on its row.** Dragging by touch does not work in every browser. See [Managing Turn Order](docs/DM_GUIDE.md#managing-turn-order).
+- **On a touch screen the GM moves a combatant up or down the order with arrows on its row.** Dragging by touch does not work in every browser. See [Managing Turn Order](docs/GM_GUIDE.md#managing-turn-order).
 
-- **Reset position puts the DM's tool panels back in their corner.** The bar above the **Fog of War**, **Walls** and **Lights** panels offers it once you have moved them.
+- **Reset position puts the GM's tool panels back in their corner.** The bar above the **Fog of War**, **Walls** and **Lights** panels offers it once you have moved them.
 
-- **The Walls panel has buttons for what took a key or a double-click.** **Done**, **Cancel**, **Add to selection** and **Delete segment** sit in the panel, and its **Undo** now does what **Ctrl+Z** does. See [The Wall Drawing Tool](docs/DM_GUIDE.md#the-wall-drawing-tool).
+- **The Walls panel has buttons for what took a key or a double-click.** **Done**, **Cancel**, **Add to selection** and **Delete segment** sit in the panel, and its **Undo** now does what **Ctrl+Z** does. See [The Wall Drawing Tool](docs/GM_GUIDE.md#the-wall-drawing-tool).
 
-- **Edit Token offers D&D 5e effects beside the conditions.** **Blessed**, **Concentrating**, **Hasted** and six more each have a badge no condition shares. See [Editing Tokens During Play](docs/DM_GUIDE.md#editing-tokens-during-play).
+- **Edit Token offers 5E effects beside the conditions.** **Blessed**, **Concentrating**, **Hasted** and six more each have a badge no condition shares. See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
 
-- **Give temporary hit points from a token's menu or the roster.** **Temporary HP...** asks how many and, when the creature already has some, whether to keep those or take the new ones. It is not offered for Call of Cthulhu. See [Granting Temporary Hit Points](docs/DM_GUIDE.md#granting-temporary-hit-points).
+- **Give temporary hit points from a token's menu or the roster.** **Temporary HP...** asks how many and, when the creature already has some, whether to keep those or take the new ones. It is not offered for Horror d100. See [Granting Temporary Hit Points](docs/GM_GUIDE.md#granting-temporary-hit-points).
 
 - **Players and spectators can leave a campaign.** **Leave Campaign**, under **Your role** in **Campaign Info**, asks first. Your characters go back to **My Characters**, and your notes and saved rolls stay readable on your dashboard. See [Leaving a campaign](docs/PLAYER_GUIDE.md#leaving-a-campaign).
 
@@ -108,11 +680,11 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **Changes for scripts and integrations.** See [API changes in 1.6.0](docs/api-changes/1.6.0.md).
 
-- **A player can no longer turn their token while the session is paused or has ended, as with moving it.** The DM turns any token at any time, and a player can still change their token's conditions.
+- **A player can no longer turn their token while the session is paused or has ended, as with moving it.** The GM turns any token at any time, and a player can still change their token's conditions.
 
 - **Lighting on a very large map is worked out at a slightly lower resolution.** On a lit map of more than 16,777,216 pixels, such as 5,000 by 3,400, the edges of light and shadow are a little softer. That is the largest canvas Safari on an iPhone or iPad can hold.
 
-- **On a touch screen the ruler measures by taps.** The DM taps a start and an end; a player's ruler starts at their token and a tap sets the end. See [Measuring and Area Templates](docs/DM_GUIDE.md#measuring-and-area-templates) and [Measuring and Spell Areas](docs/PLAYER_GUIDE.md#measuring-and-spell-areas).
+- **On a touch screen the ruler measures by taps.** The GM taps a start and an end; a player's ruler starts at their token and a tap sets the end. See [Measuring and Area Templates](docs/GM_GUIDE.md#measuring-and-area-templates) and [Measuring and Spell Areas](docs/PLAYER_GUIDE.md#measuring-and-spell-areas).
 
 - **A click or a tap on a combatant's name in the initiative tracker opens its menu.** A double-click still opens a character's sheet at once.
 
@@ -146,7 +718,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **A backup no longer holds a file that makes the restore refuse it.** A file in `backend/uploads` with two dots in a row or a backslash in its name is left out and named in the backend log; rename it to back it up. See [Via the Admin Panel](docs/DEPLOYMENT.md#via-the-admin-panel).
 
-- **An imported campaign's pictures and sounds keep their names, descriptions and tags.** Export the campaign again from a server running this version; an older archive does not carry them. See [Exporting a Campaign](docs/DM_GUIDE.md#exporting-a-campaign).
+- **An imported campaign's pictures and sounds keep their names, descriptions and tags.** Export the campaign again from a server running this version; an older archive does not carry them. See [Exporting a Campaign](docs/GM_GUIDE.md#exporting-a-campaign).
 
 - **A campaign export stopped part-way no longer keeps a file open in the backend.**
 
@@ -156,7 +728,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **A password reset email asked for just before the backend stops is still sent.** A mail server slower than 2 seconds can still miss it; asking again after 5 minutes sends a new link.
 
-- **A DM who handed the DM seat over can no longer delete the new DM's map pictures.** A member who does not run the campaign may delete or move a file they uploaded only while nothing but their own characters, tokens and documents use it. See [Viewing and Managing Assets](docs/USER_GUIDE.md#viewing-and-managing-assets).
+- **A GM who handed the GM seat over can no longer delete the new GM's map pictures.** A member who does not run the campaign may delete or move a file they uploaded only while nothing but their own characters, tokens and documents use it. See [Viewing and Managing Assets](docs/USER_GUIDE.md#viewing-and-managing-assets).
 
 - **Deleting a picture asks first when a document can show it.** A text or Markdown document showing the picture by its address, such as a handout, is now listed in the question. See [Viewing and Managing Assets](docs/USER_GUIDE.md#viewing-and-managing-assets).
 
@@ -184,7 +756,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **A token you have picked up keeps its hit-point bar, condition badges and rings** while it waits on its own square.
 
-- **A wall or a light the map has no room for is no longer drawn.** At 5,000 walls or 200 lights the tools refuse before drawing, and anything else the server refuses is taken off your map again. See [The Wall Drawing Tool](docs/DM_GUIDE.md#the-wall-drawing-tool).
+- **A wall or a light the map has no room for is no longer drawn.** At 5,000 walls or 200 lights the tools refuse before drawing, and anything else the server refuses is taken off your map again. See [The Wall Drawing Tool](docs/GM_GUIDE.md#the-wall-drawing-tool).
 
 - **A wall line you had started no longer waits, unseen, in another tool.** Choosing another tool drops it; the walls its clicks placed stay.
 
@@ -212,7 +784,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **A tap on a menu over a divider between the page's columns works.**
 
-- **The initiative tracker opens a combatant's character sheet whatever map their token is on.** **Roll...** is still offered only for a combatant on the map on screen, and players' trackers are unchanged. See [A Combatant's Sheet and Rolls](docs/DM_GUIDE.md#a-combatants-sheet-and-rolls).
+- **The initiative tracker opens a combatant's character sheet whatever map their token is on.** **Roll...** is still offered only for a combatant on the map on screen, and players' trackers are unchanged. See [A Combatant's Sheet and Rolls](docs/GM_GUIDE.md#a-combatants-sheet-and-rolls).
 
 - **The AoE Shape panel no longer covers the map's toolbar with a mouse.**
 
@@ -230,7 +802,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **On a phone or a tablet a character sheet shows which stats roll.** The dice icons that showed only under a mouse pointer now show all the time.
 
-- **Character sheets and their editors fit a phone.** Below 640 pixels wide or 500 tall they take the whole screen, and the D&D 5e, Pathfinder 2e, Call of Cthulhu and Flexible layouts are rearranged to fit a phone. See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
+- **Character sheets and their editors fit a phone.** Below 640 pixels wide or 500 tall they take the whole screen, and the 5E, Fantasy d20, Horror d100 and Flexible layouts are rearranged to fit a phone. See [The Character Editor](docs/USER_GUIDE.md#the-character-editor).
 
 - **Every tab of a character sheet can be reached on a phone.** Tabs wrap onto a second row where they do not fit.
 
@@ -240,13 +812,13 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **Text dragged from one box to another in a character sheet opened from the map now lands there.**
 
-- **A Call of Cthulhu creature is no longer given D&D 5e's Challenge Rating and worked-out saves and skills.** The Creature Library and the token editor name its characteristics as its stat block does, and take its skills as printed. See [Saving Throws and Skills](docs/DM_GUIDE.md#saving-throws-and-skills).
+- **A Horror d100 creature is no longer given 5E's Challenge Rating and worked-out saves and skills.** The Creature Library and the token editor name its characteristics as its stat block does, and take its skills as printed. See [Saving Throws and Skills](docs/GM_GUIDE.md#saving-throws-and-skills).
 
 - **Importing a character file made for a game system this CrazyVTT doesn't have gives a message.** Choosing the file used to break the preview; it's now refused there, naming the system. See [Character Templates](docs/USER_GUIDE.md#character-templates).
 
-- **The Call of Cthulhu skills list puts its headings over its columns.**
+- **The Horror d100 skills list puts its headings over its columns.**
 
-- **A Call of Cthulhu age saved as text shows in the editor and is kept until you type a number.** An age already replaced by 0 is in a backup taken before that save.
+- **A Horror d100 age saved as text shows in the editor and is kept until you type a number.** An age already replaced by 0 is in a backup taken before that save.
 
 - **The My Characters page and the character editor's page no longer scroll sideways on a phone.**
 
@@ -262,7 +834,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 - **Every map card in the Map Library can be deleted on a phone.**
 
-- **On a screen narrower than 1,024 pixels, the Creature Library's and Token Templates' forms open in place of the list.** See [Creating Custom Creatures](docs/DM_GUIDE.md#creating-custom-creatures).
+- **On a screen narrower than 1,024 pixels, the Creature Library's and Token Templates' forms open in place of the list.** See [Creating Custom Creatures](docs/GM_GUIDE.md#creating-custom-creatures).
 
 - **Create Custom in the Creature Library opens an empty form while a creature is being edited.**
 
@@ -298,7 +870,7 @@ To go back to 1.5.4 after upgrading, restore the backup you took before the upgr
 
 ### Security
 
-- **Players no longer see map pictures before the table goes there.** A map picture in a campaign's library shows to players and spectators only while their table is on a map using it; handouts the DM shares keep their pictures. See [Uploading Assets](docs/USER_GUIDE.md#uploading-assets).
+- **Players no longer see map pictures before the table goes there.** A map picture in a campaign's library shows to players and spectators only while their table is on a map using it; handouts the GM shares keep their pictures. See [Uploading Assets](docs/USER_GUIDE.md#uploading-assets).
 
 - **What one account can make the server hold for its live connections is bounded.** A signed-in account could make the server keep answers in memory until the backend passed its memory limit and restarted, dropping every table. Messages from one account are now rate limited, and a connection that stops reading is closed.
 
@@ -325,7 +897,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 - **A new map, token or avatar picture has size limits.** At most 16,384 pixels a side, and for an animation at most 1,000 frames; pictures already uploaded are kept as they are.
 - **Character sheets take your theme.** A dark theme no longer shows a pale card with light text on it.
 - **An invitation sent from the app runs out after 14 days.** One that has run out can be sent again, and **Campaign Settings → Members** lists the ones still open.
-- **A player rolls initiative once per fight.** A second roll is refused; the DM can still change the number.
+- **A player rolls initiative once per fight.** A second roll is refused; the GM can still change the number.
 - **A saved roll that cannot work is refused when it is used,** such as one that could divide by zero, with the reason; edit it to fix it.
 
 #### What to do afterwards, if it applies to you
@@ -342,11 +914,11 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **See and clear an account's sign-in lock from the Admin Panel.** In **Admin → Users** a locked account shows **Locked until**, and **Clear lock** lets it sign in at once with its usual password. See [Logging In](docs/USER_GUIDE.md#logging-in).
 
-- **A Call of Cthulhu investigator's contacts, and notes on Luck and wealth, can be edited.** **Edit** has a **Contacts** list on the **Possessions** tab, a note under **Luck Score** and **Wealth notes** under **Assets**.
+- **A Horror d100 character's contacts, and notes on Luck and wealth, can be edited.** **Edit** has a **Contacts** list on the **Possessions** tab, a note under **Luck Score** and **Wealth notes** under **Assets**.
 
-- **Specialised skills can be added to a Call of Cthulhu investigator.** Fighting, Firearms and science specialisations come from the rulebook's list at their base values, and **Add Language** and **Add Skill** add others.
+- **Specialised skills can be added to a Horror d100 character.** Fighting, Firearms and science specialisations come from the rulebook's list at their base values, and **Add Language** and **Add Skill** add others.
 
-- **A D&D 5e sheet shows an item's value, the character's carrying capacity and the player's name.**
+- **A 5E sheet shows an item's value, the character's carrying capacity and the player's name.**
 
 - **See and withdraw the invitations you have sent.** **Campaign Settings → Members** lists them under **Invited**, with an **×** to withdraw each, and an invitation now runs out after 14 days.
 
@@ -354,9 +926,9 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **Jump to newest in the chat and the Dice panel.** While you are scrolled up, a button at the bottom of the list takes you down to what has arrived.
 
-- **Open a combatant's sheet and roll for them from the initiative tracker.** ([#90](https://github.com/CheekyChinchilla/CrazyVTT/issues/90)) Right-clicking a combatant in the **Initiative** tab offers what right-clicking their token on the map offers about them: **View Character Sheet** for a player's character, and **Roll...** for whoever may roll it, which for the DM includes a creature's rolls from its stat block. Double-clicking a player character's row opens their sheet, and from the keyboard **Enter** on a combatant's name opens the menu. A combatant whose token is on another map offers nothing until the table switches to that map. See [A Combatant's Sheet and Rolls](docs/DM_GUIDE.md#a-combatants-sheet-and-rolls).
+- **Open a combatant's sheet and roll for them from the initiative tracker.** ([#90](https://github.com/CheekyChinchilla/CozyVTT/issues/90)) Right-click a combatant for **View Character Sheet** and **Roll...**, or double-click a player character's row for their sheet. See [A Combatant's Sheet and Rolls](docs/GM_GUIDE.md#a-combatants-sheet-and-rolls).
 
-- **Tokens can be turned to face any direction.** ([#89](https://github.com/CheekyChinchilla/CrazyVTT/issues/89)) Right-click a token and choose **Rotate Left** or **Rotate Right** to turn it 45 degrees; the menu stays open for more turns. The DM can turn any token and type an exact angle in **Facing** in **Edit Token**; a player can turn the tokens they control. The token's picture, or its letter, turns, while its rings, hit point bar and condition badges stay upright. Players who don't control an obscured token see it facing up. See [Turning a Token](docs/DM_GUIDE.md#turning-a-token).
+- **Tokens can be turned to face any direction.** ([#89](https://github.com/CheekyChinchilla/CozyVTT/issues/89)) Right-click a token for **Rotate Left** and **Rotate Right**, 45 degrees a turn; the GM can type an exact **Facing** in **Edit Token**. See [Turning a Token](docs/GM_GUIDE.md#turning-a-token).
 
 ### Changed
 
@@ -445,13 +1017,13 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A server admin moving someone's personal file into a campaign is written to the activity log,** under **Recent Admin Actions** on the Admin Panel's **Activity** tab.
 
-- **The placeholders in the D&D 5e and Pathfinder 2e editors' headers take the header's own colour.**
+- **The placeholders in the 5E and Fantasy d20 editors' headers take the header's own colour.**
 
 - **The Asset Library, the pickers and the Map Library load small previews of maps and tokens,** so a library of large maps opens faster. A picture imported from an archive, or uploaded before previews were made, is still shown full size.
 
 - **In Chrome, Edge, Safari and on phones, the document reader offers a PDF as a button to open it in a new tab.** Those browsers will not show a PDF inside the reader: Chrome and Edge showed a page saying the content was blocked, and Safari a blank space. The reader now says so in place of the frame, with **Open this PDF in a new tab**. Firefox on a computer still shows the PDF inside the reader. Showing PDFs inside CrazyVTT in every browser is planned.
 
-- **Only an asset's uploader can move it to their Personal library.** A campaign's DM can still delete such an asset and make the other moves.
+- **Only an asset's uploader can move it to their Personal library.** A campaign's GM can still delete such an asset and make the other moves.
 
 - **The app now needs Firefox 128, from July 2024, or a newer version.** The styles moved to Tailwind CSS 4, which uses features Firefox added in 128. Chrome and Edge 111 and Safari 16.4 are still enough, and Firefox ESR 128 and later are new enough.
 
@@ -459,7 +1031,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **The backend no longer installs the mathjs package,** about 20 MB with its dependencies. Dice roll as before.
 
-- **The Call of Cthulhu read-only sheet no longer has a palette button.** Choose the header colour in **Edit**, as on the other sheets.
+- **The Horror d100 read-only sheet no longer has a palette button.** Choose the header colour in **Edit**, as on the other sheets.
 
 ### Fixed
 
@@ -517,7 +1089,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A new invitation appears on the dashboard without pressing Refresh.**
 
-- **An invitation names the campaign's DM,** where it named the owner.
+- **An invitation names the campaign's GM,** where it named the owner.
 
 - **Campaign Settings shows Danger Zone only to those who may delete the campaign:** its owner and administrators.
 
@@ -525,13 +1097,13 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **Open Campaign after an import opens the campaign.**
 
-- **Remove from Campaign in the Campaign Roster removes the character, for the DM too.**
+- **Remove from Campaign in the Campaign Roster removes the character, for the GM too.**
 
 - **A character taken out of a campaign leaves the campaign page at once.**
 
-- **A chat cooldown the DM turns on during play reaches the players at the table,** as do the other saved **Campaign Settings**.
+- **A chat cooldown the GM turns on during play reaches the players at the table,** as do the other saved **Campaign Settings**.
 
-- **Saving Campaign Settings, removing a player and handing over the DM seat leave the table as it is.**
+- **Saving Campaign Settings, removing a player and handing over the GM seat leave the table as it is.**
 
 - **Sending an invitation leaves the page as it is.**
 
@@ -543,7 +1115,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **The buttons on a character sheet's header read clearly on every header colour.**
 
-- **A DM opening a player's sheet sees the player's name.**
+- **A GM opening a player's sheet sees the player's name.**
 
 - **A sheet opened from the Characters page no longer offers rolls it cannot make.**
 
@@ -553,9 +1125,9 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **The header colour you pick is drawn everywhere a sheet uses it.**
 
-- **The built-in character templates follow the rules.** Characters already made from a template keep their numbers; the Call of Cthulhu editor works an investigator's out again when it is next saved.
+- **The built-in character templates follow the rules.** Characters already made from a template keep their numbers; the Horror d100 editor works a character's out again when it is next saved.
 
-- **The Pathfinder 2e and Call of Cthulhu editors say which name is missing** before a save is refused.
+- **The Fantasy d20 and Horror d100 editors say which name is missing** before a save is refused.
 
 - **A feature listed twice is kept twice.**
 
@@ -585,77 +1157,77 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A screen reader names every box in the three character editors, and the boxes stop at the length a sheet stores.**
 
-- **A Call of Cthulhu investigator whose CON and SIZ add up to less than 10 can be saved.**
+- **A Horror d100 character whose CON and SIZ add up to less than 10 can be saved.**
 
-- **A Call of Cthulhu investigator's own language follows EDU.**
+- **A Horror d100 character's own language follows EDU.**
 
-- **The Call of Cthulhu sheet shows the derived attributes an investigator's characteristics give.**
+- **The Horror d100 sheet shows the derived attributes a character's characteristics give.**
 
-- **A Call of Cthulhu investigator's token picture is checked and named after the investigator.**
+- **A Horror d100 character's token picture is checked and named after the character.**
 
-- **A Call of Cthulhu weapon rolls its damage bonus and its skill's current value.** Damage such as "1d3+DB" rolls the damage bonus.
+- **A Horror d100 weapon rolls its damage bonus and its skill's current value.** Damage such as "1d3+DB" rolls the damage bonus.
 
-- **The Call of Cthulhu read-only sheet reads clearly.**
+- **The Horror d100 read-only sheet reads clearly.**
 
-- **Every Call of Cthulhu skill rolls from the sheet, named once.**
+- **Every Horror d100 skill rolls from the sheet, named once.**
 
-- **A Call of Cthulhu box can be cleared and retyped.**
+- **A Horror d100 box can be cleared and retyped.**
 
-- **A Call of Cthulhu investigator stored without skills can be saved.**
+- **A Horror d100 character stored without skills can be saved.**
 
-- **A Call of Cthulhu investigator with POW 100 can be saved, and current Sanity stays within the maximum.**
+- **A Horror d100 character with POW 100 can be saved, and current Sanity stays within the maximum.**
 
-- **Cthulhu Mythos typed on a Call of Cthulhu sheet lowers maximum Sanity.**
+- **The lore skill typed on a Horror d100 sheet lowers maximum Sanity.**
 
-- **A Call of Cthulhu major wound threshold rounds up.**
+- **A Horror d100 major wound threshold rounds up.**
 
-- **A Pathfinder 2e ancestry or class with 0 hit points counts as 0.**
+- **A Fantasy d20 ancestry or class with 0 hit points counts as 0.**
 
-- **An item's value keeps fractions of a gold piece on the D&D 5e and Pathfinder 2e sheets.**
+- **An item's value keeps fractions of a gold piece on the 5E and Fantasy d20 sheets.**
 
-- **The Pathfinder 2e sheet and editor agree on more of a character.**
+- **The Fantasy d20 sheet and editor agree on more of a character.**
 
-- **Pathfinder 2e spell slots never show more used than there are.**
+- **Fantasy d20 spell slots never show more used than there are.**
 
-- **A Pathfinder 2e lore named with "Lore" rolls under its own name.**
+- **A Fantasy d20 lore named with "Lore" rolls under its own name.**
 
-- **The Pathfinder 2e sheet shows and rolls the saves, Perception and skills its own numbers give.**
+- **The Fantasy d20 sheet shows and rolls the saves, Perception and skills its own numbers give.**
 
-- **A Pathfinder 2e check penalty lowers the skill however it is typed.**
+- **A Fantasy d20 check penalty lowers the skill however it is typed.**
 
-- **The Pathfinder 2e focus pool holds what your character has.**
+- **The Fantasy d20 focus pool holds what your character has.**
 
-- **A Pathfinder 2e feat with no level is listed first on the sheet.**
+- **A Fantasy d20 feat with no level is listed first on the sheet.**
 
-- **A Pathfinder 2e feat from a built-in template opens with its text in the editor.**
+- **A Fantasy d20 feat from a built-in template opens with its text in the editor.**
 
-- **A Pathfinder 2e character stored with spellcasting but no spell attack or spell DC can be saved.**
+- **A Fantasy d20 character stored with spellcasting but no spell attack or spell DC can be saved.**
 
-- **A Pathfinder 2e spell DC uses its own item bonus, and one spellcasting rank sets both spell attack and spell DC.** A character whose DC changes because of this gets a note above the sheet when it opens.
+- **A Fantasy d20 spell DC uses its own item bonus, and one spellcasting rank sets both spell attack and spell DC.** A character whose DC changes because of this gets a note above the sheet when it opens.
 
-- **Pathfinder 2e Bulk follows the rules on the sheet and in the editor.**
+- **Fantasy d20 Bulk follows the rules on the sheet and in the editor.**
 
-- **A Pathfinder 2e character whose AC, Class DC or Spell DC works out under 10 can be saved.**
+- **A Fantasy d20 character whose AC, Class DC or Spell DC works out under 10 can be saved.**
 
-- **Every Pathfinder 2e Add Feat button has its colour.**
+- **Every Fantasy d20 Add Feat button has its colour.**
 
-- **The D&D 5e editor says when it has brought a stored number within range.**
+- **The 5E editor says when it has brought a stored number within range.**
 
-- **The D&D 5e editor says what to fix before a save is refused.**
+- **The 5E editor says what to fix before a save is refused.**
 
-- **A row added by mistake no longer stops a D&D 5e sheet from saving.**
+- **A row added by mistake no longer stops a 5E sheet from saving.**
 
-- **A D&D 5e character's Proficiency Bonus follows their level.** See [Levelling up (D&D 5e)](docs/PLAYER_GUIDE.md#levelling-up-dd-5e).
+- **A 5E character's Proficiency Bonus follows their level.** See [Levelling up (5E)](docs/PLAYER_GUIDE.md#levelling-up-5e).
 
-- **A D&D 5e sheet stops adding skills and damage rolls where it can still be saved.**
+- **A 5E sheet stops adding skills and damage rolls where it can still be saved.**
 
-- **Unticking Requires Attunement on a D&D 5e item ends its attunement.**
+- **Unticking Requires Attunement on a 5E item ends its attunement.**
 
-- **A D&D 5e sheet's Total Weight counts items with no weight or quantity.**
+- **A 5E sheet's Total Weight counts items with no weight or quantity.**
 
-- **Naming a D&D 5e spellcasting ability raises the spell save DC and spell attack.** A sheet saved before with the ability empty shows a negative **Other bonus** on its Spells tab; set it back to 0.
+- **Naming a 5E spellcasting ability raises the spell save DC and spell attack.** A sheet saved before with the ability empty shows a negative **Other bonus** on its Spells tab; set it back to 0.
 
-- **A D&D 5e character stored without its saving throws can be saved from the editor.**
+- **A 5E character stored without its saving throws can be saved from the editor.**
 
 - **Coloured messages, labels, text and buttons read clearly in every theme.**
 
@@ -673,13 +1245,13 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **An asset card's View, Download and Delete buttons can be reached with Tab and are always shown on a touch screen.**
 
-- **The DM can reorder initiative and edit a value from the keyboard.**
+- **The GM can reorder initiative and edit a value from the keyboard.**
 
 - **Screen readers hear new dice rolls and the connection status, and the dice panel's boxes and windows have names.**
 
 - **The map's Fog of War, Walls and Lights panels open and fold from the keyboard.**
 
-- **The DM's side panels work from the keyboard and are announced as dialogs.**
+- **The GM's side panels work from the keyboard and are announced as dialogs.**
 
 - **With reduce motion turned on, windows and notifications fade out where they are.**
 
@@ -733,9 +1305,9 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **Changing a creature's ability scores or Challenge Rating moves its saves and skills, and saves them.**
 
-- **A Pathfinder 2e stat block shows the creature's level, its attribute modifiers and Fort, Ref and Will.**
+- **A Fantasy d20 stat block shows the creature's level, its attribute modifiers and Fort, Ref and Will.**
 
-- **Stat blocks in Flexible and Shadowrun campaigns print negative saves and skills properly.**
+- **Stat blocks in Flexible campaigns and those of a fourth game system print negative saves and skills properly.**
 
 - **The Creature Library and Token Templates say why a save was refused, and their boxes stop at the server's limits.**
 
@@ -753,7 +1325,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A Player token from the Token Manager can stand for a character,** chosen from a **Character** list.
 
-- **A token's conditions follow the campaign's game system, and you can type your own.** See [Editing Tokens During Play](docs/DM_GUIDE.md#editing-tokens-during-play).
+- **A token's conditions follow the campaign's game system, and you can type your own.** See [Editing Tokens During Play](docs/GM_GUIDE.md#editing-tokens-during-play).
 
 - **A token added, changed or removed reaches everyone at once, from wherever it was changed.**
 
@@ -769,7 +1341,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **Moving a token on a lit map with many walls no longer holds up the server.** On a map of 1,000 walls, a move seen by 12 players took about 345 ms of the server's time and now takes about 21.
 
-- **The DM tool panels stay on the map,** and double-clicking the bar above them puts them back in their corner.
+- **The GM tool panels stay on the map,** and double-clicking the bar above them puts them back in their corner.
 
 - **A light's colour can be typed into the Lights panel.**
 
@@ -787,7 +1359,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **Fog of war fades away over the squares you reveal.**
 
-- **The AoE Shape tool's cone has the right shape for your game:** as wide as it is long in D&D 5e, a quarter circle in Pathfinder 2e.
+- **The AoE Shape tool's cone has the right shape for your game:** as wide as it is long in 5E, a quarter circle in Fantasy d20.
 
 - **Walls, doors and lights stay on the map's picture when you change its Width, Height or Grid Size.**
 
@@ -809,7 +1381,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **The light tool's Select does nothing during a preview.**
 
-- **The DM's spirit token button on the map toolbar says what a click does.**
+- **The GM's spirit token button on the map toolbar says what a click does.**
 
 - **The right mouse button pans the map under every wall, fog and light tool, and opens no menu there.**
 
@@ -847,7 +1419,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A saved roll shows its name in the dice log.**
 
-- **Coming back after a dropped connection brings back what the DM changed meanwhile.**
+- **Coming back after a dropped connection brings back what the GM changed meanwhile.**
 
 - **Coming back after a long disconnect fills in the chat messages you missed,** up to 500.
 
@@ -901,7 +1473,7 @@ If you have edited `docker-compose.yml`, `git pull` stops at it because this rel
 
 - **A game tab left open is disconnected when its sign-in ends.**
 
-- **A character saved as a template leaves the player's name and the Keeper's Notes behind.**
+- **A character saved as a template leaves the player's name and the GM's Notes behind.**
 
 - **A picture whose campaign was deleted no longer has its details shown to everyone.**
 
@@ -1050,7 +1622,7 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **The browser tab shows your instance's name,** and the Timezone box is gone from the setup wizard and **Admin Panel → Settings**.
 
-- **Only an administrator can import the D&D 5e SRD creatures, and Invite Player finds people by name.** Type at least 2 letters of a display name.
+- **Only an administrator can import the 5E SRD creatures, and Invite Player finds people by name.** Type at least 2 letters of a display name.
 
 - **New limits, set far above what a table uses,** on characters, templates, invitation emails, sheet lists and uploads. What is already saved stays.
 
@@ -1080,7 +1652,7 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **Deleting an account now deletes its avatar and the personal files nothing uses.** Campaign files and shared documents stay, with no owner, and so does a personal file a campaign uses, which the campaign cannot show until an administrator moves it there. Accounts deleted earlier keep their files; find them with **No Uploader (account deleted)** on the Admin Panel's **Assets** tab.
 
-- **A player removed from a campaign can still read their notes and saved rolls from it,** on their dashboard under **Notes From Campaigns You Have Left**. See [Removing a Player](docs/DM_GUIDE.md#removing-a-player).
+- **A player removed from a campaign can still read their notes and saved rolls from it,** on their dashboard under **Notes From Campaigns You Have Left**. See [Removing a Player](docs/GM_GUIDE.md#removing-a-player).
 
 - **The bundled nginx, and the web server inside the frontend image, now use nginx's stable 1.30 releases.** Both used to take whatever nginx release was newest the day your server first downloaded it, so two installs of the same CrazyVTT version could run different nginx versions. The next `docker compose up -d --build` downloads the 1.30 image once.
 
@@ -1110,9 +1682,9 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **A Flexible sheet already stored in a shape its page could not read opens again, and can be put right.**
 
-- **The D&D 5e Spells tab opens for every caster, and spell slots are held to 20 of each level.**
+- **The 5E Spells tab opens for every caster, and spell slots are held to 20 of each level.**
 
-- **The D&D 5e "other bonus" boxes for initiative, passive Perception, spell save DC and spell attack take -30 to +30.**
+- **The 5E "other bonus" boxes for initiative, passive Perception, spell save DC and spell attack take -30 to +30.**
 
 - **The name written on a character sheet is held to 200 characters, like the name a character is created with.**
 
@@ -1120,7 +1692,7 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **The Import Campaign window works with a screen reader and the keyboard.**
 
-- **A screen reader names the D&D 5e editor's Alignment and Background boxes.**
+- **A screen reader names the 5E editor's Alignment and Background boxes.**
 
 - **Saving a text or Markdown document can no longer leave it empty or cut off.**
 
@@ -1136,9 +1708,9 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **The instance always keeps an administrator, whatever happens at the same moment.**
 
-- **Deleting the account of someone who runs a campaign they did not create is refused until they hand the DM seat on.**
+- **Deleting the account of someone who runs a campaign they did not create is refused until they hand the GM seat on.**
 
-- **A campaign keeps exactly one DM when its seat changes hands at the same moment as something else.**
+- **A campaign keeps exactly one GM when its seat changes hands at the same moment as something else.**
 
 - **The Custom theme shows the colours that were picked.**
 
@@ -1204,7 +1776,7 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **A Universal VTT import that fails while saving leaves nothing behind.**
 
-- **Universal VTT imports use less of the server's memory, and wait their turn when several arrive at once.** An import waits at most 20 seconds for its turn and runs for at most 30. See [Importing a Universal VTT file](docs/DM_GUIDE.md#importing-a-universal-vtt-file).
+- **Universal VTT imports use less of the server's memory, and wait their turn when several arrive at once.** An import waits at most 20 seconds for its turn and runs for at most 30. See [Importing a Universal VTT file](docs/GM_GUIDE.md#importing-a-universal-vtt-file).
 
 - **Stopping or upgrading CrazyVTT while the Admin Dashboard is making a backup now lets the backup finish.** The backend used to stop within 10 seconds, and a backup still being written was lost. It now takes no new requests and waits up to 10 minutes for the backup, then stops. `docker compose stop`, `restart` and `up -d --build` show the backend as stopping until then. A backup still unfinished after 10 minutes is lost, and `docker compose logs backend` says so.
 
@@ -1224,13 +1796,13 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **The deployment guide's steps for an install without Docker work as written.**
 
-- **The User, Player and DM Guides were checked against the app and corrected.**
+- **The User, Player and GM Guides were checked against the app and corrected.**
 
 - **The User Guide says how a token is moved.**
 
-- **The Player Guide no longer says a token is dragged, and no longer lists Shadowrun.**
+- **The Player Guide no longer says a token is dragged, and no longer lists a fourth game system.**
 
-- **The DM Guide says how a token is moved and which tokens send a player to the spirit realm.**
+- **The GM Guide says how a token is moved and which tokens send a player to the spirit realm.**
 
 - **The guides for people working on CrazyVTT match the code again.** The architecture guide described production as one process serving the app, where it is four containers with nginx in front. The development guide promised seed data that does not exist and listed 19 of the 28 settings the backend read. The guide to adding a game system counted Shadowrun among the systems you can choose. The database guides said document uploads are refused, forbade hand-written migrations although one ships, and showed a database reset without saying it is for development only. Each is corrected.
 
@@ -1248,13 +1820,13 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **A refused character sheet save names the boxes to fix, in the editor at the table as well.**
 
-- **The lists on a D&D 5e, Pathfinder 2e or Call of Cthulhu sheet hold up to 500 entries.** A sheet already stored with more keeps loading, and its next save names the list to shorten.
+- **The lists on a 5E, Fantasy d20 or Horror d100 sheet hold up to 500 entries.** A sheet already stored with more keeps loading, and its next save names the list to shorten.
 
-- **Pathfinder 2e item bonuses are held to -30 to +30, and spell slots to 20 a rank.**
+- **Fantasy d20 item bonuses are held to -30 to +30, and spell slots to 20 a rank.**
 
 - **An Ogg sound file recorded in Opus can now be uploaded, and Ogg files carrying FLAC or Speex now play.** A FLAC or Speex file uploaded before that does not play has to be uploaded again.
 
-- **The Creature Library credits the D&D 5e SRD whenever it lists SRD creatures.**
+- **The Creature Library credits the 5E SRD whenever it lists SRD creatures.**
 
 ### Security
 
@@ -1298,19 +1870,19 @@ There are two new settings for `.env`, both optional. `NGINX_TRUSTED_PROXIES` li
 
 - **Only someone who could delete a document can rewrite it, and only someone who could delete a global asset can take it out of the library.**
 
-- **A DM's change to a player's token picture changes only the tokens in campaigns that DM runs.**
+- **A GM's change to a player's token picture changes only the tokens in campaigns that GM runs.**
 
-- **Call of Cthulhu Keeper's Notes are now the Keeper's alone.**
+- **Horror d100 GM's Notes are now the GM's alone.**
 
-- **Players' browsers are no longer told which doors are locked or where the lights that are off are.** See [What players' browsers receive](docs/DM_GUIDE.md#what-players-browsers-receive).
+- **Players' browsers are no longer told which doors are locked or where the lights that are off are.** See [What players' browsers receive](docs/GM_GUIDE.md#what-players-browsers-receive).
 
 - **Pictures in a document or note load only from the asset library, and links open in a new tab.** A picture in a Markdown document or note could point at any address on your CrazyVTT, and every reader's browser asked for it as that reader, so a document could make its readers' browsers ask the server for things in their name each time it was read. Only a map, token or avatar picture's own address is shown now; any other picture shows its description, as one from another website already did. Links in documents and notes opened in the same tab, replacing the campaign page during play; they now open in a new tab. See [Documents](docs/USER_GUIDE.md#safety) for how to show a picture.
 
-- **A map picture uploaded from Create Map goes to your personal library unless you choose the campaign's.** Pictures already in the campaign's library stay there; to hide one, move it to **Personal** in the Asset Library. See [Adding Maps to Your Campaign](docs/DM_GUIDE.md#adding-maps-to-your-campaign).
+- **A map picture uploaded from Create Map goes to your personal library unless you choose the campaign's.** Pictures already in the campaign's library stay there; to hide one, move it to **Personal** in the Asset Library. See [Adding Maps to Your Campaign](docs/GM_GUIDE.md#adding-maps-to-your-campaign).
 
-- **A DM can have the instance send 20 invitation emails an hour, and the email's subject no longer quotes the campaign.**
+- **A GM can have the instance send 20 invitation emails an hour, and the email's subject no longer quotes the campaign.**
 
-- **The Invite Player dialog searches by name, and no longer lists everyone on the instance.** See [Inviting Players](docs/DM_GUIDE.md#inviting-players).
+- **The Invite Player dialog searches by name, and no longer lists everyone on the instance.** See [Inviting Players](docs/GM_GUIDE.md#inviting-players).
 
 - **Display names no longer keep invisible characters.**
 
@@ -1371,12 +1943,12 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 #### What you will notice
 
-- **New limits, set far above what a table or a DM preparing a campaign does.** A map can be from 1 to 500 squares on each side and hold 1,000 tokens. A creature's stat block can be up to 64 KB, about ten times the largest monster in the SRD. Each account may preview 20, import 20 and export 20 campaign archives an hour, one at a time, and the live table has a limit per account on nearly every kind of event. Existing maps over these limits keep loading and keep their tokens. Only fog of war and explored areas are refused, on a map with more than 250,000 squares in all (500 by 500), with a message saying why.
-- **Deleting something now asks first,** and deleting a picture or sound that a map, token, sheet or atmosphere still uses shows where it is used before anything is removed.
-- **A PDF is no longer accepted as a map picture.** It could never be shown on the map. PDF map pictures you already have are kept, and PDFs are still welcome as documents.
-- **CrazyVTT now accepts a Universal VTT file of up to 75 MB** with the default map limit, room for a 50 MB picture. The bundled nginx still stops a file over 55 MB unless you raise `NGINX_MAX_BODY_SIZE` in `.env`, as [Upload Size Limits](docs/DEPLOYMENT.md#upload-size-limits) explains.
-- **D&D 5e skills and saving throws have a box beside each total for other bonuses** the sheet cannot work out, such as Jack of All Trades. When an existing sheet is opened in the editor, any difference between its stored totals and the worked-out ones is put in those boxes, and kept when you save, so no total changes.
-- **Edits that were lost before this release are not brought back by it.** That includes features that shared a name, raised Call of Cthulhu Dodge values, token template hit points and walls undone onto another map. A backup from before the loss is the only way back.
+- **New limits, set far above what a table or a GM preparing a campaign does.** A map is 1 to 500 squares a side with up to 1,000 tokens, a stat block up to 64 KB, and each account may preview, import and export 20 campaign archives an hour; existing maps over these keep loading. Fog of war and explored areas are refused on a map of more than 250,000 squares.
+- **Deleting something now asks first,** and shows where a picture or sound is still used.
+- **A PDF is no longer accepted as a map picture.** PDF map pictures you already have are kept.
+- **CozyVTT now accepts a Universal VTT file of up to 75 MB** with the default map limit. The bundled nginx still stops one over 55 MB unless you raise `NGINX_MAX_BODY_SIZE`; see [Upload Size Limits](docs/DEPLOYMENT.md#upload-size-limits).
+- **5E skills and saving throws have a box for other bonuses.** Opening an existing sheet in the editor puts any difference there, so no total changes.
+- **Edits lost before this release are not brought back by it.** A backup from before the loss is the only way back.
 
 #### What to do afterwards, if it applies to you
 
@@ -1454,15 +2026,15 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 - **The deployment guide's section on the API documentation is corrected.** It recommended publishing the API docs as if CrazyVTT had a public API, said every route needs a sign-in when some are public by design, and gave nginx steps that do not work with the bundled Docker setup. It now says what the file is for, how to read it without hosting anything, and what actually protects an instance.
 
-- **The DM Guide's map export and campaign import sections match the app.**
+- **The GM Guide's map export and campaign import sections match the app.**
 
 - **The Characters page shows a character as you last saved it.** ([#40](https://github.com/CheekyChinchilla/CrazyVTT/issues/40)) After saving in the Character Editor and going back, the Characters page could go on showing the character from before the save: on its card, in the sheet that opens when you click it, in **Export as JSON**, and in the editor opened from that sheet. Saving from that editor was then refused as out of date, which made it look as if your earlier changes had been lost. A character made from a template now also appears on the Characters page straight away.
 
 - **Saving in the Character Editor no longer copies the whole sheet into the browser's console.**
 
-- **Opening a D&D 5e sheet's editor and cancelling leaves the sheet as it was.**
+- **Opening a 5E sheet's editor and cancelling leaves the sheet as it was.**
 
-- **A D&D 5e sheet with cantrips typed in counts as saved once you save it.**
+- **A 5E sheet with cantrips typed in counts as saved once you save it.**
 
 - **What you type while a sheet is saving is kept.**
 
@@ -1472,7 +2044,7 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 - **Saving a Flexible sheet keeps everything stored in it.**
 
-- **A colour you pick for a D&D 5e or Pathfinder 2e sheet stays picked while you edit.**
+- **A colour you pick for a 5E or Fantasy d20 sheet stays picked while you edit.**
 
 - **Players can no longer see through a wall that has the same identifier as another.**
 
@@ -1488,13 +2060,13 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 - **Typing in the chat box, or any other text box, no longer edits the map's walls.**
 
-- **The DM's map tool panels keep one width.**
+- **The GM's map tool panels keep one width.**
 
 - **Walls, doors and lights can be drawn on a map opened over plain HTTP from another device.**
 
-- **The DM's map shows doors players open, and the DM's next wall edit no longer closes them again.**
+- **The GM's map shows doors players open, and the GM's next wall edit no longer closes them again.**
 
-- **Handing over the DM seat no longer mixes up the spirit realm for the two people involved.**
+- **Handing over the GM seat no longer mixes up the spirit realm for the two people involved.**
 
 - **Reconnecting brings back doors and lights changed while you were away.**
 
@@ -1502,19 +2074,19 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 - **Saving Edit Map no longer removes the map's spirit layer picture.**
 
-- **D&D 5e features that share a name are all kept.** One already lost is only in a backup taken before.
+- **5E features that share a name are all kept.** One already lost is only in a backup taken before.
 
-- **Call of Cthulhu: Dodge keeps the points put into it.** A Dodge already reset has to be typed in again, or restored from a backup.
+- **Horror d100: Dodge keeps the points put into it.** A Dodge already reset has to be typed in again, or restored from a backup.
 
 - **Editing a token template no longer deletes its hit points.** Hit points already lost have to be entered again in **Max HP**.
 
-- **Pathfinder 2e characters made from a built-in template keep their skill bonuses.** One saved with the lower numbers gets them back when next saved in the editor.
+- **Fantasy d20 characters made from a built-in template keep their skill bonuses.** One saved with the lower numbers gets them back when next saved in the editor.
 
 - **Typing a list into a character sheet works.**
 
-- **D&D 5e: an older sheet's languages show under Languages.** A language already saved under Weapons has to be moved by hand.
+- **5E: an older sheet's languages show under Languages.** A language already saved under Weapons has to be moved by hand.
 
-- **D&D 5e: skills and saving throws can include bonuses the sheet cannot work out, and keep them.** A bonus an earlier save removed has to be typed in again, or restored from a backup.
+- **5E: skills and saving throws can include bonuses the sheet cannot work out, and keep them.** A bonus an earlier save removed has to be typed in again, or restored from a backup.
 
 - **Moving a character's older fields no longer deletes what it has not moved.** Run `migrate:sheet-fields` and check its report before saving such a character in the editor; content lost before the upgrade is only in a backup.
 
@@ -1536,11 +2108,11 @@ If you use your own proxy instead of the bundled nginx, give `/api/campaigns/imp
 
 ### Security
 
-- **One player can no longer flood the chat, hit points, hit dice or token moves.** Each has a limit per player far above what a table sends; the DM's chat cooldown still works on top.
+- **One player can no longer flood the chat, hit points, hit dice or token moves.** Each has a limit per player far above what a table sends; the GM's chat cooldown still works on top.
 
 - **One account can no longer hold unlimited live connections, or rejoin a campaign in a loop.** An account may have 40 open at once.
 
-- **The DM's live controls have limits too.**
+- **The GM's live controls have limits too.**
 
 - **A dice roll's character name and purpose are limited in length,** 200 and 300 characters.
 
@@ -1601,7 +2173,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 - **Existing lit maps keep line-of-sight lighting.** They get **Global Illumination** switched on, though unlit ground is now fully dark where it was nearly dark; turn it off in Edit Map or the Lights panel when you want lights and darkvision to matter.
 - **A player or spectator with no token on a lit map sees nothing.** To let a spectator watch a lit map, turn dynamic lighting off for that map.
 - **Players' maps remember explored areas,** in grey, on lit maps. It is on for existing maps.
-- **A token belongs to whoever is set as its controller.** A character's token set to **Nobody (DM controls)**, or to someone else, gives its player no sight on a lit map and cannot be seen by them through fog; choose them in **Edit Token → Controlled By** if they should have it.
+- **A token belongs to whoever is set as its controller.** A character's token set to **Nobody (GM controls)**, or to someone else, gives its player no sight on a lit map and cannot be seen by them through fog; choose them in **Edit Token → Controlled By** if they should have it.
 - **Character sheets drop fields their game system does not define,** the next time each sheet is saved. Fields written by sheets before 1.3.0 are moved to where the sheet reads them, and where that place already holds something, the older copy is dropped.
 
 #### What to do afterwards, if it applies to you
@@ -1636,17 +2208,17 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 ### Added
 
-- **Obscure a token's identity.** Right-click a token for **Obscure Identity**: players who do not control it see a grey shape called "Unknown creature", and nothing else about it reaches their browsers. See [Obscuring a Token's Identity](docs/DM_GUIDE.md#obscuring-a-tokens-identity).
+- **Obscure a token's identity.** Right-click a token for **Obscure Identity**: players who do not control it see a grey shape called "Unknown creature", and nothing else about it reaches their browsers. See [Obscuring a Token's Identity](docs/GM_GUIDE.md#obscuring-a-tokens-identity).
 
-- **Maps remember what each player has explored.** On a map with dynamic lighting, **Remember Explored Areas** in Edit Map turns it on for a map, and **Reset explored areas** in the Fog of War panel clears it. See [Explored Areas](docs/DM_GUIDE.md#explored-areas).
+- **Maps remember what each player has explored.** On a map with dynamic lighting, **Remember Explored Areas** in Edit Map turns it on for a map, and **Reset explored areas** in the Fog of War panel clears it. See [Explored Areas](docs/GM_GUIDE.md#explored-areas).
 
-- **Tokens have darkvision,** set in grid squares in the Token Manager or Edit Token. See [Darkvision](docs/DM_GUIDE.md#darkvision).
+- **Tokens have darkvision,** set in grid squares in the Token Manager or Edit Token. See [Darkvision](docs/GM_GUIDE.md#darkvision).
 
-- **Preview the map through a token,** or **All player tokens** for the whole party. See [Previewing the Player View](docs/DM_GUIDE.md#previewing-the-player-view).
+- **Preview the map through a token,** or **All player tokens** for the whole party. See [Previewing the Player View](docs/GM_GUIDE.md#previewing-the-player-view).
 
-- **The DM can delete the campaign's own documents** from the Campaign documents panel.
+- **The GM can delete the campaign's own documents** from the Campaign documents panel.
 
-- **Fog of war can be turned on or off for each map,** at the top of the Fog of War panel or in Edit Map. See [Turning Fog On or Off](docs/DM_GUIDE.md#turning-fog-on-or-off).
+- **Fog of war can be turned on or off for each map,** at the top of the Fog of War panel or in Edit Map. See [Turning Fog On or Off](docs/GM_GUIDE.md#turning-fog-on-or-off).
 
 - **Each vibe period can play its own music,** chosen in the period editor. Notes typed into the old audio box are dropped the next time the periods are saved.
 
@@ -1654,7 +2226,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **Tied initiative keeps the order combatants were added in.**
 
-- **Dynamic lighting limits what players see.** A player sees what their tokens' darkvision reaches and what a light lights. **Global Illumination** keeps the older line-of-sight behaviour, and is on for maps made before this release. See [Enabling Dynamic Lighting](docs/DM_GUIDE.md#enabling-dynamic-lighting).
+- **Dynamic lighting limits what players see.** A player sees what their tokens' darkvision reaches and what a light lights. **Global Illumination** keeps the older line-of-sight behaviour, and is on for maps made before this release. See [Enabling Dynamic Lighting](docs/GM_GUIDE.md#enabling-dynamic-lighting).
 
 - **Preview Player View shows one chosen player's view.**
 
@@ -1666,7 +2238,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 ### Fixed
 
-- **Deleting an account works.** The person's chat, rolls and uploads stay, no longer linked to anyone. A campaign they created with no other DM must be handed over or deleted first.
+- **Deleting an account works.** The person's chat, rolls and uploads stay, no longer linked to anyone. A campaign they created with no other GM must be handed over or deleted first.
 
 - **Display names are checked by the server,** 1 to 50 characters.
 
@@ -1676,25 +2248,25 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **Character sheets store only the fields their game system defines.**
 
-- **Saving a sheet no longer undoes hit point changes the DM made.**
+- **Saving a sheet no longer undoes hit point changes the GM made.**
 
 - **A save refused over a bad value keeps your edits.**
 
 - **An emptied text box no longer stops a sheet saving.**
 
-- **D&D 5e characters made before 1.3.0 show their proficiencies and languages.**
+- **5E characters made before 1.3.0 show their proficiencies and languages.**
 
-- **A D&D 5e character without spellcasting details can be saved.**
+- **A 5E character without spellcasting details can be saved.**
 
-- **Pathfinder 2e spells no longer stop a sheet saving.**
+- **Fantasy d20 spells no longer stop a sheet saving.**
 
-- **Pathfinder 2e spell slots show how many are used.**
+- **Fantasy d20 spell slots show how many are used.**
 
-- **Pathfinder 2e feat descriptions show on the read-only sheet.**
+- **Fantasy d20 feat descriptions show on the read-only sheet.**
 
-- **Call of Cthulhu skills inside a group can be edited.**
+- **Horror d100 skills inside a group can be edited.**
 
-- **Call of Cthulhu possession notes keep their dashes.**
+- **Horror d100 possession notes keep their dashes.**
 
 - **A short colour code such as `#fff` works as a sheet's header colour.**
 
@@ -1762,7 +2334,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **A combatant whose token or map is deleted now leaves the order.**
 
-- **Resuming a paused session keeps what the DM did during the break.**
+- **Resuming a paused session keeps what the GM did during the break.**
 
 - **Role changes take effect on open pages at once.**
 
@@ -1784,7 +2356,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **Player Preview looks only through tokens the players would have.**
 
-- **Player Preview hides the DM's light markers.** Leave the preview to move or edit a light.
+- **Player Preview hides the GM's light markers.** Leave the preview to move or edit a light.
 
 - **Backups made from the Admin Dashboard restore again,** including backups made on 1.4.0 and backups from an older version into a newer one.
 
@@ -1866,7 +2438,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **Saving someone else's character no longer reveals its game system.**
 
-- **Maps the DM has not shown yet are private to the DM.** Players and spectators get only the campaign's current map, though art in the campaign's asset library stays visible to every member.
+- **Maps the GM has not shown yet are private to the GM.** Players and spectators get only the campaign's current map, though art in the campaign's asset library stays visible to every member.
 
 - **Players are not told about combatants on a map the table is not showing.**
 
@@ -1876,19 +2448,19 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **Deleting a campaign hands its library to the uploaders and deletes the campaign in one step.**
 
-- **Only the DM can add assets to a campaign's library, by uploading or by moving.** Players may still add token art.
+- **Only the GM can add assets to a campaign's library, by uploading or by moving.** Players may still add token art.
 
 - **A picture can only be used by someone allowed to read it.**
 
 - **Exports include only files the person exporting may open.**
 
-- **The creature and token template libraries can be read only by the DM.**
+- **The creature and token template libraries can be read only by the GM.**
 
 - **The campaign overview no longer shows players a map's spirit-layer image address.**
 
 - **Campaign settings are checked before they are saved.**
 
-- **Only the DM's chat messages are shown as DM messages.**
+- **Only the GM's chat messages are shown as GM messages.**
 
 - **A live connection is only ever in one campaign.**
 
@@ -1910,7 +2482,7 @@ If you have edited `nginx/nginx.conf`, for example to turn on HTTPS, `git pull` 
 
 - **A spectator never controls a token and cannot change a character.**
 
-- **A spectator cannot move or edit a token through the API, and only the DM can resize a token.**
+- **A spectator cannot move or edit a token through the API, and only the GM can resize a token.**
 
 - **A player opening or closing a door can only change whether it is open.**
 
@@ -1951,26 +2523,21 @@ git pull origin main
 docker compose up -d --build
 ```
 
-**One new optional setting.** `MAX_DOCUMENT_SIZE_MB` sets the largest document a
-DM can upload and defaults to **50 MB** if you do not set it, so you can ignore
-it unless you want a different limit. It lives beside the other size limits
-under **Admin → Settings → Upload Size Limits**. Rulebooks are large, so if you
-raise it, raise `NGINX_MAX_BODY_SIZE` to match, or the bundled proxy will reject
-the upload before it reaches CrazyVTT.
+**One new optional setting.** `MAX_DOCUMENT_SIZE_MB` sets the largest document a GM can upload and defaults to **50 MB** if you do not set it, so you can ignore it unless you want a different limit. It lives beside the other size limits under **Admin → Settings → Upload Size Limits**. Rulebooks are large, so if you raise it, raise `NGINX_MAX_BODY_SIZE` to match, or the bundled proxy will reject the upload before it reaches CozyVTT.
 
 There is no manual data migration for this release.
 
 ### Added
 
-- **Walls can be selected and moved.** Click, Shift-click, drag a box or press Ctrl+A, then drag or nudge with the arrow keys. This is also the fix when a map's walls do not sit on its artwork. See [Selecting and Moving Walls](docs/DM_GUIDE.md#selecting-and-moving-walls).
+- **Walls can be selected and moved.** Click, Shift-click, drag a box or press Ctrl+A, then drag or nudge with the arrow keys. This is also the fix when a map's walls do not sit on its artwork. See [Selecting and Moving Walls](docs/GM_GUIDE.md#selecting-and-moving-walls).
 
-- **Rulebooks and handouts, readable inside CrazyVTT.** ([#39](https://github.com/CheekyChinchilla/CrazyVTT/issues/39)) A group's rulebook used to live on everyone's own device, or on some other website with a link passed round, which meant two places to switch between at the table. There is now a **Documents** section on your dashboard, kept apart from the Asset Library so a rulebook never sits among your map thumbnails. Upload a **PDF, plain text or Markdown** file, or write a text or Markdown document from scratch without uploading anything, and read it in a full-screen reader or open it in a new tab. Text and Markdown documents can be **edited afterwards** by whoever uploaded them, so session notes and house rules can be kept current without re-uploading. **Who can read a document depends on where you put it.** A *Personal* document is yours alone until a DM shares it with a campaign. A *Campaign* document belongs to that table and its members can read it at once. A *Global* one is readable by everyone on the instance, and only an admin or a global asset manager can make one. **Inside a campaign**, a new book icon in the header opens the documents shared with that table, for every member, not just the DM. The DM shares from there, uploads or writes new ones for the campaign directly, and can stop sharing at any time; a player sees only what has been shared and nothing that lets them change it. **Sharing is for your own documents and global ones.** A document someone shared with a table you play at is yours to read there, not to pass on to a campaign you run; that stays the uploader's choice. **Uploads are checked, not trusted.** Every file has to be what it claims: a real PDF is recognised by its contents, and a text or Markdown file has to genuinely be text, so an executable renamed `.md` is refused. Documents are always served as plain text or PDF, never as a web page, so a file containing HTML or a script is displayed as text and cannot run. **Self-hosters: this adds one new database table** for sharing documents with campaigns, created automatically on upgrade with nothing existing altered, a new `documents/` folder under your uploads directory, and a `MAX_DOCUMENT_SIZE_MB` setting defaulting to 50 MB, shown beside the others under **Admin → Settings → Upload Size Limits**. Rulebooks are big, so if you raise it, raise `NGINX_MAX_BODY_SIZE` with it. EPUB and other e-reader formats are not supported yet; see the backlog
+- **Rulebooks and handouts, readable inside CozyVTT.** ([#39](https://github.com/CheekyChinchilla/CozyVTT/issues/39)) A **Documents** section on the dashboard holds PDF, plain text and Markdown documents, uploaded or written in CozyVTT, and a GM shares them with a campaign. Adds a `documents/` folder under your uploads directory. See [Documents](docs/USER_GUIDE.md#documents).
 
 - **Save the rolls you keep retyping.** ([#47](https://github.com/CheekyChinchilla/CrazyVTT/issues/47)) Some rolls are never on a character sheet: a homebrew subsystem your table invented, a recurring `2d6+3` for a house rule, `4d6kh3` for rolling up a new character, an attack the sheet cannot describe. The quick-roll buttons cover the plain dice and nothing you have built yourself, so those got typed out again every session. Press **Saved** beneath the dice buttons, give a roll a name and an expression, and it becomes a button of its own — one click, and it rolls exactly as if you had typed it, appearing in the roll history like anything else. If you have just typed something into the expression box, opening **Saved** carries it across, so naming it is all that is left. The same button is where you rename, correct or delete them. **They are yours alone** — not even your DM can see them — and they belong to the campaign you made them in, so one table's homebrew does not follow you into an unrelated game. Up to fifty per campaign. **An expression that cannot actually be rolled is refused when you save it**, with an explanation, rather than becoming a button that fails every time you press it. **Self-hosters: this adds one new database table.** It is created automatically when you upgrade, and nothing existing is altered
 
-- **The DM can hand the game to someone else.** ([#33](https://github.com/CheekyChinchilla/CrazyVTT/issues/33)) A campaign has always had exactly one DM and no way to change who it was — handing a game to a co-DM, stepping back while the group plays on, or letting someone else narrate for a session all meant editing the database by hand. Open **Campaign Settings → Members** and click the **crown** beside anyone at the table. They become the DM and get the DM's controls; you become a player in the same campaign, keeping your characters and your seat. **It happens live** — if you are both in the session when you do it, the controls move across there and then, without either of you reloading. **A campaign still has exactly one DM**; the seat moves rather than being shared, and the swap happens as a single change so the campaign is never briefly left with two DMs or none. **Owning a campaign is a separate thing from running it, and does not move.** If you created the campaign you still own it afterwards — you can still delete it, and you can be made DM again later — which is what lets you hand the narration to somebody else, or to an automated DM account, and stay at the table as an ordinary player. **If you own the campaign, you keep a way back in.** An owner who is no longer the DM gets an **Owner Settings** button in the sidebar, holding the two things that are still theirs: deleting the campaign, and taking the DM seat back from whoever has it. The rest of the settings — renaming, chat, inviting, exporting — belong to whoever is running the game. Everywhere the app names a DM now names the person actually running the game rather than whoever created the campaign, and where those are two different people it says who owns it as well, so a handover cannot leave the dashboard or the campaign panel quietly crediting the wrong person
+- **The GM can hand the game to someone else.** ([#33](https://github.com/CheekyChinchilla/CozyVTT/issues/33)) The **crown** in **Campaign Settings → Members** moves the GM seat, live. The campaign's owner keeps **Owner Settings** to delete it or take the seat back. See [Handing the game to someone else](docs/GM_GUIDE.md#handing-the-game-to-someone-else).
 
-- **Hit dice can be spent from the sheet and the roll menu.** ([#43](https://github.com/CheekyChinchilla/CrazyVTT/issues/43)) A D&D 5e sheet has always had somewhere to record hit dice, but the number was not clickable the way an ability score or an attack is, and it never appeared in the right-click **Roll...** menu — the only way to use one was to roll it by hand somewhere else and edit the count down yourself. Clicking your hit dice on the **Combat** tab now spends one: it rolls a single die plus your Constitution modifier, the result goes to the roll history like any other roll, and the count drops by one. The same entry appears under **Hit Dice** in the roll menu, so it works from a token as well as from the sheet. **It rolls one die, not the pool** — the rules have you spend one at a time and decide whether to spend another after each result, so click again for a second. **Your hit dice now have a die and a maximum of their own.** The row used to be one box holding both, so five d10 was written `5d10` next to a separate count that meant something different — and the two could quietly disagree. There is now a box for the die and a box for how many you have, which is also what a future long rest will count back up towards. **A hit die does not have to be a plain die any more**: a homebrew class rolling `2d6`, or one with a flat bonus like `1d10+1`, can be typed straight in and rolls exactly as written. Sheets written before this keep working untouched and are read exactly as they were; editing one fills in the new boxes for you. **The hit points are not added for you** — CrazyVTT rolls the die and keeps count, and you apply the healing with the **+** on the roster card, which is also where a negative Constitution modifier is handled, since the rules floor what you regain at zero rather than taking hit points away. Once a pool is empty it stops being clickable, and hit dice left blank or typed as something the dice roller cannot read offer nothing rather than a roll that cannot be made. Your DM can spend one on your behalf if you are away from the table, and it comes off your own sheet
+- **Hit dice can be spent from the sheet and the roll menu.** ([#43](https://github.com/CheekyChinchilla/CozyVTT/issues/43)) A click rolls one die plus Constitution and counts it off; apply the healing with the roster's **+**. See [Spending a hit die on a short rest (5E)](docs/PLAYER_GUIDE.md#spending-a-hit-die-on-a-short-rest-5e).
 
 - **A roll of your own, from your own token.** **Custom Roll** sits at the foot of your character's roll menu, filed under your character.
 
@@ -2018,7 +2585,7 @@ There is no manual data migration for this release.
 
 - **The atmosphere track list only offers tracks that will actually play.**
 
-- **Atmosphere audio from the DM's own library now plays for the whole table.**
+- **Atmosphere audio from the GM's own library now plays for the whole table.**
 
 - **An uploaded audio file can no longer be served as a web page.** CrazyVTT recorded the file type each upload *claimed* to be and handed that back when playing it, while checking the actual bytes separately. A file that began like an MP3, carried a web page after it, and was uploaded claiming to be a web page was therefore served as one, from your instance's own address. Playing it was harmless; opening its address directly showed the page. It now goes out as the audio type its file extension says it is, and never as anything a browser will render. Nothing you have uploaded is changed, and real audio plays exactly as before
 
@@ -2038,9 +2605,9 @@ There is no manual data migration for this release.
 
 - **Chat history goes all the way back again.** ([#44](https://github.com/CheekyChinchilla/CrazyVTT/issues/44)) Scrolling up and pressing **Load More** fetched the same fifty messages over and over, so anything older than that was unreachable — and on a busy table it was worse than that, because the newest fifty *rows* were mostly dice rolls, which are filtered out of chat. A campaign that had rolled a lot could open its chat and find a handful of messages, or an empty panel reading "No messages yet", over a log that was entirely intact in the database. **Nothing was ever lost**; it simply could not be reached. Load More now walks steadily backwards a page at a time, and keeps going until you arrive at the first thing anyone said in the campaign — the button disappears when you get there. Rolling dice no longer eats into the page either, so a session of heavy combat leaves the conversation exactly as readable as it was before. Messages sent while you are reading back can no longer shuffle the page under you, and a message can no longer appear twice
 
-- **A roll now says who it is for, not just who pressed the button,** with **(DM rolled)** beside a roll the DM made for someone.
+- **A roll now says who it is for, not just who pressed the button,** with **(GM rolled)** beside a roll the GM made for someone.
 
-- **Only you and your DM can roll your character's dice.** ([#42](https://github.com/CheekyChinchilla/CrazyVTT/issues/42)) A **Roll...** entry appeared on every character, not just your own. Right-click another player's token on the map, or their name in the roster, and you were offered *their* rolls — their skill bonuses, their saving throws, their attacks. Opening their character sheet did the same thing, with every stat on it clickable. The result was always logged under your own name, so nothing was disguised as someone else's roll, but it meant anyone at the table could roll with another player's numbers, and the Player Guide already told you that you couldn't. Rolling now follows who owns the character: yours are yours, and the DM keeps it on everyone, which is what lets them cover for a player who couldn't make the session. **Being able to read another player's sheet has not changed** — you can still open it from the same menu, exactly as before, because knowing what the rest of the party is carrying is part of playing together. Its stats simply aren't clickable any more when the character isn't yours
+- **Only you and your GM can roll your character's dice.** ([#42](https://github.com/CheekyChinchilla/CozyVTT/issues/42)) Others can still read your sheet.
 
 - **The backup script runs on Linux and macOS.**
 
@@ -2174,25 +2741,25 @@ As with any release that migrates, take a database dump first, since migrations 
 ./backend/scripts/backup.sh
 ```
 
-**Pathfinder 2e tables have one command to run afterwards.** The starter templates used to fill in fields the sheet never read, and this moves that content to where it is displayed:
+**Fantasy d20 tables have one command to run afterwards.** The starter templates used to fill in fields the sheet never read, and this moves that content to where it is displayed:
 
 ```bash
 docker compose exec backend npm run migrate:sheet-fields
 ```
 
-Add `-- --dry-run` first if you would like to see what it would change. D&D 5e sheets need nothing; they are read correctly as they are.
+Add `-- --dry-run` first if you would like to see what it would change. 5E sheets need nothing; they are read correctly as they are.
 
 **One change worth telling your players about.** Dynamic lighting now requires line of sight: a lit room is only visible to someone who can actually see into it. If your maps relied on a light revealing a room to the whole table, those rooms will now stay dark until a character can see them.
 
 ### Added
 
-- **Notes of your own, in a new Notes tab.** Up to two hundred Markdown notes per campaign, saved as you type and private to you, the DM included. See [Your Own Notes](docs/USER_GUIDE.md#your-own-notes).
+- **Notes of your own, in a new Notes tab.** Up to two hundred Markdown notes per campaign, saved as you type and private to you, the GM included. See [Your Own Notes](docs/USER_GUIDE.md#your-own-notes).
 
-- **You can add skills of your own to a D&D 5e sheet,** under **Your Own Skills**, for tool proficiencies or homebrew skills. See [Skills the sheet doesn't have (D&D 5e)](docs/PLAYER_GUIDE.md#skills-the-sheet-doesnt-have-dd-5e).
+- **You can add skills of your own to a 5E sheet,** under **Your Own Skills**, for tool proficiencies or homebrew skills. See [Skills the sheet doesn't have (5E)](docs/PLAYER_GUIDE.md#skills-the-sheet-doesnt-have-5e).
 
-- **The notes your DM writes at the end of a session are finally readable,** in **Past Sessions** on the **Session** tab, for the whole campaign. Notes written before this release appear too, so a DM who used the box as a private reminder should read them first; the pencil on each entry edits or clears it. See [Editing or clearing a past session's notes](docs/DM_GUIDE.md#editing-or-clearing-a-past-sessions-notes).
+- **The notes your GM writes at the end of a session are finally readable,** in **Past Sessions** on the **Session** tab, for the whole campaign. Notes written before this release appear too, so a GM who used the box as a private reminder should read them first; the pencil on each entry edits or clears it. See [Editing or clearing a past session's notes](docs/GM_GUIDE.md#editing-or-clearing-a-past-sessions-notes).
 
-- **The Call of Cthulhu sheet can record what the rules ask an investigator to track:** conditions, Cthulhu Mythos and spells, appearance, and Keeper's Notes.
+- **The Horror d100 sheet can record what the rules ask a character to track:** conditions, the lore skill and spells, appearance, and GM's Notes.
 
 - **A weapon you add yourself can carry properties,** the eleven from the rules or your own.
 
@@ -2210,7 +2777,7 @@ Add `-- --dry-run` first if you would like to see what it would change. D&D 5e s
 
 - **Spell save DC and spell attack are worked out for you,** each with an **Other bonus** box. Numbers you had typed are kept as that bonus.
 
-- **A misleading promise about secret rolls has been corrected.** The box reads **"hidden from other players"**: the DM has always seen secret rolls.
+- **A misleading promise about secret rolls has been corrected.** The box reads **"hidden from other players"**: the GM has always seen secret rolls.
 
 - **The roster's "Reassign to Player" menu entry is gone.** It never did anything.
 
@@ -2220,31 +2787,81 @@ Add `-- --dry-run` first if you would like to see what it would change. D&D 5e s
 
 ### Fixed
 
-- **The Roll button no longer sticks on "Rolling…".** The cause was not in the dice code at all: reconnecting to the server replaced the underlying connection and every live subscription in the app was quietly left attached to the discarded one. Nothing re-subscribed, so the panel stopped hearing about its own rolls — and since the button is only released when the result comes back, it stayed disabled until the page was reloaded. That is why nobody could pin down a trigger: the trigger was a dropped connection, which has no visible sign. Subscriptions now survive a reconnect, so chat, the roster and everything else keep working after a blip too — including tokens moving on the map and the initiative tracker, which subscribed in a way the central repair did not reach and were corrected alongside it. As a backstop, a roll that goes unanswered for ten seconds releases the button and says so rather than leaving you stuck
-- **A character's name now appears on its sheet.** The name typed when creating a character was stored, but the sheet kept its own separate name field and nothing joined the two — so every new character opened showing "New Character". The sheet is now filled in from the name you gave it. **Player Name** is filled in from your display name and is no longer an editable field: it identifies whoever owns the character, so it is not free text. Characters created before this release are not changed
-- **Number fields on character sheets can be cleared and retyped.** Deleting the contents of a box put its default straight back, so the next keystroke was appended to that — selecting an ability score and typing "18" gave you something else entirely. Boxes now stay empty while you type and are only corrected when you leave them, so an out-of-range value is caught without fighting you halfway through entering it. This applies to every numeric field on the sheets, not only ability scores: hit points, experience, level, proficiency bonus, speed, armour class and the rest
-- **Changing a character's token image updates the map.** A token keeps its own copy of the picture from when it was placed, so editing the character sheet left the old one on the map until the DM removed and re-added the token. Tokens bound to that character now update in place, for everyone, without a reload. A token's **name** is deliberately not overwritten — a DM may have renamed it, and losing that on a player's next save would be its own annoyance
-- **Roll history survives a refresh.** ([#25](https://github.com/CheekyChinchilla/CrazyVTT/issues/25)) Every roll was already being saved — to a dice table *and* the message log — but nothing ever read them back, so the dice panel was seeded only by rolls that happened while you had the page open. Reloading, navigating away and back, or dropping your connection all started you from an empty list. History now loads from the server on open and re-syncs after a reconnect. **Secret rolls stay secret**: the server decides what each person may see before anything is sent, so a player gets public rolls plus their own hidden ones, and a DM gets everything — refreshing never reveals a roll you were not already entitled to. One limit worth knowing: rolls made while the session is **paused** are still calculated in your browser and never reach the server, so those remain local and will not come back
-- **Clearing roll history now sticks.** The DM's Clear button told every connected client to empty its list but changed nothing on the server, so a reload brought everything straight back. It now records when the history was cleared and serves only rolls newer than that. The rolls themselves are kept rather than deleted — secret rolls are stored deliberately so a DM can audit them later, and an accidental Clear should not destroy that. Ending a session does not clear history; only the DM's Clear does
-- **Leaving the character editor asks before discarding your work — and only then.** Opening a sheet from the campaign screen has always confirmed when you cancel, but the full-page editor at Characters → Edit did not: its confirmation was written and wired up, yet gated on a flag nothing ever set, so the back arrow discarded unsaved edits without a word. The sheet now reports whether it actually holds unsaved edits, so the warning appears when there is genuinely something to lose and stays out of the way otherwise. It no longer interrupts you after a successful save, or when you were only reading a sheet and never changed anything — a prompt that cannot be trusted is one people learn to click straight through. The warning now also covers closing or reloading the browser tab, which the back arrow's confirmation never could
-- **Invitation links now open the "choose a password" screen instead of the sign-in page.** ([#22](https://github.com/CheekyChinchilla/CrazyVTT/issues/22)) The email was always correct — it carried a valid one-time token to `/accept-invite` — but the page threw the invitation away before it could be used. The API client redirects to the login page whenever a request comes back unauthorized, skipping that for pages a signed-out visitor is expected to be on. `/accept-invite` was added to the router and never added to that list, so an invited user, who by definition is not signed in yet, was bounced to `/auth/login` the moment the page checked who they were. The redirect discards the query string, which took the token with it, so the link could not even be retried. Invited users could never complete sign-up without an admin issuing them a password by hand
-- **The character sheet no longer shows two Save buttons.** ([#23](https://github.com/CheekyChinchilla/CrazyVTT/issues/23)) The editor page drew its own Save above the sheet's, and the page's copy was permanently disabled — nothing ever marked the sheet as having unsaved changes, so it could not be clicked even when it looked available. The sheet's own Save was always the working one, and is now the only one
-- **Save and Cancel no longer sit on top of Experience Points and the colour picker.** ([#23](https://github.com/CheekyChinchilla/CrazyVTT/issues/23)) Those buttons are positioned over the sheet header, but the header reserved no room for them, so they landed on whatever was underneath — the experience field on D&D 5e, level and hero points on Pathfinder 2e. The header now reserves the space, and the character name shrinks rather than sliding under the buttons on a narrow window
-- **The character sheet viewer no longer shows two Edit buttons.** The window drew an Edit button and also passed one down to the sheet, which drew its own; both worked, which made it look like they might do different things. Edit now belongs to the sheet alone
-- **The close button on the character sheet window is back on the window.** It was positioned against the page rather than the dialog, so it drifted to the corner of the browser window on a wide screen, and collided with the sheet's colour picker on a narrow one
-- **Players can roll their own initiative.** The die beside a combatant was the DM's alone, so once the DM had added everyone to the tracker there was no way for a player to roll for themselves — the DM had to roll for the whole table, or take numbers called out loud and type them in. A player now gets the same die, on their own row only, and can also right-click their token on the map and pick **Roll Initiative** from the **Roll...** menu. The result goes straight into the turn order and the roll appears in chat, attributed to the player who made it. The option shows only once the DM has put that token in the tracker — rolling is how you take part in a fight you are already in, not a way to add yourself to one. Everything else stays with the DM: who is in the fight, the order, typing a value in by hand, whose turn it is, and ending combat. The DM can still roll for anyone, including players. Two limits on the player's die: it disappears **once combat has started**, because re-rolling re-sorts the order and could skip somebody's turn — ask your DM to change a value mid-fight — and spectators never get it, even on a token that was theirs before they were demoted
-- **Token conditions are readable on the map.** ([#27](https://github.com/CheekyChinchilla/CrazyVTT/issues/27)) Each condition was drawn as a single letter in a small dot, which cannot tell most of them apart: Paralyzed, Poisoned, Petrified and Prone all showed **P**, and Incapacitated and Invisible both showed **I**. A player could see that something was wrong with a creature and nothing more — and the dots were tiny enough to be easy to miss at all. Conditions now show as amber badges with a two-letter code, one that is unique to each condition, large enough to read at normal zoom. Beyond four the rest collapse into a grey **+N** badge rather than growing a row wider than the token itself. **Hovering any token now names its conditions in full**, for players as well as the DM, in the same panel that already showed the token's name — the badges are a reminder, and the hover is how you learn what they mean
-- **Initiative rolls now follow each game system's rules.** Every initiative roll in the app was a flat `1d20` — no Dexterity, no bonuses, and the same roll whatever you were playing, so a Dexterity 20 rogue rolled exactly what a Dexterity 8 wizard did. The server now works each combatant's initiative out from their sheet, so the tracker's die and the map's **Roll...** menu always agree:
-  - **D&D 5e** rolls `d20 + your Dexterity modifier`. Because Dexterity is not the whole story — the Alert feat adds a flat +5, Jack of All Trades and Remarkable Athlete add part of your proficiency bonus, some subclasses use another ability entirely — the sheet has a new **Initiative — other bonus** box for everything else, and Initiative itself is now worked out for you rather than typed in. **Characters made before this release keep the total they had**: a hand-typed +7 on a Dexterity 14 character is read back as Dexterity +2 with an other bonus of +5, so nothing changes under you, and it rolls that way immediately without needing to be opened and re-saved. The one exception is a sheet whose Initiative was left at **0** — since it was typed by hand and blank sheets start at zero, that is read as "never filled in" rather than as a real total, so such a character now correctly shows their Dexterity modifier instead of nothing
-  - **Pathfinder 2e** rolls `d20 +` whichever stat the **Uses:** dropdown names — Perception by default, or Stealth when you are sneaking up on someone. That dropdown and the bonus beside it were already on the sheet, but nothing ever calculated the bonus, so **every Pathfinder character has been rolling +0** no matter how good their Perception was
-  - **Call of Cthulhu 7e** does not roll for initiative at all — combatants act in DEX order, highest first — so the menu offers **Set Initiative** rather than Roll, takes your investigator's DEX, and nothing appears in the dice log. The app previously invented a `1d10 + DEX/5` roll that is not a rule in the book. A readied firearm still acts at DEX + 50; that is a property of the round rather than the investigator, so the Keeper sets it
-  - **Shadowrun 6e** rolls the character's own initiative dice and base from the sheet, rather than a d20
-  - **NPCs** with a D&D 5e stat block roll from their recorded Dexterity too. A token with nothing to work from still rolls a plain d20
-  - Not handled yet: things that grant **advantage** on initiative, such as a Sentinel Shield. Roll `2d20kh1` in the dice panel and have the DM type the value in
-- **Passive Perception is right on a D&D 5e sheet, expertise included.** ([#26](https://github.com/CheekyChinchilla/CrazyVTT/issues/26))The editor worked out the number from your Perception bonus, but the view read a stored value that nothing ever recalculated — so it kept whatever it was first given. With expertise in Perception it counted your proficiency bonus once instead of twice: a Wisdom 12 character with expertise showed Perception **+5** and a passive score of **13** where it should read **15**. Both sheets now derive it from the Perception bonus shown next to it, so the two cannot disagree, and characters saved before this release read correctly straight away without being re-saved. The stored value is also brought up to date the next time the sheet is saved, so exported characters carry the right number. The sheet also gained an **Other bonus** box beside it, for the things that raise a passive score without changing the skill — the **Observant** feat's +5 above all. A character imported with such a bonus keeps it: the stored total is read back as "the skill, plus the rest"
-- **Renaming a character updates it everywhere.** A character carries two names — the one the gallery and the map know it by, and the one written on the sheet itself — and changing the name on the sheet only ever updated the sheet. The gallery card and the editor's title bar kept showing whatever the character was first created as, so a renamed character was hard to find again. Saving a sheet now carries the new name across, and the two stay in step
-- **Call of Cthulhu characteristics are in the same order whether you are reading or editing.** The view showed them in the order the printed sheet uses, while the editor listed them in whatever order they happened to be stored in — so STR, CON, SIZ, DEX, APP, INT, POW, EDU became something else the moment you clicked Edit, and you had to hunt for the box you meant. Both are now driven by one shared order
-- **The token right-click menu is only as wide as it needs to be, and no longer lists "Roll…" twice.** The menu stretched most of the way across the screen: its items are laid out as a stack, but the browser was sizing the menu as though every label sat side by side on one line, so its width came out as the total of all of them — a little under a thousand pixels on a full menu, against the couple of hundred it actually needs. The duplicate entry came from a second Roll item shown for any NPC token, including the ones that are really a player's character and already had one
+- **Signing in successfully no longer counts towards the lockout.** Five wrong answers in fifteen minutes still lock an address; creating accounts is limited to ten an hour per address.
+
+- **Players can see the map and the token art again.** A picture a campaign uses can be seen by everyone in that campaign.
+
+- **Character sheets now show the features and proficiencies they were built with.** Fantasy d20 characters need the one command in the upgrade notes.
+
+- **Fantasy d20 sheets show the right Armor Class, Class DC and Initiative.**
+
+- **Your character keeps the name you gave it.**
+
+- **Characters no longer claim to be wizards.**
+
+- **A Fantasy d20 sheet no longer breaks when a strike has no proficiency recorded.**
+
+- **The Fantasy d20 sheet shows everything it lets you record,** with deity and alignment added.
+
+- **A Fantasy d20 character with a ritual can be saved again.**
+
+- **Adding a feature to a sheet works, and a deleted one stays deleted.**
+
+- **A 5E sheet with an empty Hit Dice total opens again.**
+
+- **Your 5E languages stay where you put them.**
+
+- **Hit points changed on a character sheet show up straight away.**
+
+- **A character created for a campaign now actually appears in it.**
+
+- **The GM can put any player's character on the map,** by dragging from the roster or with **Add to Map**.
+
+- **Your own secret rolls stay in your list,** with a **Secret** button to hide them.
+
+- **The roll picker now offers the rolls a Fantasy d20 or Horror d100 character actually has.**
+
+- **Pointing at the dark no longer tells you what is standing in it.**
+
+- **You cannot lose your own token underneath someone else's.** Creatures no longer share a square, and a creature at zero hit points is drawn faded and can be stood on; the GM may still stack tokens. See [Two creatures can't stand in the same square](docs/PLAYER_GUIDE.md#two-creatures-cant-stand-in-the-same-square).
+
+- **Messages from the map are readable again.**
+
+- **A token added to the initiative tracker starts with no initiative.**
+
+- **A GM can now mark an NPC with any of the fifteen 5E conditions.**
+
+- **The setup wizard now keeps the settings it asks you for.**
+
+- **Finishing setup takes you to your dashboard, signed in.**
+
+- **Uploaded files are filed by what they are.** Files you already have stay where they are.
+
+- **A lit room behind a wall is no longer visible, or readable, through the wall.** ([#29](https://github.com/CheekyChinchilla/CozyVTT/issues/29)) You see something when you have line of sight to it and it is lit.
+
+- **A character's new picture reaches its token again.**
+
+- **One unreadable dice roll no longer takes down the whole campaign screen.**
+
+- **The backup and restore scripts work on a Docker install.**
+
+- **A large save no longer fails with an unexplained error.** The request limit is 1 MB.
+
+- **The SRD attribution now says the right thing.** CozyVTT uses the System Reference Document 5.1 under Creative Commons Attribution 4.0, and the files are renamed `SRD_ATTRIBUTION.md` and `SRD_LICENSE.txt`.
+
+- **The rest of the documentation has been checked against the code.**
+
+- **The WebSocket protocol is documented in one place, and the event list can no longer fall behind.**
+
+- **Twelve endpoints that no longer exist have been removed from `docs/API_REFERENCE.md`.**
+
+- **The backend route reference is accurate again, and is no longer described as a public API.**
+
+### Security
+
+- **A token's hit points, size, conditions and stat block are now checked before they are stored.**
+
+## [1.2.2] - 2026-08-27
 
 ### Upgrading from 1.2.1
 
@@ -2260,8 +2877,13 @@ As with any release that migrates, take a database dump first, since migrations 
 
 ### Added
 
-- **Character templates — shareable starter sheets.** A DM preparing a campaign can now build a sheet for a player who hasn't joined yet, and a player new to a system can start from someone else's work rather than a blank page. Publish a template from the new **Character Templates** page on the dashboard, from an existing character sheet with **Save as Template**, while creating a character, or by **importing a character JSON** — including one exported from a different CrazyVTT instance, so a sheet built on one server can be shared with a group on another. Every template on the instance is visible to everyone; copying one creates a character that belongs entirely to you, and the original is untouched. You can edit and delete templates you published. A new **template editor** permission, granted per user from the admin panel exactly like Global Assets, lets a trusted user tidy up or correct anyone's — nobody has it until an admin grants it. A template can carry a token image, which must be a global asset: everyone who can see the template needs to be able to load its picture, so the app says so plainly rather than storing an image that would fail for other people
-- **Alt+click places an area template freely.** Not every effect is measured from a caster — a wall of fire is a line dropped wherever you like within range. Holding Alt while clicking an area template skips the grid snap and pins it exactly where you clicked, with the shape turning about that point
+- **Campaign invitation emails are now opt-in.** The invite dialog has **Also email them an invitation**, unticked to start; the invitation shows on the player's dashboard either way.
+
+### Changed
+
+- **Clicking a character in your gallery opens it for reading, not for editing,** with **Edit** on the sheet.
+
+- **Players joining and leaving no longer post to chat.** A green or grey dot beside each name in the **Campaign Roster** shows who is in the session. A GM can clear old notices with the eraser button on the chat panel.
 
 ### Fixed
 
@@ -2289,17 +2911,17 @@ As with any release that migrates, take a database dump first, since migrations 
 
 - **The close button on the character sheet window is back on the window.**
 
-- **Players can roll their own initiative,** from their row in the tracker or **Roll Initiative** on their token, once the DM has added them and until combat starts. See [Rolling Your Own Initiative](docs/PLAYER_GUIDE.md#rolling-your-own-initiative).
+- **Players can roll their own initiative,** from their row in the tracker or **Roll Initiative** on their token, once the GM has added them and until combat starts. See [Rolling Your Own Initiative](docs/PLAYER_GUIDE.md#rolling-your-own-initiative).
 
 - **Token conditions are readable on the map.** ([#27](https://github.com/CheekyChinchilla/CozyVTT/issues/27)) Each shows as a two-letter badge, and hovering a token names its conditions in full.
 
-- **Initiative rolls now follow each game system's rules.** D&D 5e adds Dexterity and an **Initiative other bonus**, Pathfinder 2e the stat its **Uses:** names, and Call of Cthulhu sets DEX order with no roll. D&D 5e characters made before keep the total they had.
+- **Initiative rolls now follow each game system's rules.** 5E adds Dexterity and an **Initiative other bonus**, Fantasy d20 the stat its **Uses:** names, and Horror d100 sets DEX order with no roll. 5E characters made before keep the total they had.
 
-- **Passive Perception is right on a D&D 5e sheet, expertise included.** ([#26](https://github.com/CheekyChinchilla/CozyVTT/issues/26)) An **Other bonus** box takes the Observant feat and the like.
+- **Passive Perception is right on a 5E sheet, expertise included.** ([#26](https://github.com/CheekyChinchilla/CozyVTT/issues/26)) An **Other bonus** box takes a feat's bonus and the like.
 
 - **Renaming a character updates it everywhere.**
 
-- **Call of Cthulhu characteristics are in the same order whether you are reading or editing.**
+- **Horror d100 characteristics are in the same order whether you are reading or editing.**
 
 - **The token right-click menu is only as wide as it needs to be, and no longer lists "Roll…" twice.**
 
@@ -2373,20 +2995,47 @@ One optional follow-up:
 
 - **Hovering an initiative row highlights that token on the map, and the other way round.**
 
-- **Creature saving throws and skills are worked out for you** from proficiency, ability scores and Challenge Rating, with overrides for homebrew. Existing creatures keep their exact numbers. See [Saving Throws and Skills](docs/DM_GUIDE.md#saving-throws-and-skills).
+- **Creature saving throws and skills are worked out for you** from proficiency, ability scores and Challenge Rating, with overrides for homebrew. Existing creatures keep their exact numbers. See [Saving Throws and Skills](docs/GM_GUIDE.md#saving-throws-and-skills).
 
 ### Changed
 
-- **Creature rolls now depend on your game system.** Call of Cthulhu and Shadowrun offer **Custom Roll** only.
+- **Creature rolls now depend on your game system.** Horror d100 and a fourth game system offer **Custom Roll** only.
 
-- **Pathfinder 2e creatures use Pathfinder's own structure:** Fortitude, Reflex and Will, a Level, and attribute modifiers, entered as printed.
+- **Fantasy d20 creatures use the system's own structure:** Fortitude, Reflex and Will, a Level, and attribute modifiers, entered as printed.
 
-- **Fixed the external-reverse-proxy instructions, which described a setup that cannot work.** Removing the bundled `nginx` service leaves *nothing* publishing a port — the backend and frontend are `expose`-only — so the old "Option A" sent people's proxies at a closed port. The API then either failed outright (502 during setup) or, when a proxy pointed only at the frontend, returned the web page itself for every `/api` call, which made a brand-new install show the login page instead of the setup wizard. Option A now covers publishing both services on `127.0.0.1`, why the loopback prefix matters (and that Docker's published ports bypass UFW), and the routing every proxy must do
-- **New Cloudflare Tunnel section** covering all three working setups — keeping the bundled nginx (one ingress rule), running `cloudflared` as a container on CrazyVTT's network, and running it on the host with path rules — including that ingress rules match in order so the catch-all must be last, and that `localhost` inside a container means the container itself
-- **New troubleshooting section**: fresh install showing the login page instead of the setup wizard, setup failing with 502, live features not updating, `git pull` blocked by local changes, and large uploads failing — each with the one-command check that identifies it
-- **New `docker-compose.override.example.yml`** and docs for keeping personal deployment tweaks in `docker-compose.override.yml`, which Compose merges automatically and git ignores, so `git pull` stops conflicting with local edits. Also documents the `git stash` workflow for anyone who edits `docker-compose.yml` directly
-- Corrected the health-check instructions — `/health` is served by the backend and is not forwarded by the bundled Nginx, so `curl http://localhost/health` never worked; the docs now use `docker compose exec`
-- `docker-compose.yml` header comments now list everything required to run without the bundled nginx (comments only — no configuration changes)
+- **The Creature Library now shows your campaign's game system by default,** with **All game systems** in Filters, and the seeding button reads **Import 5E SRD**.
+
+- **Challenge Rating is chosen from a list.**
+
+- **Fog of war is now a box selection instead of a brush,** snapped to whole squares. The brush and its size slider are gone; revealed areas carry over. See [Revealing and Hiding](docs/GM_GUIDE.md#revealing-and-hiding).
+
+### Fixed
+
+- **Editing a creature no longer deletes its saving throws and skills,** XP or notes.
+
+- **A creature can no longer be given an impossible saving throw.**
+
+- **Negative bonuses no longer display as `+-1`,** and multi-word skills read as "Sleight of Hand".
+
+- **Editing one creature straight after another no longer carries the first one's data across.**
+
+- **AoE templates now line up with the grid.**
+
+- **Creature token images can be chosen from the asset library, not just uploaded.**
+
+- **Creature token images were broken even when uploaded.**
+
+- **Changing a token's image updates the map immediately for everyone.**
+
+- **The NPC Quick Editor's close button is no longer pushed off the panel edge.**
+
+- **The initiative tracker no longer freezes after a WebSocket reconnect.**
+
+- **The documentation covers creatures, character templates, the ruler and the AoE Shape tool, and the asset deletion rules,** and several guide sections were corrected to match the app.
+
+## [1.1.2] - 2026-08-21
+
+A readability and account-management release: text is legible on every theme, admins can invite users by email instead of handing out passwords, and the external reverse proxy documentation now describes a setup that works.
 
 ### Upgrading from 1.1.1
 
@@ -2424,9 +3073,9 @@ If your instance has SMTP configured, **Admin → Users** gains an **Invite User
 
 - **Stat blocks are readable on the dark themes.**
 
-- **The Pathfinder and Call of Cthulhu stat block accents render.**
+- **The Fantasy d20 and Horror d100 stat block accents render.**
 
-- **Faint labels on character sheets and the DM's map panels are readable.**
+- **Faint labels on character sheets and the GM's map panels are readable.**
 
 - **Admin-issued temporary passwords now stop working once used.** Until it is replaced, the account can only change its password.
 
@@ -2502,7 +3151,7 @@ A modernisation release: faster real-time play, a resizable session workspace, a
 
 - **Chat, Dice, Initiative and Session are full-height tabs,** with an unread badge on Chat.
 
-- **The DM's header buttons are grouped icon buttons** with tooltips.
+- **The GM's header buttons are grouped icon buttons** with tooltips.
 
 - **Buttons and dialogs share one look,** and follow the theme throughout.
 
@@ -2540,13 +3189,13 @@ Initial public release.
 
 ### Added
 
-- **A self-hosted tabletop for several campaigns at once,** each run by its own DM, with Admin, DM and Player roles, a setup wizard, an admin dashboard with backups, and registration with optional admin approval.
+- **A self-hosted tabletop for several campaigns at once,** each run by its own GM, with Admin, GM and Player roles, a setup wizard, an admin dashboard with backups, and registration with optional admin approval.
 
 - **16 colour themes, a custom theme builder and 8 open-licence fonts,** chosen per user, with the admin's choice as the default and on the sign-in page. Branding images are replaced in `frontend/public/`.
 
 - **Sign-in with email and password, two-factor authentication with backup codes,** Remember me for 30 days, password reset by email or a temporary password from an admin, request limits, and file checks on every upload.
 
-- **Character sheets for D&D 5e, Pathfinder 2e and Call of Cthulhu 7e,** and a Flexible sheet for any other system.
+- **Character sheets for 5E, Fantasy d20 and Horror d100,** and a Flexible sheet for any other system.
 
 - **Campaigns and sessions:** invitations, the roster, starting, pausing and ending a session, session notes, and campaign export and import.
 
@@ -2564,4 +3213,4 @@ Initial public release.
 
 - **Docker Compose deployment** with an internal network, a development stack, structured logs, a `/health` check, configurable ports, and support for a reverse proxy of your own.
 
-Known limitations at release: assets could not be moved between scopes, the global asset manager permission had no admin control, branding had no upload screen, a campaign could not be imported without its tokens, there was no built-in log rotation, the Shadowrun 6e sheet was unfinished, and accessibility had not been audited.
+Known limitations at release: assets could not be moved between scopes, the global asset manager permission had no admin control, branding had no upload screen, a campaign could not be imported without its tokens, there was no built-in log rotation, the sheet of a fourth game system was unfinished, and accessibility had not been audited.

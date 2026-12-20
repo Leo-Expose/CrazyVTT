@@ -3,13 +3,13 @@
  * Complete PHB races with ability score increases, features, and traits
  */
 
-import type { DnD5eCharacterData, DnD5eStats } from '@/types/game-systems';
+import type { FifthEditionCharacterData, FifthEditionStats } from '@/types/game-systems';
 
 export interface RaceFeature {
   name: string;
   description: string;
   /** Optional: mechanical effect that can be applied programmatically */
-  effect?: (sheet: DnD5eCharacterData) => Partial<DnD5eCharacterData>;
+  effect?: (sheet: FifthEditionCharacterData) => Partial<FifthEditionCharacterData>;
 }
 
 export interface RaceData {
@@ -17,7 +17,7 @@ export interface RaceData {
   name: string;
   description: string;
   /** Ability score increases: { ability: increase } */
-  abilityScoreIncrease: Partial<Record<keyof DnD5eStats, number>>;
+  abilityScoreIncrease: Partial<Record<keyof FifthEditionStats, number>>;
   /** Base speed in feet */
   speed: number;
   /** Size category */
@@ -589,14 +589,14 @@ export function getAllRacesFlat(): RaceData[] {
 }
 
 /** Apply a race's effects to a character sheet */
-export function applyRaceToSheet(sheet: DnD5eCharacterData, race: RaceData): Partial<DnD5eCharacterData> {
-  const updates: Partial<DnD5eCharacterData> = {};
+export function applyRaceToSheet(sheet: FifthEditionCharacterData, race: RaceData): Partial<FifthEditionCharacterData> {
+  const updates: Partial<FifthEditionCharacterData> = {};
 
   // Apply ability score increases
   if (race.abilityScoreIncrease) {
     updates.stats = { ...sheet.stats };
     for (const [ability, increase] of Object.entries(race.abilityScoreIncrease)) {
-      const key = ability as keyof DnD5eCharacterData['stats'];
+      const key = ability as keyof FifthEditionCharacterData['stats'];
       if (updates.stats[key]) {
         updates.stats[key] = {
           ...updates.stats[key],

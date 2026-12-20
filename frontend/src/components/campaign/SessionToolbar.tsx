@@ -1,5 +1,5 @@
 // ============================================
-// Session Toolbar — grouped DM tools in the campaign header
+// Session Toolbar — grouped GM tools in the campaign header
 // Replaces the row of seven identical labelled pill buttons with
 // icon buttons in labelled groups (Content | Ambience | Settings),
 // each with a tooltip. The open/close state still lives in
@@ -43,19 +43,22 @@ export interface ToolDef {
   icon: LucideIcon;
 }
 
+/** The Map Library's tool, named where the page points a GM to it. */
+export const MAP_LIBRARY_TOOL: ToolDef = { key: 'maps', label: 'Map Library', icon: MapIcon };
+
 // Grouped by intent: campaign content, scene ambience, configuration. The
 // compact layout's More lists the same tools in the same order
 // (compact/MoreSheet.tsx).
 export const TOOL_GROUPS: ToolDef[][] = [
   [
-    { key: 'maps', label: 'Map Library', icon: MapIcon },
+    MAP_LIBRARY_TOOL,
     { key: 'tokens', label: 'Token Manager', icon: Swords },
     { key: 'creatures', label: 'Creature Library', icon: Skull },
     { key: 'templates', label: 'Token Templates', icon: Stamp },
     { key: 'shops', label: 'Shops & Merchants', icon: Store },
     { key: 'rulebooks', label: 'Rulebooks', icon: BookOpen },
     { key: 'spells', label: 'Spell Templates (AoE)', icon: Sparkles },
-    { key: 'overrides', label: 'DM Override History', icon: History },
+    { key: 'overrides', label: 'GM Override History', icon: History },
   ],
   [
     { key: 'spirit', label: 'Spirit Layer', icon: Ghost },
@@ -78,7 +81,7 @@ export default function SessionToolbar({
   spiritLayerEnabled = false,
 }: SessionToolbarProps) {
   return (
-    <div className="flex items-center gap-1" role="toolbar" aria-label="DM tools">
+    <div className="flex items-center gap-1" role="toolbar" aria-label="GM tools">
       {TOOL_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} className="flex items-center gap-1">
           {groupIndex > 0 && <div className="h-6 w-px bg-moss-green/20 mx-1" aria-hidden="true" />}

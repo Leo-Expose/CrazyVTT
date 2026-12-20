@@ -61,10 +61,10 @@ async function login(email: string) {
 beforeAll(async () => {
   const stamp = Date.now();
   const [a, t, d, k] = await Promise.all([
-    createTestUser({ email: `revoke-admin-${stamp}@test.crazyvtt.local`, displayName: 'Acting Admin', role: 'ADMIN' }),
-    createTestUser({ email: `revoke-target-${stamp}@test.crazyvtt.local`, displayName: 'Target Admin', role: 'ADMIN' }),
-    createTestUser({ email: `revoke-doomed-${stamp}@test.crazyvtt.local`, displayName: 'Doomed User' }),
-    createTestUser({ email: `revoke-keeper-${stamp}@test.crazyvtt.local`, displayName: 'Keeper' }),
+    createTestUser({ email: `revoke-admin-${stamp}@test.cozyvtt.local`, displayName: 'Acting Admin', role: 'ADMIN' }),
+    createTestUser({ email: `revoke-target-${stamp}@test.cozyvtt.local`, displayName: 'Target Admin', role: 'ADMIN' }),
+    createTestUser({ email: `revoke-doomed-${stamp}@test.cozyvtt.local`, displayName: 'Doomed User' }),
+    createTestUser({ email: `revoke-kept-${stamp}@test.cozyvtt.local`, displayName: 'Still Signed In' }),
   ]);
   actingAdminId = a.id;
   targetId = t.id;

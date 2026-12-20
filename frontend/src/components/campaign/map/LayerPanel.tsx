@@ -48,7 +48,7 @@ interface MapLayer {
 
 interface LayerPanelProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   onClose?: () => void;
   activeLayerId?: string | null;
   onActiveLayerChange?: (layerId: string) => void;
@@ -80,7 +80,7 @@ const PROTECTED_LAYER_TYPES = ['WALLS', 'LIGHTING', 'FOG', 'TOKENS'];
 
 
 
-export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActiveLayerChange }: LayerPanelProps) {
+export default function LayerPanel({ mapId, isGM, onClose, activeLayerId, onActiveLayerChange }: LayerPanelProps) {
   const { campaign } = useCampaign();
   const { socket } = useWebSocket();
   const { showToast } = useToast();
@@ -188,7 +188,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   }, [fetchLayers]);
 
   const updateLayer = async (layerId: string, updates: Partial<MapLayer>) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.put(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}`, updates);
@@ -199,7 +199,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const deleteLayer = async (layerId: string) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.delete(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}`);
@@ -211,7 +211,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const duplicateLayer = async (layerId: string) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}/duplicate`);
@@ -223,7 +223,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const mergeLayerDown = async (layerId: string) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/${layerId}/merge-down`);
@@ -235,7 +235,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const reorderLayers = async (layerIds: string[]) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/reorder`, { layerIds });
@@ -247,7 +247,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const initializeLayers = async () => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers/initialize`);
@@ -259,7 +259,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const createLayer = async (name: string, type: LayerType) => {
-    if (!isDM) return;
+    if (!isGM) return;
 
     try {
       await api.post(`/api/campaigns/${campaign?.id}/maps/${mapId}/layers`, {
@@ -275,13 +275,13 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const handleDragStart = (e: React.DragEvent, layerId: string) => {
-    if (!isDM) return;
+    if (!isGM) return;
     setDraggingLayerId(layerId);
     e.dataTransfer.effectAllowed = 'move';
   };
 
   const handleDragOver = (e: React.DragEvent, layerId: string) => {
-    if (!isDM || draggingLayerId === layerId) return;
+    if (!isGM || draggingLayerId === layerId) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     setDragOverLayerId(layerId);
@@ -292,7 +292,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const handleDrop = (e: React.DragEvent, targetLayerId: string) => {
-    if (!isDM || !draggingLayerId || draggingLayerId === targetLayerId) return;
+    if (!isGM || !draggingLayerId || draggingLayerId === targetLayerId) return;
     e.preventDefault();
 
     const layerIds = layers.map(l => l.id);
@@ -317,7 +317,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const startEditing = (layer: MapLayer) => {
-    if (!isDM || layer.locked) return;
+    if (!isGM || layer.locked) return;
     setEditingLayerId(layer.id);
     setEditName(layer.name);
   };
@@ -339,7 +339,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   };
 
   const showContextMenu = (e: React.MouseEvent, layerId: string) => {
-    if (!isDM) return;
+    if (!isGM) return;
     e.preventDefault();
     e.stopPropagation();
     setContextMenu({ layerId, x: e.clientX, y: e.clientY });
@@ -375,7 +375,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
   const isProtected = (layer: MapLayer) => PROTECTED_LAYER_TYPES.includes(layer.type);
 
   const canMergeDown = (layer: MapLayer) => {
-    if (!isDM || isProtected(layer) || layer.locked) return false;
+    if (!isGM || isProtected(layer) || layer.locked) return false;
     const sortedLayers = [...layers].sort((a, b) => a.order - b.order);
     const currentIndex = sortedLayers.findIndex(l => l.id === layer.id);
     if (currentIndex === 0) return false; // Bottom layer
@@ -423,7 +423,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
           Layers
         </h3>
         <div className="flex items-center gap-1">
-          {isDM && (
+          {isGM && (
             <Button
               variant="ghost"
               size="sm"
@@ -448,7 +448,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground/50 gap-2">
             <LayersIcon className="w-12 h-12" />
             <p className="text-sm">No layers yet</p>
-            {isDM && (
+            {isGM && (
               <Button variant="outline" size="sm" onClick={initializeLayers}>
                 Create Default Layers
               </Button>
@@ -464,7 +464,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
                 <LayerItem
                   key={layer.id}
                   layer={layer}
-                  isDM={isDM}
+                  isGM={isGM}
                   isEditing={editingLayerId === layer.id}
                   isActive={isActive}
                   isExpanded={expandedLayerId === layer.id}
@@ -555,8 +555,8 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
         </div>
       )}
 
-      {/* Add Layer Footer (DM only) */}
-      {isDM && (
+      {/* Add Layer Footer (GM only) */}
+      {isGM && (
         <div className="p-3 border-t border-border">
           <AddLayerMenu mapId={mapId} campaignId={campaign?.id} onLayerCreate={createLayer} />
         </div>
@@ -567,7 +567,7 @@ export default function LayerPanel({ mapId, isDM, onClose, activeLayerId, onActi
 
 interface LayerItemProps {
   layer: MapLayer;
-  isDM: boolean;
+  isGM: boolean;
   isEditing: boolean;
   isActive: boolean;
   isExpanded: boolean;
@@ -599,7 +599,7 @@ interface LayerItemProps {
 
 function LayerItem({
   layer,
-  isDM,
+  isGM,
   isEditing,
   isActive,
   isExpanded,
@@ -632,7 +632,7 @@ function LayerItem({
   const isDragOver = dragOverLayerId === layer.id;
 
   const handleDoubleClick = () => {
-    if (isDM && !layer.locked) onStartEdit(layer);
+    if (isGM && !layer.locked) onStartEdit(layer);
     else onActiveLayerClick();
   };
 
@@ -643,10 +643,10 @@ function LayerItem({
         ${isDragging ? 'opacity-50 bg-accent' : ''}
         ${isDragOver ? 'bg-accent/50 ring-2 ring-accent' : ''}
         ${isActive ? 'bg-ring/10 ring-1 ring-ring' : ''}
-        ${!isDM ? 'cursor-default' : 'cursor-grab'}
-        ${layer.locked && !isDM ? 'opacity-60' : ''}
+        ${!isGM ? 'cursor-default' : 'cursor-grab'}
+        ${layer.locked && !isGM ? 'opacity-60' : ''}
       `}
-      draggable={isDM && !layer.locked}
+      draggable={isGM && !layer.locked}
       onDragStart={(e) => onDragStart(e, layer.id)}
       onDragOver={(e) => onDragOver(e, layer.id)}
       onDragLeave={onDragLeave}
@@ -658,7 +658,7 @@ function LayerItem({
       onClick={onActiveLayerClick}
     >
       {/* Drag handle */}
-      {isDM && !layer.locked && (
+      {isGM && !layer.locked && (
         <button
           className="w-6 h-6 flex items-center justify-center text-muted-foreground/50 hover:text-foreground cursor-grab active:cursor-grabbing flex-shrink-0 p-0.5"
           onMouseDown={(e) => e.stopPropagation()}
@@ -687,7 +687,7 @@ function LayerItem({
       </button>
 
       {/* Lock toggle */}
-      {isDM && (
+      {isGM && (
         <button
           className="p-1 rounded hover:bg-accent transition-colors flex-shrink-0"
           onClick={(e) => {
@@ -773,7 +773,7 @@ function LayerItem({
           )}
 
           {/* Duplicate */}
-          {isDM && (
+          {isGM && (
             <button
               className="p-1 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
               onClick={(e) => { e.stopPropagation(); onDuplicate(); }}
@@ -784,7 +784,7 @@ function LayerItem({
           )}
 
           {/* Delete */}
-          {isDM && !isProtected && (
+          {isGM && !isProtected && (
             <button
               className="p-1 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-destructive"
               onClick={(e) => { e.stopPropagation(); onDelete(); }}
@@ -811,8 +811,8 @@ function LayerItem({
         </span>
       )}
 
-      {/* More actions menu (DM only) */}
-      {isDM && !isProtected && (
+      {/* More actions menu (GM only) */}
+      {isGM && !isProtected && (
         <button
           className="p-1 rounded hover:bg-accent transition-colors opacity-0 group-hover:opacity-100 flex-shrink-0"
           onClick={(e) => {

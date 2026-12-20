@@ -108,12 +108,12 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
         return;
       }
 
-      // Check permissions - owner, DM, or character in same campaign
+      // Check permissions - owner, GM, or character in same campaign
       const isOwner = character.userId === socket.userId;
-      const isDM = socket.role === 'DM';
+      const isGM = socket.role === 'GM';
       const inCampaign = character.campaignId === socket.campaignId;
       
-      if (!isOwner && !isDM && !inCampaign) {
+      if (!isOwner && !isGM && !inCampaign) {
         refuse('Not authorized to view this character\'s actions');
         return;
       }
@@ -223,7 +223,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           select: { character: { select: { userId: true, campaignId: true } } },
         });
         if (!action || action.character.campaignId !== socket.campaignId ||
-            (socket.role !== 'DM' && action.character.userId !== socket.userId)) {
+            (socket.role !== 'GM' && action.character.userId !== socket.userId)) {
           refuse('Action not found or not authorized');
           return;
         }
@@ -331,7 +331,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
         initiatorId: resolution.initiatorId,
       });
 
-      // Check if DM review is needed
+      // Check if GM review is needed
       const campaignSettings = await getCampaignDiceSettings(socket.campaignId);
       const needsReview = shouldTriggerDMReview(attackRolls ?? [], saveRolls ?? [], campaignSettings);
 
@@ -358,15 +358,15 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
   });
 
   /**
-   * ACTION.DM_REVIEW - DM approves/modifies/cancels resolution
+   * ACTION.DM_REVIEW - GM approves/modifies/cancels resolution
    */
   socket.on('action:dmReview', async (data: ActionReviewData, ackArg?: unknown) => {
     const ack = ackFrom(ackArg);
     const refuse = (message: string) => refuseRequest(socket, ack, message);
     
     try {
-      if (!socket.campaignId || socket.role !== 'DM') {
-        refuse('DM only');
+      if (!socket.campaignId || socket.role !== 'GM') {
+        refuse('GM only');
         return;
       }
       
@@ -452,12 +452,12 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
       logger.info('action:dmReview', { resolutionId, action, dmOverride: true });
     } catch (error) {
       logger.error('action:dmReview failed', { err: error });
-      refuse('Failed to process DM review');
+      refuse('Failed to process GM review');
     }
   });
 
   /**
-   * ACTION.REACTION_PROMPT - Request a reaction from a player/DM
+   * ACTION.REACTION_PROMPT - Request a reaction from a player/GM
    */
   socket.on('action:reactionPrompt', async (data: ReactionPromptData, ackArg?: unknown) => {
     const ack = ackFrom(ackArg);
@@ -530,13 +530,13 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
         actionData: data.actionData,
       });
 
-      // If reaction used, mark it as used (only if owned by user/DM in this campaign)
+      // If reaction used, mark it as used (only if owned by user/GM in this campaign)
       if (data.use && data.actionData?.actionId) {
         const action = await prisma.characterAction.findUnique({
           where: { id: data.actionData.actionId },
           select: { character: { select: { userId: true, campaignId: true } } },
         });
-        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'DM' || action.character.userId === socket.userId)) {
+        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'GM' || action.character.userId === socket.userId)) {
           await setActionUsed(data.actionData.actionId, true);
         }
       }
@@ -586,9 +586,9 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
       }
 
       const isOwner = character.userId === socket.userId;
-      const isDM = socket.role === 'DM';
+      const isGM = socket.role === 'GM';
 
-      if (!isOwner && !isDM) {
+      if (!isOwner && !isGM) {
         refuse('Not authorized');
         return;
       }
@@ -645,7 +645,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
 
       const { actionId, actionName, initiatorId, targets, effects, dmModifications } = data;
 
-      if (socket.role !== 'DM') {
+      if (socket.role !== 'GM') {
         if (!initiatorId || typeof initiatorId !== 'string') {
           refuse('initiatorId is required');
           return;
@@ -670,7 +670,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           where: { id: actionId },
           select: { character: { select: { userId: true, campaignId: true } } },
         });
-        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'DM' || action.character.userId === socket.userId)) {
+        if (action?.character?.campaignId === socket.campaignId && (socket.role === 'GM' || action.character.userId === socket.userId)) {
           await setActionUsed(actionId, true).catch(() => {});
         }
       }
@@ -793,10 +793,10 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
           for (const s of stillInCampaign(sockets, socket.campaignId)) {
             const member = s as unknown as AuthenticatedSocket;
             if (!canReadMap(member.role, broadcast.mapId, currentMapId)) continue;
-            const spiritVisible = member.role === 'DM' ? true : member.userId ? (visibility.get(member.userId) ?? false) : false;
+            const spiritVisible = member.role === 'GM' ? true : member.userId ? (visibility.get(member.userId) ?? false) : false;
             const viewer = viewerIdFor(member.role, member.userId);
             const roleTokens = filterTokensByRole(mapMeta?.tokens ?? [], member.role || 'PLAYER', spiritVisible, member.userId);
-            const sight = (member.role !== 'DM' && mapMeta?.lightingEnabled)
+            const sight = (member.role !== 'GM' && mapMeta?.lightingEnabled)
               ? playerSightOnLitMap(
                   roleTokens,
                   viewer,
@@ -811,7 +811,7 @@ export function registerActionHandlers(io: Server, socket: AuthenticatedSocket):
 
             for (const rawTok of broadcast.tokens) {
               const tok = rawTok as unknown as Token;
-              if (member.role !== 'DM') {
+              if (member.role !== 'GM') {
                 if (tok.visible === false) continue;
                 if (spiritVisible && tok.layer !== 'spirit') continue;
                 if (!spiritVisible && tok.layer !== 'token') continue;
@@ -864,7 +864,7 @@ async function canActAsInitiator(
     if (character.campaignId !== campaignId) {
       return { ok: false, error: 'Initiator is not in this campaign' };
     }
-    if (socket.role === 'DM' || character.userId === socket.userId) {
+    if (socket.role === 'GM' || character.userId === socket.userId) {
       return { ok: true };
     }
     return { ok: false, error: 'You do not control this character' };
@@ -898,7 +898,7 @@ async function getInitiatorStats(initiatorId: string, campaignId: string) {
     select: { data: true, gameSystem: true, campaignId: true },
   });
 
-  if (character && character.campaignId === campaignId && character.gameSystem === 'DND_5E') {
+  if (character && character.campaignId === campaignId && character.gameSystem === 'FIFTH_EDITION') {
     const data = character.data as unknown as { level?: number; proficiencyBonus?: number; spellcastingAbility?: string; spellAttackBonus?: number; spellSaveDC?: number };
     return {
       level: data.level || 1,
@@ -934,7 +934,7 @@ async function getInitiatorStats(initiatorId: string, campaignId: string) {
 }
 
 /**
- * Get campaign dice settings for DM review triggers
+ * Get campaign dice settings for GM review triggers
  */
 async function getCampaignDiceSettings(_campaignId: string) {
   // Could be stored in campaign settings
@@ -947,7 +947,7 @@ async function getCampaignDiceSettings(_campaignId: string) {
 }
 
 /**
- * Determine if DM review should be triggered
+ * Determine if GM review should be triggered
  */
 function shouldTriggerDMReview(
   attackRolls: ActionRoll[],
@@ -976,7 +976,7 @@ function shouldTriggerDMReview(
 }
 
 /**
- * Auto-apply resolution without DM review
+ * Auto-apply resolution without GM review
  */
 async function autoApplyResolution(io: Server, campaignId: string, resolutionId: string) {
   try {
@@ -1003,7 +1003,7 @@ async function autoApplyResolution(io: Server, campaignId: string, resolutionId:
 }
 
 /**
- * Apply damage modifications from DM review
+ * Apply damage modifications from GM review
  */
 function applyDamageModifications(damageRolls: Prisma.JsonValue, modifications: Record<string, number>): Prisma.JsonValue {
   if (!damageRolls || !Array.isArray(damageRolls)) return damageRolls;

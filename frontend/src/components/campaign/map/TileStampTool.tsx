@@ -11,7 +11,7 @@ import Button from '@/components/ui/Button';
 
 interface TileStampToolProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
   mapWidth: number;
@@ -71,7 +71,7 @@ const DEFAULT_VARIANT: TileVariant = {
 
 export default function TileStampTool({
   mapId,
-  isDM,
+  isGM,
   active,
   onDeactivate,
   mapWidth,
@@ -192,7 +192,7 @@ export default function TileStampTool({
 
   // Handle mouse down
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDM || !active || !selectedTile) return;
+    if (!isGM || !active || !selectedTile) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -214,7 +214,7 @@ export default function TileStampTool({
     }
 
     e.preventDefault();
-  }, [isDM, active, selectedTile, mode, screenToGrid, snapPoint, placeTile]);
+  }, [isGM, active, selectedTile, mode, screenToGrid, snapPoint, placeTile]);
 
   // Handle mouse move
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -496,7 +496,7 @@ export default function TileStampTool({
         <div className="absolute top-2 right-2 z-10 w-80 max-h-[70vh] pointer-events-auto">
           <TilePalette
             mapId={mapId}
-            isDM={isDM}
+            isGM={isGM}
             onTileSelect={handleTileSelect}
             onClose={() => setShowPalette(false)}
           />

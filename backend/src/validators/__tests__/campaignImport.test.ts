@@ -3,7 +3,7 @@ import { prepareMap, ImportReport } from '../../services/campaignImportContent';
 
 /** The tokens a map in an archive imports with. */
 function importedTokens(map: unknown): Array<Record<string, unknown>> {
-  const prepared = prepareMap(map, { index: 0, importTokens: true, remapAsset: () => null, isMapPicture: () => true, isTokenPicture: () => true, report: new ImportReport() });
+  const prepared = prepareMap(map, { index: 0, importTokens: true, remapAsset: () => null, isMapPicture: () => true, isTokenPicture: () => true, report: new ImportReport(), campaignSystem: null });
   return prepared?.data.tokens as unknown as Array<Record<string, unknown>>;
 }
 
@@ -125,7 +125,7 @@ describe('imported token allowlists and limits', () => {
 
   it('falls back on a value outside the allowlists and still imports the token', () => {
     // 'Spirit' would vanish for players (the role filter matches exact
-    // strings) and 'Hostile' would be refused the next time the DM edited
+    // strings) and 'Hostile' would be refused the next time the GM edited
     // the token; the live routes take none of these.
     const t = importedTokens(map({ layer: 'Spirit', type: 'Monster', disposition: 'Hostile', displayMode: 'cutout' }))[0];
     expect([t.layer, t.type, t.disposition, t.displayMode]).toEqual(['token', 'npc', null, 'pog']);

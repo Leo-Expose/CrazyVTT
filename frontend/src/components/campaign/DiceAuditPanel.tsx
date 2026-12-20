@@ -137,7 +137,7 @@ function ExpressionRow({ result }: { result: SerializedAuditResult }) {
 // ---------------------------------------------------------------------------
 
 /**
- * DM-only panel showing chi-squared statistical analysis for each dice
+ * GM-only panel showing chi-squared statistical analysis for each dice
  * expression rolled in the current campaign.
  */
 export default function DiceAuditPanel() {
@@ -166,7 +166,7 @@ export default function DiceAuditPanel() {
     );
   }, [socket, loading]);
 
-  if (role !== 'DM') return null;
+  if (role !== 'GM') return null;
 
   return (
     <div className="flex flex-col gap-3">

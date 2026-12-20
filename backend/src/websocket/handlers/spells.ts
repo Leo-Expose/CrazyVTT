@@ -9,7 +9,7 @@ import { evaluateSpellAoE, type SpellCastResolutionInput } from '../../services/
 import logger from '../../utils/logger';
 
 export function registerSpellHandlers(io: Server, socket: AuthenticatedSocket) {
-  // Player or DM initiates a spell cast with an AoE template
+  // Player or GM initiates a spell cast with an AoE template
   socket.on('spell:cast', (data: SpellCastResolutionInput) => {
     if (!socket.campaignId || !socket.userId) {
       socket.emit('error', { message: 'Not authenticated to a campaign' });
@@ -50,7 +50,7 @@ export function registerSpellHandlers(io: Server, socket: AuthenticatedSocket) {
     }
   });
 
-  // DM reviews and resolves the spell cast
+  // GM reviews and resolves the spell cast
   socket.on(
     'spell:resolve',
     (data: {
@@ -69,8 +69,8 @@ export function registerSpellHandlers(io: Server, socket: AuthenticatedSocket) {
         return;
       }
       if (!withinCeiling(socket, 'spell:resolve')) return;
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only the DM can resolve spell casts' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only the GM can resolve spell casts' });
         return;
       }
       if (!data || typeof data !== 'object' || Array.isArray(data) || !data.castId || !data.spellName || !Array.isArray(data.results)) {

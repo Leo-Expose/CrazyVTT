@@ -116,18 +116,18 @@ describe('CharacterDraftService', () => {
       { op: 'remove', path: '/inventory/0' },
     ] as JsonPatch[])('rejects edits that affect a locked array field: $op $path', async (patch) => {
       prisma.characterDraft.findUnique.mockResolvedValue({ version: 1, data: { inventory: [{ name: 'locked' }] } });
-      prisma.characterLock.findMany.mockResolvedValue([{ fieldPath: 'inventory[0].name', lockedBy: { displayName: 'DM' } }]);
-      await expect(characterDraftService.applyPatchToDraft('char-1', [patch], 1, 'user-1')).rejects.toThrow(/locked by DM/);
+      prisma.characterLock.findMany.mockResolvedValue([{ fieldPath: 'inventory[0].name', lockedBy: { displayName: 'GM' } }]);
+      await expect(characterDraftService.applyPatchToDraft('char-1', [patch], 1, 'user-1')).rejects.toThrow(/locked by GM/);
     });
 
     it('rejects copying into an array before a locked element', async () => {
       prisma.characterDraft.findUnique.mockResolvedValue({
         version: 1, data: { inventory: [{ name: 'first' }, { name: 'locked' }], other: { name: 'copy' } },
       });
-      prisma.characterLock.findMany.mockResolvedValue([{ fieldPath: 'inventory[1].name', lockedBy: { displayName: 'DM' } }]);
+      prisma.characterLock.findMany.mockResolvedValue([{ fieldPath: 'inventory[1].name', lockedBy: { displayName: 'GM' } }]);
       await expect(characterDraftService.applyPatchToDraft('char-1', [
         { op: 'copy', from: '/other', path: '/inventory/0' },
-      ], 1, 'user-1')).rejects.toThrow(/locked by DM/);
+      ], 1, 'user-1')).rejects.toThrow(/locked by GM/);
     });
     it('should apply patches with optimistic locking', async () => {
       const mockDraft = {
@@ -204,14 +204,14 @@ describe('CharacterDraftService', () => {
   });
 
   describe('lockField', () => {
-    it('should lock a field for DM', async () => {
+    it('should lock a field for GM', async () => {
       prisma.characterLock.findUnique.mockResolvedValue(null);
       prisma.characterLock.create.mockResolvedValue({
         id: 'lock-1',
         characterId: 'char-1',
         fieldPath: 'stats.strength.score',
         lockedById: 'dm-1',
-        lockedBy: { id: 'dm-1', displayName: 'DM User' },
+        lockedBy: { id: 'dm-1', displayName: 'GM User' },
         reason: 'Point buy limit',
         createdAt: new Date(),
       });
@@ -233,7 +233,7 @@ describe('CharacterDraftService', () => {
         characterId: 'char-1',
         fieldPath: 'stats.strength.score',
         lockedById: 'dm-1',
-        lockedBy: { id: 'dm-1', displayName: 'DM User' },
+        lockedBy: { id: 'dm-1', displayName: 'GM User' },
         reason: 'Existing lock',
         createdAt: new Date(),
       });
@@ -296,7 +296,7 @@ describe('CharacterDraftService', () => {
 
 describe('Conflict Detection', () => {
   it('should detect D&D 5e feat prerequisite conflicts', async () => {
-    // This would test the detectDnD5eConflicts function
+    // This would test the detectFifthEditionConflicts function
     // Requires more detailed mocking of the transaction client
     expect(true).toBe(true);
   });

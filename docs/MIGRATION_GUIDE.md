@@ -13,7 +13,7 @@
 3. Restart the backend and verify `/health` before allowing players into a live table.
 4. Existing campaigns are unchanged. New campaigns receive the default D&D 5e and Pathfinder 2e spell templates; existing campaigns can create templates from the spell tools.
 
-The migration is additive: rulebooks, collaboration, map layers/tiles, shops, inventory/currency, spell templates, DM overrides, and dice decks are introduced without dropping existing campaign data. Run `npx prisma migrate status` against the deployment database to confirm the migration chain is complete.
+The migration is additive: rulebooks, collaboration, map layers/tiles, shops, inventory/currency, spell templates, GM overrides, and dice decks are introduced without dropping existing campaign data. Run `npx prisma migrate status` against the deployment database to confirm the migration chain is complete.
 
 ## Rollback
 
@@ -25,4 +25,4 @@ Prisma migrations are forward-only. If the application must be rolled back, rest
 - `npx prisma migrate status`
 - backend and frontend typechecks
 - `docker compose config --quiet`
-- shop purchase/sale, inventory transfer, spell review, and DM override smoke flows
+- shop purchase/sale, inventory transfer, spell review, and GM override smoke flows

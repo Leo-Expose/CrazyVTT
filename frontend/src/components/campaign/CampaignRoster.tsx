@@ -12,11 +12,17 @@ import { useGameStore, useCharacterHp, useOnlineUserIds } from '@/stores/gameSto
 import { characterTokenDrag, characterTokenRequest } from '@/utils/characterTokenDrag';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTableRoll } from '@/hooks/useTableRoll';
+import { useOnRejoin } from '@/hooks/useOnRejoin';
+import { secretRoll } from '@/utils/secretRolls';
 import { useCoarsePointer } from '@/hooks/useMediaQuery';
+import { useCompactLayout } from '@/contexts/LayoutContext';
 import { useLongPress, type LongPressPoint } from '@/hooks/useLongPress';
 import { showRowWhileDraggedByGrip } from '@/utils/rowDrag';
 import { api } from '@/services/api';
-import { GAME_SYSTEM_SHORT_LABELS, GAME_SYSTEM_TINTS, isGameSystem } from '@/constants/game-systems';
+import { UNSUPPORTED_SYSTEM_LABEL } from '@/constants/game-systems';
+import { isKnownSystem, systemEntry } from '@/game-systems/registry';
+import { characterHitPointWords, shownWord, temporaryItem } from '@/game-systems/hitPointWords';
+import { useInstalledSystems } from '@/hooks/useInstalledSystems';
 import { apiErrorMessage, errorSummary } from '@/utils/errors';
 import { canRollAsCharacter, canEditCharacter, canRemoveCharacterFromCampaign } from '@/services/permissions';
 import { Users, Crown, Gamepad2, Eye, Edit, X, Minus, Plus, Dices, MapPin, GripVertical, ShieldPlus } from 'lucide-react';
@@ -27,12 +33,16 @@ import CharacterSheetEditorModal from '../character/CharacterSheetEditorModal';
 import CharacterContextMenu from './CharacterContextMenu';
 import CharacterRollPicker from './CharacterRollPicker';
 import TemporaryHpDialog from './TemporaryHpDialog';
+import HpAmountBox from './HpAmountBox';
 import { characterTemporaryHp } from '@/utils/temporaryHp';
 import Toast, { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
-import type { CampaignRole, Character, RosterMember, User, CampaignMembership } from '@/types';
+import type { Character, RosterMember, User, CampaignMembership } from '@/types';
 import type { FlatMenuItem } from '@/components/ui/menu';
-import { TokenLayer } from '@/types';
+import { CampaignRole, TokenLayer } from '@/types';
+import { CAMPAIGN_ROLE_LABEL } from '@/utils/campaignRoles';
+import { titleWhenCut } from '@/utils/titleWhenCut';
+import { autoPlacement } from './map/viewCentre';
 
 /** A character's menu, open at a point. */
 interface CharacterMenu { x: number; y: number; characterId: string; characterUserId: string; opening: number }
@@ -40,7 +50,7 @@ interface CharacterMenu { x: number; y: number; characterId: string; characterUs
 export default function CampaignRoster() {
   const { campaign, viewedMap, userRole } = useCampaign();
   const characterHpCache = useCharacterHp();
-  const { socket } = useWebSocket();
+  const { socket, joinedEpoch } = useWebSocket();
   const tableRoll = useTableRoll(socket);
   const { user } = useAuth();
   const { toast, showToast, hideToast } = useToast();
@@ -76,6 +86,8 @@ export default function CampaignRoster() {
   const fetchRoster = async () => {
     if (!campaign?.id) return;
     const seq = ++rosterSeq.current;
+    // Hit points heard while this is read are newer than its answer.
+    const heardAtRead = useGameStore.getState().characterHpHeard;
 
     try {
       const response = await api.getCampaignCharacters(campaign.id);
@@ -87,7 +99,7 @@ export default function CampaignRoster() {
       const hpEntries = response.roster.flatMap((m) =>
         m.characters.map((c) => ({ id: c.id, hp: c.hp }))
       );
-      useGameStore.getState().seedCharacterHp(hpEntries);
+      useGameStore.getState().seedCharacterHp(hpEntries, heardAtRead);
     } catch (error) {
       if (seq !== rosterSeq.current) return;
       setLoadFailed(true);
@@ -105,6 +117,10 @@ export default function CampaignRoster() {
     refetchRoster();
   }, [campaign?.id]);
 
+  // Hit points changed while the page was offline are not sent again: the
+  // roster, and the map's bars it feeds, are read again on each rejoin.
+  useOnRejoin(joinedEpoch, () => { void fetchRoster(); });
+
   // Listen for roster updates via WebSocket
   useEffect(() => {
     if (!socket || !campaign?.id) return;
@@ -115,9 +131,13 @@ export default function CampaignRoster() {
     };
 
     socket.on('roster.updated', handleRosterUpdate);
+    // The campaign's game system package changed (removing it converts the
+    // characters): the hit points the roster shows are read again.
+    socket.on('gameSystem.changed', handleRosterUpdate);
 
     return () => {
       socket.off('roster.updated', handleRosterUpdate);
+      socket.off('gameSystem.changed', handleRosterUpdate);
     };
   }, [socket, campaign?.id]);
 
@@ -156,6 +176,7 @@ export default function CampaignRoster() {
   // A finger's drags start from a grip on a touch screen, so a long-press
   // elsewhere on the row is free to open its menu.
   const coarsePointer = useCoarsePointer();
+  const compact = useCompactLayout();
 
   // Close context menu
   const handleCloseContextMenu = () => {
@@ -199,9 +220,10 @@ export default function CampaignRoster() {
    * Put a character on the map from the roster.
    *
    * The drag works too, but only if you can see both the roster and the map at
-   * once — and it is the only way there was, so a DM with the roster open over
-   * the map had no way to place anyone. Placed at the centre of the map, the
-   * same as the creature library, because a menu click has no cursor position.
+   * once — and it is the only way there was, so a GM with the roster open over
+   * the map had no way to place anyone. Placed near the middle of the map's
+   * view, on a free square, the same as the creature library, because a menu
+   * click has no cursor position.
    */
   const handleAddTokenToMap = async () => {
     if (!contextMenu || !campaign || !viewedMap) return;
@@ -211,16 +233,11 @@ export default function CampaignRoster() {
     handleCloseContextMenu();
     if (!character) return;
 
-    const position = {
-      x: Math.floor(viewedMap.width / 2),
-      y: Math.floor(viewedMap.height / 2),
-    };
+    const { position, autoPlace } = autoPlacement(viewedMap);
 
     try {
-      const result = await api.addToken(
-        campaign.id,
-        viewedMap.id,
-        characterTokenRequest(
+      const result = await api.addToken(campaign.id, viewedMap.id, {
+        ...characterTokenRequest(
           characterTokenDrag({
             id: character.id,
             name: character.name,
@@ -230,7 +247,8 @@ export default function CampaignRoster() {
           position,
           TokenLayer.TOKEN,
         ),
-      );
+        autoPlace,
+      });
       useGameStore.getState().addToken(result.token, viewedMap.id);
       showToast(`${character.name} placed on the map`, 'success');
     } catch (error) {
@@ -264,9 +282,11 @@ export default function CampaignRoster() {
         },
       });
     }
-    if (temporaryHpOf(menu.characterId, viewer, membership)) {
+    const temporaryHp = temporaryHpOf(menu.characterId, viewer, membership);
+    if (temporaryHp) {
       items.push({
-        kind: 'command', id: 'temporary-hp', icon: ShieldPlus, label: 'Temporary HP...',
+        kind: 'command', id: 'temporary-hp', icon: ShieldPlus,
+        ...temporaryItem(characterHitPointWords(temporaryHp.system).short),
         run: () => {
           setTemporaryHpFor(menu.characterId);
           handleCloseContextMenu();
@@ -276,7 +296,7 @@ export default function CampaignRoster() {
     if (canEditCharacter(viewer, owner, membership)) {
       items.push({ kind: 'command', id: 'edit-sheet', icon: Edit, label: 'Edit Character Sheet', run: handleEditCharacterSheet });
     }
-    if (membership.role === 'DM' && viewedMap) {
+    if (membership.role === 'GM' && viewedMap) {
       items.push({ kind: 'command', id: 'add-to-map', icon: MapPin, label: 'Add to Map', run: handleAddTokenToMap });
     }
     // "Reassign to Player" used to sit here. It never did anything —
@@ -313,7 +333,7 @@ export default function CampaignRoster() {
   // Get role icon
   const getRoleIcon = (role: CampaignRole) => {
     switch (role) {
-      case 'DM':
+      case 'GM':
         return Crown;
       case 'PLAYER':
         return Gamepad2;
@@ -324,12 +344,21 @@ export default function CampaignRoster() {
     }
   };
 
+  // On a phone the roster opens on the viewer's own characters, under their
+  // own heading, and not again with their role's.
+  const own = compact ? roster.find((m) => m.userId === user?.id && m.characters.length > 0) : undefined;
+  const others = own ? roster.filter((m) => m !== own) : roster;
+
   // Group members by role
   const groupedRoster = {
-    DM: roster.filter((m) => m.role === 'DM'),
-    PLAYER: roster.filter((m) => m.role === 'PLAYER'),
-    SPECTATOR: roster.filter((m) => m.role === 'SPECTATOR'),
+    GM: others.filter((m) => m.role === 'GM'),
+    PLAYER: others.filter((m) => m.role === 'PLAYER'),
+    SPECTATOR: others.filter((m) => m.role === 'SPECTATOR'),
   };
+
+  const memberCard = (member: RosterMember) => (
+    <MemberCard key={member.userId} member={member} getRoleIcon={getRoleIcon} onCharacterClick={handleCharacterClick} onCharacterMenu={handleCharacterMenu} coarsePointer={coarsePointer} isGM={userRole === 'GM'} currentUserId={user?.id ?? ''} canAdjustOwn={userMembership?.role === 'PLAYER'} characterHpCache={characterHpCache} onHpDelta={handleHpDelta} isOnline={onlineUserIds.has(member.userId)} />
+  );
 
   return (
     <>
@@ -361,16 +390,26 @@ export default function CampaignRoster() {
         </div>
       ) : (
         <div className="space-y-4">
-          {/* DM Section */}
-          {groupedRoster.DM.length > 0 && (
+          {/* The viewer's own characters, on a phone */}
+          {own && (
             <div>
               <h4 className="text-xs font-semibold text-brand-ink/60 uppercase tracking-wider mb-2">
-                Dungeon Master
+                You
               </h4>
               <div className="space-y-2">
-                {groupedRoster.DM.map((member) => (
-                  <MemberCard key={member.userId} member={member} getRoleIcon={getRoleIcon} onCharacterClick={handleCharacterClick} onCharacterMenu={handleCharacterMenu} coarsePointer={coarsePointer} isDM={userRole === 'DM'} currentUserId={user?.id ?? ''} canAdjustOwn={userMembership?.role === 'PLAYER'} characterHpCache={characterHpCache} onHpDelta={handleHpDelta} isOnline={onlineUserIds.has(member.userId)} />
-                ))}
+                {memberCard(own)}
+              </div>
+            </div>
+          )}
+
+          {/* GM Section */}
+          {groupedRoster.GM.length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold text-brand-ink/60 uppercase tracking-wider mb-2">
+                {CAMPAIGN_ROLE_LABEL[CampaignRole.GM]}
+              </h4>
+              <div className="space-y-2">
+                {groupedRoster.GM.map(memberCard)}
               </div>
             </div>
           )}
@@ -382,9 +421,7 @@ export default function CampaignRoster() {
                 Players
               </h4>
               <div className="space-y-2">
-                {groupedRoster.PLAYER.map((member) => (
-                  <MemberCard key={member.userId} member={member} getRoleIcon={getRoleIcon} onCharacterClick={handleCharacterClick} onCharacterMenu={handleCharacterMenu} coarsePointer={coarsePointer} isDM={userRole === 'DM'} currentUserId={user?.id ?? ''} canAdjustOwn={userMembership?.role === 'PLAYER'} characterHpCache={characterHpCache} onHpDelta={handleHpDelta} isOnline={onlineUserIds.has(member.userId)} />
-                ))}
+                {groupedRoster.PLAYER.map(memberCard)}
               </div>
             </div>
           )}
@@ -396,9 +433,7 @@ export default function CampaignRoster() {
                 Spectators
               </h4>
               <div className="space-y-2">
-                {groupedRoster.SPECTATOR.map((member) => (
-                  <MemberCard key={member.userId} member={member} getRoleIcon={getRoleIcon} onCharacterClick={handleCharacterClick} onCharacterMenu={handleCharacterMenu} coarsePointer={coarsePointer} isDM={userRole === 'DM'} currentUserId={user?.id ?? ''} canAdjustOwn={userMembership?.role === 'PLAYER'} characterHpCache={characterHpCache} onHpDelta={handleHpDelta} isOnline={onlineUserIds.has(member.userId)} />
-                ))}
+                {groupedRoster.SPECTATOR.map(memberCard)}
               </div>
             </div>
           )}
@@ -437,7 +472,8 @@ export default function CampaignRoster() {
           }
           anchorX={rollPicker.x}
           anchorY={rollPicker.y}
-          onRoll={(expression, purpose, characterName) => tableRoll({ expression, purpose, characterName })}
+          readerIsGm={userRole === 'GM'}
+          onRoll={(expression, purpose, characterName, secret) => tableRoll({ expression, purpose, characterName, ...secretRoll(false, secret) })}
           onClose={() => setRollPicker(null)}
         />
       )}
@@ -452,6 +488,7 @@ export default function CampaignRoster() {
             name={name}
             current={target.current}
             system={target.system}
+            words={characterHitPointWords(target.system)}
             onTake={(temporary) => socket?.emitCharacterTemporaryHp({ characterId: target.characterId, temporary })}
             onClose={() => setTemporaryHpFor(null)}
           />
@@ -464,6 +501,7 @@ export default function CampaignRoster() {
           character={editorCharacter}
           onClose={handleCloseEditor}
           onSaved={handleEditorSaved}
+          readerIsGm={userRole === 'GM'}
         />
       )}
 
@@ -491,7 +529,7 @@ interface MemberCardProps {
   onCharacterMenu: (at: LongPressPoint, characterId: string, characterUserId: string) => void;
   /** The primary pointer is a finger: a character drags by its grip only. */
   coarsePointer: boolean;
-  isDM: boolean;
+  isGM: boolean;
   currentUserId: string;
   /** The viewer is a player, so may adjust their own characters' hit points; a spectator may not. */
   canAdjustOwn: boolean;
@@ -501,7 +539,7 @@ interface MemberCardProps {
   isOnline: boolean;
 }
 
-function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, coarsePointer, isDM, currentUserId, canAdjustOwn, characterHpCache, onHpDelta, isOnline }: MemberCardProps) {
+function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, coarsePointer, isGM, currentUserId, canAdjustOwn, characterHpCache, onHpDelta, isOnline }: MemberCardProps) {
   const RoleIcon = getRoleIcon(member.role);
 
   return (
@@ -519,13 +557,13 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
         <div className="relative shrink-0">
           <div
             className={`p-1.5 rounded-full ${
-              member.role === 'DM' ? 'bg-moss-green/20' : 'bg-spirit-purple/20'
+              member.role === 'GM' ? 'bg-moss-green/20' : 'bg-spirit-purple/20'
             }`}
           >
             {/* eslint-disable-next-line react-hooks/static-components -- getRoleIcon picks one of two lucide icons; no component is made here */}
             <RoleIcon
               className={`w-4 h-4 ${
-                member.role === 'DM' ? 'text-brand-ink' : 'text-spirit-ink'
+                member.role === 'GM' ? 'text-brand-ink' : 'text-spirit-ink'
               }`}
             />
           </div>
@@ -556,12 +594,12 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
       {member.characters.length > 0 && (
         <div className="ml-9 pointer-coarse:ml-0 space-y-1">
           {member.characters.map((character) => {
-            // The DM may place any character. This used to also require a token
+            // The GM may place any character. This used to also require a token
             // picture, which meant the handle only existed on characters that
             // had one — and the handle was the picture, so a character without
             // one could not be dragged at all. The canvas draws an imageless
             // token as a lettered circle, so there is nothing to gate on.
-            const canDrag = isDM;
+            const canDrag = isGM;
             return (
             <div
               key={character.id}
@@ -578,8 +616,9 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
             {/* HP bar + controls — shown when character has HP data and user can edit */}
             {(() => {
               const hp = characterHpCache[character.id] ?? character.hp;
-              const canAdjust = isDM || (canAdjustOwn && character.userId === currentUserId);
+              const canAdjust = isGM || (canAdjustOwn && character.userId === currentUserId);
               if (!hp || hp.max === 0) return null;
+              const hpLabel = shownWord(characterHitPointWords(character.gameSystem).short);
               const pct = Math.max(0, Math.min(1, hp.current / hp.max));
               // The tiers and colours of the map's HP bars.
               const barColor = hueColour(HP_HUES[hpTier(pct)]);
@@ -609,12 +648,12 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
                         <button
                           onClick={() => onHpDelta(character.id, -5)}
                           className="flex items-center justify-center w-5 h-5 touch-target rounded-sm text-xs font-bold text-stone-gray bg-black/10 hover:bg-danger/10 hover:text-danger-ink transition-colors"
-                          title="−5 HP"
+                          title={`−5 ${hpLabel}`}
                         >−5</button>
                         <button
                           onClick={() => onHpDelta(character.id, -1)}
                           className="flex items-center justify-center w-5 h-5 touch-target rounded-sm text-stone-gray bg-black/10 hover:bg-danger/10 hover:text-danger-ink transition-colors"
-                          title="−1 HP"
+                          title={`−1 ${hpLabel}`}
                         ><Minus className="w-3 h-3" /></button>
                       </div>
                       <span className="flex-1 text-center text-xs font-semibold text-stone-gray">
@@ -625,15 +664,19 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
                         <button
                           onClick={() => onHpDelta(character.id, 1)}
                           className="flex items-center justify-center w-5 h-5 touch-target rounded-sm text-stone-gray bg-black/10 hover:bg-success/10 hover:text-success-ink transition-colors"
-                          title="+1 HP"
+                          title={`+1 ${hpLabel}`}
                         ><Plus className="w-3 h-3" /></button>
                         <button
                           onClick={() => onHpDelta(character.id, 5)}
                           className="flex items-center justify-center w-5 h-5 touch-target rounded-sm text-xs font-bold text-stone-gray bg-black/10 hover:bg-success/10 hover:text-success-ink transition-colors"
-                          title="+5 HP"
+                          title={`+5 ${hpLabel}`}
                         >+5</button>
                       </div>
                     </div>
+                  )}
+                  {/* A typed amount, sent as the buttons' change is */}
+                  {canAdjust && (
+                    <HpAmountBox label={character.name} words={characterHitPointWords(character.gameSystem)} onApply={(delta) => onHpDelta(character.id, delta)} className="justify-end" />
                   )}
                   {/* Read-only HP display for spectators/others who can't adjust */}
                   {!canAdjust && (
@@ -655,7 +698,7 @@ function MemberCard({ member, getRoleIcon, onCharacterClick, onCharacterMenu, co
 
 interface CharacterRowProps {
   character: RosterMember['characters'][number];
-  /** The viewer is the DM, who may drag the character onto the map. */
+  /** The viewer is the GM, who may drag the character onto the map. */
   canDrag: boolean;
   coarsePointer: boolean;
   onClick: () => void;
@@ -664,7 +707,7 @@ interface CharacterRowProps {
 
 /**
  * A character's line in the roster: a click or a tap opens the sheet, and a
- * right-click or a finger's long-press the character's menu. The DM drags it
+ * right-click or a finger's long-press the character's menu. The GM drags it
  * onto the map, with a mouse from anywhere on the line and on a touch screen
  * from the grip at its start only, which never long-presses: an iPad's own
  * drag would otherwise lift the line at about the time the menu opens.
@@ -672,10 +715,15 @@ interface CharacterRowProps {
 function CharacterRow({ character, canDrag, coarsePointer, onClick, onMenu }: CharacterRowProps) {
   const longPress = useLongPress(onMenu);
   const dragTitle = `Drag ${character.name} onto the map`;
-  // A code this build does not know is shown as written, untinted.
-  const system = isGameSystem(character.gameSystem) ? character.gameSystem : null;
-  const systemTint = system ? `${GAME_SYSTEM_TINTS[system].bg} ${GAME_SYSTEM_TINTS[system].text}` : 'bg-ink/10 text-ink';
-  const systemLabel = system ? GAME_SYSTEM_SHORT_LABELS[system] : character.gameSystem;
+  // An installed package is shown by its own label and tint once the page
+  // holds it; a code it cannot answer for as Unsupported system, untinted.
+  useInstalledSystems();
+  // TODO(ui): this chip should be GameSystemBadge. The two draw a system this
+  // build does not know in different plain colours, and only the badge has a
+  // border and names a character with no system.
+  const { tint, shortLabel } = systemEntry(character.gameSystem);
+  const systemTint = tint ? `${tint.bg} ${tint.text}` : 'bg-ink/10 text-ink';
+  const systemLabel = isKnownSystem(character.gameSystem) ? shortLabel : UNSUPPORTED_SYSTEM_LABEL;
   const rowDrags = canDrag && !coarsePointer;
   return (
     <div
@@ -718,7 +766,7 @@ function CharacterRow({ character, canDrag, coarsePointer, onClick, onMenu }: Ch
         </span>
       )}
 
-      {/* Character Token — draggable by DM onto map */}
+      {/* Character Token — draggable by GM onto map */}
       {character.tokenImageUrl ? (
         <img
           src={character.tokenImageUrl}
@@ -737,15 +785,17 @@ function CharacterRow({ character, canDrag, coarsePointer, onClick, onMenu }: Ch
         </div>
       )}
 
-      {/* Character name and game system badge, side by side; on a touch
-          screen, where the grip and the bigger targets take the room, the
-          badge goes under the name. */}
+      {/* Character name and game system badge, side by side on one line:
+          the name takes what the badge leaves and is cut where it is longer,
+          and a long badge is held to under half the row and cut too, each
+          with its whole text as a title. On a touch screen, where the grip
+          and the bigger targets take the room, the badge goes under the name. */}
       <div className="flex-1 min-w-0 flex items-center gap-2 pointer-coarse:flex-col pointer-coarse:items-start pointer-coarse:gap-0.5">
-        <p className="text-xs font-medium text-stone-gray flex-1 max-w-full truncate">
+        <p onMouseEnter={titleWhenCut} className="text-xs font-medium text-stone-gray flex-1 min-w-0 max-w-full truncate">
           {character.name}
         </p>
         {character.gameSystem && (
-          <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${systemTint}`}>
+          <span onMouseEnter={titleWhenCut} className={`text-xs px-1.5 py-0.5 rounded font-medium min-w-0 max-w-[45%] pointer-coarse:max-w-full truncate ${systemTint}`}>
             {systemLabel}
           </span>
         )}

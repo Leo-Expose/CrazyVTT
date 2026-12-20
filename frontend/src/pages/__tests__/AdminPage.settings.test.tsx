@@ -28,7 +28,7 @@ vi.mock('@/contexts/ThemeContext', () => ({
 }));
 
 const SETTINGS: AdminSystemSettings = {
-  id: 's1', instanceName: 'Friday Night Table', timezone: 'UTC', allowRegistration: true, requireAdminApproval: false,
+  id: 's1', instanceName: 'Friday Night Table', allowRegistration: true, requireAdminApproval: false, apiKeysEnabled: true,
   themeId: 'cozy-default', customThemeColors: null, fontId: 'default',
   customLogoUrl: null, customFaviconUrl: null, customMascotUrl: null,
 };
@@ -40,6 +40,8 @@ const adminService = vi.hoisted(() => ({
   getConfig: vi.fn(),
 }));
 vi.mock('@/services/admin.service', () => ({ adminService }));
+// The status card's check of live connections would open a real socket.
+vi.mock('@/services/liveConnectionCheck', () => ({ checkLiveConnection: () => () => undefined }));
 vi.mock('@/services/api', () => ({ api: {}, default: {} }));
 
 beforeEach(() => {
@@ -61,6 +63,36 @@ async function openSettings() {
 }
 
 describe('the Settings tab', () => {
+  it('shows Allow API keys off for a server that sends no setting, as a new instance starts', async () => {
+    const older: Partial<AdminSystemSettings> = { ...SETTINGS };
+    delete older.apiKeysEnabled;
+    adminService.getSettings.mockResolvedValue(older);
+    await openSettings();
+
+    expect(screen.getByRole('switch', { name: 'Allow API Keys' })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('names every switch by its label', async () => {
+    await openSettings();
+
+    expect(screen.getByRole('switch', { name: 'Allow Public Registration' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Require Admin Approval' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Allow API Keys' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // Allow API Keys has the longest description, which wraps first, and its
+  // switch was squeezed narrower than the other two.
+  it('keeps the three switches one size, whatever their descriptions do', async () => {
+    await openSettings();
+
+    const switches = screen.getAllByRole('switch');
+    expect(switches).toHaveLength(3);
+    for (const toggle of switches) {
+      expect(toggle).toHaveClass('shrink-0');
+      expect(toggle.parentElement).toHaveClass('gap-4');
+    }
+  });
+
   it('has no Timezone setting', async () => {
     await openSettings();
 
@@ -70,12 +102,12 @@ describe('the Settings tab', () => {
   it('saves the instance name without a timezone, and repaints the page title', async () => {
     const name = await openSettings();
     await userEvent.clear(name);
-    await userEvent.type(name, 'The Hearthstone Tavern');
+    await userEvent.type(name, 'The Mossy Lantern');
 
     await userEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
 
     await waitFor(() => expect(adminService.updateSettings).toHaveBeenCalledTimes(1));
-    expect(adminService.updateSettings.mock.calls[0][0]).toMatchObject({ instanceName: 'The Hearthstone Tavern' });
+    expect(adminService.updateSettings.mock.calls[0][0]).toMatchObject({ instanceName: 'The Mossy Lantern' });
     expect(adminService.updateSettings.mock.calls[0][0]).not.toHaveProperty('timezone');
     await waitFor(() => expect(refreshAppearance).toHaveBeenCalled());
   });

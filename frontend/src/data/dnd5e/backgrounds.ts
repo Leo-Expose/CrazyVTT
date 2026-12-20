@@ -3,16 +3,16 @@
  * Standard PHB backgrounds with automatic skill proficiencies, tool proficiencies, languages, and starting equipment.
  */
 
-import type { DnD5eCharacterData, DnD5eSkills } from '@/types/game-systems';
+import type { FifthEditionCharacterData, FifthEditionSkills } from '@/types/game-systems';
 import type { FeatureEntry } from '@/utils/featureEntries';
 
-type DnD5eSkillKey = keyof DnD5eSkills;
+type FifthEditionSkillKey = keyof FifthEditionSkills;
 
 export interface BackgroundData {
   id: string;
   name: string;
   description: string;
-  skillProficiencies: DnD5eSkillKey[];
+  skillProficiencies: FifthEditionSkillKey[];
   toolProficiencies?: string[];
   languages?: number; // Number of free languages to choose
   startingEquipment: Array<{
@@ -140,18 +140,18 @@ export const DND5E_BACKGROUNDS: Record<string, BackgroundData> = {
  * Apply background features, skill proficiencies, and starting gear to character sheet
  */
 export function applyBackgroundToSheet(
-  sheet: DnD5eCharacterData,
+  sheet: FifthEditionCharacterData,
   backgroundName: string
-): Partial<DnD5eCharacterData> {
+): Partial<FifthEditionCharacterData> {
   const normalized = backgroundName.replace(/\s+/g, '_');
   const bg = DND5E_BACKGROUNDS[normalized] || DND5E_BACKGROUNDS[backgroundName];
   if (!bg) return {};
 
-  const updates: Partial<DnD5eCharacterData> = {};
+  const updates: Partial<FifthEditionCharacterData> = {};
 
   // 1. Skill Proficiencies
   {
-    const skills: DnD5eSkills = { ...(sheet.skills ?? getEmptySkills()) };
+    const skills: FifthEditionSkills = { ...(sheet.skills ?? getEmptySkills()) };
     let skillsChanged = false;
     for (const skillKey of bg.skillProficiencies) {
       if (skills[skillKey] && !skills[skillKey].proficient) {
@@ -200,7 +200,7 @@ export function applyBackgroundToSheet(
 }
 
 /** Return an empty skills object with all 18 skills initialized */
-function getEmptySkills(): DnD5eSkills {
+function getEmptySkills(): FifthEditionSkills {
   return {
     acrobatics: { proficient: false, expertise: false, bonus: 0 },
     animalHandling: { proficient: false, expertise: false, bonus: 0 },

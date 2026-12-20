@@ -60,9 +60,9 @@ export interface HealthThresholds {
 
 /** Recognised game-system keys (string union to avoid a Prisma import). */
 export type KnownGameSystem =
-  | 'DND_5E'
-  | 'PATHFINDER_2E'
-  | 'CALL_OF_CTHULHU_7E'
+  | 'FIFTH_EDITION'
+  | 'FANTASY_D20'
+  | 'HORROR_D100'
   | 'SHADOWRUN_6E'
   | 'FLEXIBLE';
 
@@ -74,9 +74,9 @@ export const DEFAULT_THRESHOLDS: HealthThresholds = {
 };
 
 export const SYSTEM_THRESHOLDS: Record<KnownGameSystem, HealthThresholds> = {
-  DND_5E:            DEFAULT_THRESHOLDS,
-  PATHFINDER_2E:     DEFAULT_THRESHOLDS,
-  CALL_OF_CTHULHU_7E: DEFAULT_THRESHOLDS,
+  FIFTH_EDITION:            DEFAULT_THRESHOLDS,
+  FANTASY_D20:     DEFAULT_THRESHOLDS,
+  HORROR_D100: DEFAULT_THRESHOLDS,
   SHADOWRUN_6E:      DEFAULT_THRESHOLDS,
   // FLEXIBLE uses D&D 5e defaults; it has no system of its own.
   FLEXIBLE:          DEFAULT_THRESHOLDS,
@@ -142,7 +142,7 @@ export function getQualitativeHealth(
 
   // ── 2. Zero / negative HP ───────────────────────────────────────────────
   if (health.current <= 0) {
-    if (gameSystemOrThresholds === 'DND_5E' && health.deathSaves) {
+    if (gameSystemOrThresholds === 'FIFTH_EDITION' && health.deathSaves) {
       if (health.deathSaves.failures >= 3) return QualitativeHealth.DEAD;
       if (health.deathSaves.successes >= 3) return QualitativeHealth.UNCONSCIOUS;
       return QualitativeHealth.DYING;
@@ -187,15 +187,15 @@ export function getHealthDisplayName(health: QualitativeHealth): string {
  * Tooltip text for a token's health, filtered by role.
  *
  * - Players: "Looks bloodied"
- * - DM: "Bloodied — 24/60 HP"
+ * - GM: "Bloodied — 24/60 HP"
  */
 export function getHealthTooltip(
   health: QualitativeHealth,
-  isDM: boolean,
+  isGM: boolean,
   exactHP?: { current: number; max: number },
 ): string {
   const name = getHealthDisplayName(health);
-  if (isDM && exactHP) {
+  if (isGM && exactHP) {
     return `${name} — ${exactHP.current}/${exactHP.max} HP`;
   }
   return `Looks ${name.toLowerCase()}`;

@@ -6,8 +6,9 @@
  * displays. The transforms live in utils/sheetFieldMigrations, which the
  * character routes also apply to each sheet they are sent; this script applies
  * them to every sheet at once, so they read correctly without being saved
- * first. Pathfinder 2e strikes and class features need it, since the view does
- * not read the old fields.
+ * first. Fantasy d20 strikes and class features need it, since the view does
+ * not read the old fields. A Horror d100 sheet in the shape before 1.7.0 is
+ * converted to the rebuilt sheet, as the server converts it when it starts.
  *
  *   node dist/scripts/migrate-sheet-fields.js --dry-run    # report, change nothing
  *   node dist/scripts/migrate-sheet-fields.js              # apply
@@ -25,13 +26,8 @@
 import 'dotenv/config';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { createPrismaClient } from '../config/prismaClient';
-import {
-  isSheet,
-  migrateDnD5e,
-  migratePathfinder2e,
-  migrateCallOfCthulhu,
-  type Sheet,
-} from '../utils/sheetFieldMigrations';
+import { isSheet, type Sheet } from '../utils/sheetFieldMigrations';
+import { systemEntry } from '../game-systems/registry';
 
 interface Change {
   id: string;
@@ -52,21 +48,28 @@ export interface SheetFieldReport {
   busy: Change[];
 }
 
-/** The transform for a sheet's system, or null for one with no older shape. */
+/**
+ * The transform for a sheet's system, or null for one with no older shape.
+ * Which older shapes a system's sheets had, its registry entry says.
+ */
 function migrateSheet(gameSystem: string | null, data: unknown): { next: Sheet; notes: string[] } | null {
   if (!isSheet(data)) return null;
+  const { sheetConversion, oldFields } = systemEntry(gameSystem);
   const notes: string[] = [];
-  switch (gameSystem) {
-    case 'DND_5E':
-      return { next: migrateDnD5e(data, notes), notes };
-    case 'PATHFINDER_2E':
-      return { next: migratePathfinder2e(data, notes), notes };
-    case 'CALL_OF_CTHULHU_7E':
-      return { next: migrateCallOfCthulhu(data, notes), notes };
-    default:
-      // Flexible sheets have no fixed shape, and Shadowrun is not implemented.
-      return null;
+  if (sheetConversion) {
+    // A sheet in the shape an older version stored is converted to the one
+    // read now, as the server converts it when it starts; what it could not
+    // place is listed, and kept in the sheet's conversion record.
+    const { sheet, kept } = sheetConversion.converting(data, new Date());
+    if (sheet !== data && isSheet(sheet)) {
+      notes.push(sheetConversion.note, ...kept.map((item) => `kept ${item}`));
+      return { next: sheet, notes };
+    }
   }
+  // Flexible sheets have no fixed shape, and a system CrazyVTT no longer
+  // supports has no older shape to move from.
+  if (!oldFields) return null;
+  return { next: oldFields.migrate(data, notes), notes };
 }
 
 /**

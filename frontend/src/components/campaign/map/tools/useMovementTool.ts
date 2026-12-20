@@ -9,7 +9,7 @@ import type { MapControls, MapTool, PointerAt, ToolSocketSource } from './types'
 import type { MapLayer } from '../useRenderLoop';
 
 interface UseMovementToolArgs {
-  isDM: boolean;
+  isGM: boolean;
   currentMap: CampaignMap | null;
   tokens: Token[];
   socket: ToolSocketSource | null | undefined;
@@ -22,7 +22,7 @@ interface UseMovementToolArgs {
   currentTurnTokenId: string | null;
   /** User ID for permission checks */
   userId: string | null;
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR' | null;
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR' | null;
 }
 
 interface GhostToken {
@@ -35,7 +35,7 @@ interface GhostToken {
 }
 
 export function useMovementTool({
-  isDM: _isDM,
+  isGM: _isGM,
   currentMap,
   tokens,
   socket,
@@ -71,7 +71,7 @@ export function useMovementTool({
   
   // Check if user can control a token
   const canControlToken = useCallback((token: Token): boolean => {
-    if (userRole === 'DM') return true;
+    if (userRole === 'GM') return true;
     return userRole === 'PLAYER' && !!userId && token.controlledBy === userId;
   }, [userId, userRole]);
   
@@ -291,9 +291,9 @@ export function useMovementTool({
     markDirty('overlay', 'tokens');
   }, [currentMap, socket, ghostToken, markDirty, cancelMovement]);
   
-  // DM Override: Teleport
+  // GM Override: Teleport
   const teleportToken = useCallback(async (token: Token, x: number, y: number) => {
-    if (!currentMap || !socket || userRole !== 'DM') return;
+    if (!currentMap || !socket || userRole !== 'GM') return;
     
     const socketInstance = socket.getSocket();
     if (socketInstance) {
@@ -306,9 +306,9 @@ export function useMovementTool({
     }
   }, [currentMap, socket, userRole]);
   
-  // DM Override: Grant extra movement
+  // GM Override: Grant extra movement
   const grantExtraMovement = useCallback(async (token: Token, extraFeet: number) => {
-    if (!currentMap || !socket || userRole !== 'DM') return;
+    if (!currentMap || !socket || userRole !== 'GM') return;
     
     const socketInstance = socket.getSocket();
     if (socketInstance) {
@@ -321,9 +321,9 @@ export function useMovementTool({
     }
   }, [currentMap, socket, userRole]);
   
-  // DM Override: Reset movement
+  // GM Override: Reset movement
   const resetMovement = useCallback(async (token: Token) => {
-    if (!currentMap || !socket || userRole !== 'DM') return;
+    if (!currentMap || !socket || userRole !== 'GM') return;
     
     const socketInstance = socket.getSocket();
     if (socketInstance) {
@@ -339,7 +339,7 @@ export function useMovementTool({
   const changeMovementMode = useCallback(async (token: Token, mode: MovementMode) => {
     if (!currentMap || !socket) return;
     
-    if (!canControlToken(token) && userRole !== 'DM') return;
+    if (!canControlToken(token) && userRole !== 'GM') return;
     
     const socketInstance = socket.getSocket();
     if (socketInstance) {

@@ -11,7 +11,7 @@ import {
 describe('Container Service - Pure Logic', () => {
   describe('getDefaultContainers', () => {
     it('should return default containers for D&D 5e', () => {
-      const containers = getDefaultContainers('DND_5E');
+      const containers = getDefaultContainers('FIFTH_EDITION');
       
       expect(containers.length).toBe(2);
       expect(containers[0].name).toBe('Backpack');
@@ -22,7 +22,7 @@ describe('Container Service - Pure Logic', () => {
     });
 
     it('should return default containers for Pathfinder 2e with BULK', () => {
-      const containers = getDefaultContainers('PATHFINDER_2E');
+      const containers = getDefaultContainers('FANTASY_D20');
       
       expect(containers.length).toBe(2);
       expect(containers[0].capacityUnit).toBe('BULK');
@@ -31,7 +31,7 @@ describe('Container Service - Pure Logic', () => {
     });
 
     it('should return default containers for other systems', () => {
-      const containers = getDefaultContainers('CALL_OF_CTHULHU_7E');
+      const containers = getDefaultContainers('HORROR_D100');
       
       expect(containers.length).toBe(2);
       expect(containers[0].capacityUnit).toBe('LBS');

@@ -477,7 +477,7 @@ export function registerMovementHandlers(io: Server, socket: AuthenticatedSocket
         return;
       }
       
-      // Only DM can change movement mode of tokens they don't control
+      // Only GM can change movement mode of tokens they don't control
       // But players can change their own token's mode on readable maps when permitted
       const map = await prisma.map.findUnique({
         where: { id: mapId },
@@ -501,7 +501,7 @@ export function registerMovementHandlers(io: Server, socket: AuthenticatedSocket
       }
 
       if (!canControlToken(socket.role, token.controlledBy, socket.userId)) {
-        socket.emit('error', { message: 'Only the DM can change movement mode for other tokens' });
+        socket.emit('error', { message: 'Only the GM can change movement mode for other tokens' });
         return;
       }
       
@@ -544,7 +544,7 @@ export function registerMovementHandlers(io: Server, socket: AuthenticatedSocket
   });
   
   /**
-   * MOVEMENT.DM_OVERRIDE - DM override for movement
+   * MOVEMENT.DM_OVERRIDE - GM override for movement
    */
   socket.on('movement:dm_override', async (data: { 
     tokenId: string; 
@@ -560,8 +560,8 @@ export function registerMovementHandlers(io: Server, socket: AuthenticatedSocket
         return;
       }
       
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only the DM can use movement overrides' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only the GM can use movement overrides' });
         return;
       }
       
@@ -654,7 +654,7 @@ export function registerMovementHandlers(io: Server, socket: AuthenticatedSocket
       logger.debug('movement:dm_override', { tokenId, type, userId: socket.userId });
     } catch (error) {
       logger.error('movement:dm_override failed', { err: error });
-      socket.emit('error', { message: 'Failed to apply DM override' });
+      socket.emit('error', { message: 'Failed to apply GM override' });
     }
   });
   
@@ -1027,5 +1027,5 @@ async function emitDMOverride(
   _position: { x: number; y: number } | undefined,
   _overriddenBy: string | null
 ): Promise<void> {
-  // Implementation would broadcast DM override
+  // Implementation would broadcast GM override
 }

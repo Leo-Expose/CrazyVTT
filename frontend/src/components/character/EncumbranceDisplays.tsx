@@ -35,12 +35,12 @@ interface EncumbranceBadgeProps {
   onClick?: () => void;
 }
 
-export function EncumbranceBadge({ 
-  status, 
-  size = 'md', 
-  showLabel = true, 
+export function EncumbranceBadge({
+  status,
+  size = 'md',
+  showLabel = true,
   showProgress = false,
-  onClick 
+  onClick
 }: EncumbranceBadgeProps) {
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -68,7 +68,7 @@ export function EncumbranceBadge({
   if (!status) return null;
 
   return (
-    <div 
+    <div
       className={`flex items-center gap-2 ${onClick ? 'cursor-pointer' : ''}`}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
@@ -84,7 +84,7 @@ export function EncumbranceBadge({
       {showProgress && (
         <div className="w-24" title={`${status.capacityPercent}% capacity`}>
           <div className="bg-surface-dark rounded-full overflow-hidden" style={{ height: s.progress }}>
-            <div 
+            <div
               className={`${getProgressColor(status.capacityPercent)} rounded-full transition-all duration-300`}
               style={{ width: `${Math.min(100, status.capacityPercent)}%` }}
             />
@@ -95,7 +95,7 @@ export function EncumbranceBadge({
       {size === 'lg' && (
         <div className="ml-2 flex items-center gap-3 text-sm text-ink-muted">
           <span className="font-mono">
-            {status.system === 'PATHFINDER_2E' 
+            {status.system === 'FANTASY_D20'
               ? `${status.bulk?.toFixed(1) || 0} / ${status.maxBulk || 0} Bulk`
               : `${status.currentWeight.toFixed(1)} / ${status.maxWeight} lbs`}
           </span>
@@ -135,7 +135,7 @@ export function EncumbranceTooltip({ status, weightBreakdown }: EncumbranceToolt
   if (!status) return null;
 
   const formatWeight = (w: number) => {
-    if (status.system === 'PATHFINDER_2E') return `${w.toFixed(1)} Bulk`;
+    if (status.system === 'FANTASY_D20') return `${w.toFixed(1)} Bulk`;
     return `${w.toFixed(1)} lbs`;
   };
 
@@ -160,7 +160,7 @@ export function EncumbranceTooltip({ status, weightBreakdown }: EncumbranceToolt
           <span>{status.capacityPercent}%</span>
         </div>
         <div className="bg-surface-dark rounded-full h-2 overflow-hidden">
-          <div 
+          <div
             className={`h-full rounded-full transition-all duration-300 ${
               status.capacityPercent >= 100 ? 'bg-danger' :
               status.capacityPercent >= 75 ? 'bg-warning' : 'bg-success'
@@ -280,7 +280,7 @@ export function EncumbrancePanel({ status, weightBreakdown, onToggleDetails, sho
   if (!status) return null;
 
   const formatWeight = (w: number) => {
-    if (status.system === 'PATHFINDER_2E') return `${w.toFixed(1)} Bulk`;
+    if (status.system === 'FANTASY_D20') return `${w.toFixed(1)} Bulk`;
     return `${w.toFixed(1)} lbs`;
   };
 
@@ -303,7 +303,7 @@ export function EncumbrancePanel({ status, weightBreakdown, onToggleDetails, sho
           <div>
             <h3 className="font-semibold">Encumbrance: {status.statusLabel}</h3>
             <p className="text-sm text-ink-muted">
-              {formatWeight(status.currentWeight)} / {formatWeight(status.maxWeight)} 
+              {formatWeight(status.currentWeight)} / {formatWeight(status.maxWeight)}
               ({status.capacityPercent}% capacity)
             </p>
           </div>
@@ -311,7 +311,7 @@ export function EncumbrancePanel({ status, weightBreakdown, onToggleDetails, sho
         <div className="flex items-center gap-4">
           <div className="w-40">
             <div className="bg-surface-dark rounded-full h-2 overflow-hidden">
-              <div 
+              <div
                 className={`h-full rounded-full transition-all duration-300 ${
                   status.capacityPercent >= 100 ? 'bg-danger' :
                   status.capacityPercent >= 75 ? 'bg-warning' : 'bg-success'
@@ -321,7 +321,7 @@ export function EncumbrancePanel({ status, weightBreakdown, onToggleDetails, sho
             </div>
           </div>
           {onToggleDetails && (
-            <button 
+            <button
               onClick={onToggleDetails}
               className="text-sm text-brand-ink hover:text-brand-ink flex items-center gap-1"
             >
@@ -397,7 +397,7 @@ export function EncumbrancePanel({ status, weightBreakdown, onToggleDetails, sho
           )}
 
           {/* System-specific info */}
-          {status.system === 'PATHFINDER_2E' && status.bulk !== undefined && (
+          {status.system === 'FANTASY_D20' && status.bulk !== undefined && (
             <div className="border-t pt-4 bg-brand/10 rounded p-3">
               <h4 className="font-medium text-brand-ink mb-2">Pathfinder 2e Bulk</h4>
               <div className="grid grid-cols-3 gap-4 text-sm">
@@ -431,9 +431,9 @@ function StatBox({ label, value, color = '' }: { label: string; value: string; c
   );
 }
 
-function WeightRow({ label, weight, formatWeight, indent = false, bold = false }: { 
-  label: string; 
-  weight: number; 
+function WeightRow({ label, weight, formatWeight, indent = false, bold = false }: {
+  label: string;
+  weight: number;
   formatWeight: (w: number) => string;
   indent?: boolean;
   bold?: boolean;
@@ -463,14 +463,14 @@ export function TokenEncumbranceIndicator({ status, size = 16 }: TokenEncumbranc
   };
 
   return (
-    <div 
+    <div
       className="absolute -top-2 -right-2 flex items-center justify-center"
       style={{ width: size, height: size }}
     >
-      <div 
-        style={{ 
-          width: size * 0.75, 
-          height: size * 0.75, 
+      <div
+        style={{
+          width: size * 0.75,
+          height: size * 0.75,
           borderRadius: '50%',
           backgroundColor: colors[status.status],
           border: `2px solid white`,
@@ -479,8 +479,8 @@ export function TokenEncumbranceIndicator({ status, size = 16 }: TokenEncumbranc
         title={`${status.statusLabel}: ${status.currentWeight.toFixed(1)}/${status.maxWeight} lbs`}
       />
       {status.status === 'HEAVILY_ENCUMBERED' && (
-        <div className="absolute -bottom-1 -left-1 text-white text-[8px] font-bold" style={{ 
-          width: size * 0.5, 
+        <div className="absolute -bottom-1 -left-1 text-white text-[8px] font-bold" style={{
+          width: size * 0.5,
           height: size * 0.5,
           borderRadius: '50%',
           backgroundColor: '#dc2626',
@@ -507,7 +507,7 @@ export function InitiativeEncumbrance({ status, compact = false }: InitiativeEnc
   if (!status) return <span className="text-ink-muted">—</span>;
 
   const formatWeight = (w: number) => {
-    if (status.system === 'PATHFINDER_2E') return `${w.toFixed(1)} B`;
+    if (status.system === 'FANTASY_D20') return `${w.toFixed(1)} B`;
     return `${w.toFixed(0)}#`;
   };
 

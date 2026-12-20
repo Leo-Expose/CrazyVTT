@@ -10,8 +10,9 @@
 
 import { CampaignRole, TokenLayer, TokenType, type Token } from '@/types';
 import type { MenuAction, MenuItem } from '@/components/ui/menu';
-import { dmTokenControls } from '@/utils/dmTokenMenu';
+import { gmTokenControls } from '@/utils/gmTokenMenu';
 import { ROTATION_STEP } from '@/utils/tokenRotation';
+import { HIT_POINT_WORDS, temporaryItem } from '@/game-systems/hitPointWords';
 
 /** What the menu's items do, each given the token the menu is open on. */
 export interface TokenMenuActions {
@@ -22,7 +23,7 @@ export interface TokenMenuActions {
   grantTemporaryHp: (token: Token) => void;
   /** Turns the token by `step` degrees, clockwise when positive. */
   rotate: (token: Token, step: number) => void;
-  /** The DM's rolls for a creature with no character. */
+  /** The GM's rolls for a creature with no character. */
   rollCreature: (token: Token) => void;
   edit: (token: Token) => void;
   addToInitiative: (token: Token, mapId: string) => void;
@@ -50,11 +51,16 @@ export interface TokenMenuView {
   mayRoll: boolean;
   /**
    * The viewer may grant temporary hit points here (utils/temporaryHp): to
-   * the token's character, or the DM to a creature's token.
+   * the token's character, or the GM to a creature's token.
    */
   mayGrantTemporaryHp: boolean;
   /**
-   * The viewer may turn the token, by the move rule: the DM any token at any
+   * What the token's hit points are called where room is short: "HP", or an
+   * installed game system's own word (tokenHitPointWords). Left out, "HP".
+   */
+  hpLabel?: string;
+  /**
+   * The viewer may turn the token, by the move rule: the GM any token at any
    * time, a player a token they control while the session is live.
    */
   mayRotate: boolean;
@@ -84,13 +90,15 @@ function command(
 export function tokenMenuItems(token: Token, ctx: TokenMenuContext): MenuItem[] {
   const act = ctx.actions;
   const items: MenuItem[] = [];
+  // A long word is cut, and the whole name is the tooltip.
+  const { label: temporaryHp, ...temporaryHpExtra } = temporaryItem(ctx.hpLabel ?? HIT_POINT_WORDS.short);
 
   // The character's sheet and rolls, by the same rules as the initiative
   // tracker's menu.
   if (token.characterId) {
     if (ctx.mayViewSheet) items.push(command('view-sheet', 'View Character Sheet', () => act.viewSheet(token)));
     if (ctx.mayRoll) items.push(command('roll', 'Roll...', () => act.rollCharacter(token)));
-    if (ctx.mayGrantTemporaryHp) items.push(command('temporary-hp', 'Temporary HP...', () => act.grantTemporaryHp(token)));
+    if (ctx.mayGrantTemporaryHp) items.push(command('temporary-hp', temporaryHp, () => act.grantTemporaryHp(token), temporaryHpExtra));
   }
 
   // The menu stays open so presses add up.
@@ -105,20 +113,20 @@ export function tokenMenuItems(token: Token, ctx: TokenMenuContext): MenuItem[] 
     );
   }
 
-  if (ctx.role !== CampaignRole.DM) return items;
+  if (ctx.role !== CampaignRole.GM) return items;
 
   const type = token.type ?? (token.characterId ? TokenType.PLAYER : TokenType.NPC);
-  const controls = dmTokenControls(type);
+  const controls = gmTokenControls(type);
 
   // A creature's own rolls. The `characterId` check is what keeps a token
-  // typed NPC and bound to a character (a companion, or a PC the DM re-typed)
+  // typed NPC and bound to a character (a companion, or a PC the GM re-typed)
   // from offering Roll... twice: it rolls from the sheet, above.
   if (type === TokenType.NPC && !token.characterId) {
     items.push(command('roll-creature', 'Roll...', () => act.rollCreature(token)));
   }
-  // A creature's own hit points, which only the DM changes.
+  // A creature's own hit points, which only the GM changes.
   if (!token.characterId && ctx.mayGrantTemporaryHp) {
-    items.push(command('temporary-hp', 'Temporary HP...', () => act.grantTemporaryHp(token)));
+    items.push(command('temporary-hp', temporaryHp, () => act.grantTemporaryHp(token), temporaryHpExtra));
   }
 
   // Every token type. The editor shows a player token its name, image,

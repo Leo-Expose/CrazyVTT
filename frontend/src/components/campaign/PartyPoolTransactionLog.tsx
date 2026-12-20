@@ -22,7 +22,7 @@ interface PartyPoolTransactionLogProps {
 const TRANSACTION_TYPE_LABELS: Record<PoolTransactionType, string> = {
   CONTRIBUTE: 'Contributed',
   WITHDRAW: 'Withdrew',
-  DM_ADJUST: 'DM Adjusted',
+  DM_ADJUST: 'GM Adjusted',
   SPEND: 'Spent',
   LOOT_DEPOSIT: 'Loot Deposit',
 };
@@ -95,7 +95,7 @@ export default function PartyPoolTransactionLog({ isOpen, onClose, pool }: Party
         .filter(([, value]) => value !== 0)
         .map(([key, value]) => `${value > 0 ? '+' : ''}${value} ${key}`).join(', ') || '—';
     }
-    const formatted = formatPoolCurrency(amounts, campaign?.gameSystem ?? 'DND_5E');
+    const formatted = formatPoolCurrency(amounts, campaign?.gameSystem ?? 'FIFTH_EDITION');
     return formatted.display;
   };
 
@@ -123,7 +123,7 @@ export default function PartyPoolTransactionLog({ isOpen, onClose, pool }: Party
               <option value="ALL">All Types</option>
               <option value="CONTRIBUTE">Contributions</option>
               <option value="WITHDRAW">Withdrawals</option>
-              <option value="DM_ADJUST">DM Adjustments</option>
+              <option value="DM_ADJUST">GM Adjustments</option>
               <option value="SPEND">Spending</option>
               <option value="LOOT_DEPOSIT">Loot Deposits</option>
             </select>

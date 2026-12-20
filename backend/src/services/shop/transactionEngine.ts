@@ -386,12 +386,12 @@ export class ShopTransactionEngine {
   /**
    * Get shop with items for browsing
    */
-  async getShopForBrowse(shopId: string, _userId: string, isDM: boolean) {
+  async getShopForBrowse(shopId: string, _userId: string, isGM: boolean) {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
       include: {
         items: {
-          where: isDM ? {} : { isVisible: true },
+          where: isGM ? {} : { isVisible: true },
           orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { itemName: 'asc' }],
         },
       },
@@ -399,8 +399,8 @@ export class ShopTransactionEngine {
 
     if (!shop) return null;
 
-    // For players, filter out DM notes
-    if (!isDM) {
+    // For players, filter out GM notes
+    if (!isGM) {
       return {
         ...shop,
         items: shop.items.map(item => ({

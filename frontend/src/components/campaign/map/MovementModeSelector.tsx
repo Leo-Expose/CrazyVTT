@@ -23,7 +23,7 @@ interface MovementModeSelectorProps {
   currentMode: MovementMode;
   onModeChange: (mode: MovementMode) => void;
   onClose: () => void;
-  isDM: boolean;
+  isGM: boolean;
   position?: { x: number; y: number }; // Screen position for dropdown
 }
 
@@ -76,7 +76,7 @@ export function MovementModeSelector({
   currentMode,
   onModeChange,
   onClose,
-  isDM,
+  isGM,
   position,
 }: MovementModeSelectorProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -149,7 +149,7 @@ export function MovementModeSelector({
           </div>
           
           {/* Available speeds */}
-          {isDM && movement && (
+          {isGM && movement && (
             <div className="px-2 py-2 mb-2 text-xs text-ink-muted border-t border-border/30">
               <p className="font-medium mb-1">Available Speeds:</p>
               <div className="space-y-0.5">

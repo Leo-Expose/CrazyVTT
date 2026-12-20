@@ -12,13 +12,15 @@ import { useNavigate } from 'react-router';
 import { Home, Plus, Search, X, Loader2, Pencil, Trash2, Copy, Upload, User as UserIcon } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
-import { useCharacterTemplatesQuery, storeCharacterInList } from '@/hooks/queries';
+import { useCharacterTemplatesQuery, refetchGameSystemsAfterRefusal, storeCharacterInList } from '@/hooks/queries';
 import { useToast } from '@/contexts/ToastContext';
 import api from '@/services/api';
-import { GameSystem, type CharacterTemplate, type CharacterTemplateSummary } from '@/types';
+import type { CharacterTemplate, CharacterTemplateSummary } from '@/types';
 import { canModifyTemplate } from '@/utils/templatePermissions';
 import { apiErrorMessage } from '@/utils/errors';
-import { GAME_SYSTEM_OPTIONS, GAME_SYSTEM_SHORT_LABELS } from '@/constants/game-systems';
+import { FLEXIBLE_SYSTEM_LABEL, UNSUPPORTED_SYSTEM_LABEL, isSupportedOrNoSystem } from '@/constants/game-systems';
+import { isKnownSystem, offeredSystems, systemEntry } from '@/game-systems/registry';
+import { useInstalledSystems } from '@/hooks/useInstalledSystems';
 import Button from '@/components/ui/Button';
 import EmptyState from '@/components/common/EmptyState';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
@@ -27,6 +29,8 @@ import CharacterTemplateEditorModal from '@/components/character/CharacterTempla
 import ImportCharacterModal from '@/components/character/ImportCharacterModal';
 
 export default function CharacterTemplatesPage() {
+  // Names an installed package's templates, and filters by it, once the list of systems arrives.
+  useInstalledSystems();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -78,7 +82,7 @@ export default function CharacterTemplatesPage() {
       const created = await api.createCharacter({
         name: template.name,
         gameSystem: template.gameSystem ?? undefined,
-        data: template.data as never,
+        data: systemEntry(template.gameSystem).sheetForNewCharacter(template.data) as never,
         tokenImageUrl: template.tokenImageUrl ?? undefined,
       });
       storeCharacterInList(queryClient, created.character);
@@ -87,6 +91,7 @@ export default function CharacterTemplatesPage() {
     } catch (err) {
       // The server says why, such as an account already at its most characters.
       showToast(apiErrorMessage(err) || 'Failed to create a character from this template', 'error');
+      void refetchGameSystemsAfterRefusal(queryClient, err, summary.gameSystem);
     } finally {
       setUsingId(null);
     }
@@ -111,7 +116,9 @@ export default function CharacterTemplatesPage() {
     <div className="min-h-page bg-linear-to-br/srgb from-soft-cream via-parchment to-warm-amber/20">
       <div className="bg-moss-green/10 border-b border-moss-green/20">
         <div className="max-w-7xl mx-auto px-6 py-6">
-          <div className="flex items-center justify-between">
+          {/* Wraps so the buttons drop below the heading on a phone too
+              narrow for both. */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <Button
                 onClick={() => navigate('/dashboard')}
@@ -183,9 +190,10 @@ export default function CharacterTemplatesPage() {
               className="input-cozy lg:w-64"
             >
               <option value="">All game systems</option>
-              {GAME_SYSTEM_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
+              {/* The built-in systems, then each enabled package the server lists. */}
+              {offeredSystems().map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label}
                 </option>
               ))}
               <option value="flexible">Flexible (No System)</option>
@@ -254,8 +262,8 @@ export default function CharacterTemplatesPage() {
                     <h2 className="font-semibold text-brand-ink truncate">{template.name}</h2>
                     <p className="text-xs text-warm-gray truncate">
                       {template.gameSystem
-                        ? GAME_SYSTEM_SHORT_LABELS[template.gameSystem as GameSystem]
-                        : 'Flexible'}
+                        ? isKnownSystem(template.gameSystem) ? systemEntry(template.gameSystem).shortLabel : UNSUPPORTED_SYSTEM_LABEL
+                        : FLEXIBLE_SYSTEM_LABEL}
                       {' · '}
                       {template.createdBy?.displayName ?? 'Unknown author'}
                     </p>
@@ -267,14 +275,17 @@ export default function CharacterTemplatesPage() {
                 )}
 
                 <div className="flex items-center gap-2 mt-auto pt-2">
-                  <Button
-                    onClick={() => handleUse(template)}
-                    loading={usingId === template.id}
-                    className="flex items-center gap-1.5 flex-1"
-                  >
-                    <Copy className="w-4 h-4" />
-                    Use
-                  </Button>
+                  {/* A template of a system CrazyVTT no longer supports makes no character. */}
+                  {isSupportedOrNoSystem(template.gameSystem) && (
+                    <Button
+                      onClick={() => handleUse(template)}
+                      loading={usingId === template.id}
+                      className="flex items-center gap-1.5 flex-1"
+                    >
+                      <Copy className="w-4 h-4" />
+                      Use
+                    </Button>
+                  )}
 
                   {canModify(template) && (
                     <>
@@ -321,10 +332,11 @@ export default function CharacterTemplatesPage() {
           mode="template"
           existingCharacterNames={templates.map((t) => t.name)}
           onClose={() => setShowImport(false)}
-          onImport={async ({ name, gameSystem, data, description }) => {
-            await api.createCharacterTemplate({ name, gameSystem, data, description });
+          onImport={async ({ name, gameSystem, data, description, packageVersion }) => {
+            const created = await api.createCharacterTemplate({ name, gameSystem, data, description, packageVersion });
             showToast('Template published from the imported file', 'success');
             refresh();
+            return created.data;
           }}
         />
       )}

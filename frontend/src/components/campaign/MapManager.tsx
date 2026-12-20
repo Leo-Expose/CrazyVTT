@@ -1,6 +1,6 @@
 // ============================================
 // MapManager Component
-// Slide-over panel for DMs to manage campaign maps
+// Slide-over panel for GMs to manage campaign maps
 // ============================================
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -45,6 +45,8 @@ import type { UvttImportDecision } from '@/utils/uvttImport';
 interface MapManagerProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Open Create Map over the Library as it opens: the empty table's Create Map button asks for it. */
+  createOnOpen?: boolean;
 }
 
 // ============================================
@@ -54,7 +56,7 @@ interface MapManagerProps {
 interface MapCardProps {
   map: CampaignMap;
   isActive: boolean;
-  /** The map the DM has open to prepare on this page. */
+  /** The map the GM has open to prepare on this page. */
   isPrepared: boolean;
   onSetActive: (map: CampaignMap) => void;
   onOpenToPrepare: (map: CampaignMap) => void;
@@ -220,7 +222,7 @@ function MapCard({
 // MapManager (main component)
 // ============================================
 
-export default function MapManager({ isOpen, onClose }: MapManagerProps) {
+export default function MapManager({ isOpen, onClose, createOnOpen = false }: MapManagerProps) {
   const { campaign, currentMap, viewedMap, isPreparing, updateMap, upsertCampaignMap, removeCampaignMap, openToPrepare, mayChangeViewedMap } = useCampaign();
   const tableSwitch = useTableSwitch();
 
@@ -230,6 +232,13 @@ export default function MapManager({ isOpen, onClose }: MapManagerProps) {
 
   // Modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  // Create Map opens once for each time the Library is opened asking for it.
+  const [createAsked, setCreateAsked] = useState(false);
+  const askedNow = isOpen && createOnOpen;
+  if (askedNow !== createAsked) {
+    setCreateAsked(askedNow);
+    if (askedNow) setCreateModalOpen(true);
+  }
   const [editingMap, setEditingMap] = useState<CampaignMap | null>(null);
 
   // The map being opened to prepare, while it loads.
@@ -245,7 +254,7 @@ export default function MapManager({ isOpen, onClose }: MapManagerProps) {
   // Confirm delete
   const [mapToDelete, setMapToDelete] = useState<CampaignMap | null>(null);
   /**
-   * For a drawn map: its picture can go with it, if the DM ticks the box
+   * For a drawn map: its picture can go with it, if the GM ticks the box
    * (null while it is not a drawn map, or not yet known to be one).
    */
   const [deletePicture, setDeletePicture] = useState<boolean | null>(null);
@@ -586,6 +595,7 @@ export default function MapManager({ isOpen, onClose }: MapManagerProps) {
       <CreateMapModal
         isOpen={createModalOpen}
         campaignId={campaign.id}
+        gameSystem={campaign.gameSystem}
         onClose={() => setCreateModalOpen(false)}
         onCreated={handleCreated}
       />

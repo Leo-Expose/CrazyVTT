@@ -42,7 +42,7 @@ import { drawingOrder } from '@/components/campaign/map/drawingGeometry';
 import { isSessionTab, type SessionTab } from '@/components/campaign/sessionTabs';
 import { optionalStorage } from '@/utils/optionalStorage';
 
-/** Combat is inactive until the DM starts it; matches the server's default. */
+/** Combat is inactive until the GM starts it; matches the server's default. */
 /** The same record without `key`, or the same record when it has none. */
 function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
@@ -77,7 +77,7 @@ interface GameState {
   /**
    * Where a token someone else is carrying is drawn, by id. A drag frame moves
    * only this. `tokens[id].position`, which sight, lighting and explored
-   * memory read, moves when the token is put down, so a DM carrying a
+   * memory read, moves when the token is put down, so a GM carrying a
    * player's token about reveals nothing to that player on the way.
    */
   heldAt: Record<string, Position>;
@@ -131,6 +131,12 @@ interface GameState {
    * map's HP bars; here so a change in a fight re-renders only those.
    */
   characterHp: Record<string, CharacterHpInfo>;
+  /**
+   * How many `character.hp.updated` each character has had, by character id.
+   * A roster read notes these when it starts, and its answer is not seeded
+   * over a character whose hit points were heard meanwhile.
+   */
+  characterHpHeard: Record<string, number>;
   /**
    * Who has at least one live connection to the campaign, by user id, as the
    * last `presence.state` said; the server sends the whole set every time.
@@ -187,7 +193,7 @@ interface GameState {
   /** `token.moved` — a drag frame (`dragging`) or where the token was put down. */
   receiveTokenMove: (tokenId: string, position: Position, dragging: boolean) => void;
   /**
-   * New token placed (REST response or DM action). `mapId`, the map the
+   * New token placed (REST response or GM action). `mapId`, the map the
    * request named, when given: a token of another map is not added.
    */
   addToken: (token: Token, mapId?: string) => void;
@@ -207,8 +213,12 @@ interface GameState {
   selectToken: (tokenId: string | null) => void;
   /** `character.hp.updated`: one character's hit points. */
   setCharacterHp: (characterId: string, hp: CharacterHpInfo) => void;
-  /** The roster's answer: every character it lists that has hit points. */
-  seedCharacterHp: (entries: { id: string; hp: CharacterHpInfo | null }[]) => void;
+  /**
+   * The roster's answer: every character it lists that has hit points, but
+   * one whose `characterHpHeard` count has moved from `heardAtRead`, the
+   * counts when the read started.
+   */
+  seedCharacterHp: (entries: { id: string; hp: CharacterHpInfo | null }[], heardAtRead?: Readonly<Record<string, number>>) => void;
   /** `presence.state`: the whole set of who is online. */
   setOnlineUserIds: (userIds: readonly string[]) => void;
   /** `drawings:state`, or a map switch: a map's drawings, whole. */
@@ -261,6 +271,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   setTargetTokenId: (targetTokenId) => set({ targetTokenId }),
   characterHp: {},
   setCampaignId: (campaignId) => set({ campaignId }),
+  characterHpHeard: {},
   onlineUserIds: new Set(),
   drawings: [],
   drawingsMapId: null,
@@ -367,13 +378,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (get().selectedTokenId !== tokenId) set({ selectedTokenId: tokenId });
   },
 
-  setCharacterHp: (characterId, hp) => set((s) => ({ characterHp: { ...s.characterHp, [characterId]: hp } })),
+  setCharacterHp: (characterId, hp) => set((s) => ({
+    characterHp: { ...s.characterHp, [characterId]: hp },
+    characterHpHeard: { ...s.characterHpHeard, [characterId]: (s.characterHpHeard[characterId] ?? 0) + 1 },
+  })),
 
-  seedCharacterHp: (entries) =>
+  seedCharacterHp: (entries, heardAtRead) =>
     set((s) => {
       const characterHp = { ...s.characterHp };
       for (const { id, hp } of entries) {
-        if (hp) characterHp[id] = hp;
+        const heardSince = heardAtRead !== undefined && (s.characterHpHeard[id] ?? 0) !== (heardAtRead[id] ?? 0);
+        if (hp && !heardSince) characterHp[id] = hp;
       }
       return { characterHp };
     }),
@@ -411,7 +426,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     set({
       campaignId: null, tokens: {}, tokensMapId: null, loadingTokensOf: null, heldTokenEvents: [],
       tokenOrder: [], heldAt: {}, combat: EMPTY_COMBAT, peekTokenId: null, peekSource: null, selectedTokenId: null,
-      characterHp: {}, onlineUserIds: new Set(), drawings: [], drawingsMapId: null,
+      characterHp: {}, characterHpHeard: {}, onlineUserIds: new Set(), drawings: [], drawingsMapId: null,
       sessionTab: storedSessionTab(), unreadChat: 0,
     }),
 }));

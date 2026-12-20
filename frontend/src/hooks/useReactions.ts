@@ -40,7 +40,7 @@ export function useReactions(characterId?: string): UseReactionsReturn {
     if (!socket || status !== 'connected' || !campaign?.id) return;
 
     const handleReactionRequested = (data: ReactionPrompt) => {
-      // Only show prompt if it's for our character or we're the DM (characterId undefined)
+      // Only show prompt if it's for our character or we're the GM (characterId undefined)
       if (data.targetId === characterId || characterId === undefined) {
         setPendingReaction(data);
         

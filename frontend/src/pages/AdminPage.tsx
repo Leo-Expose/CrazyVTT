@@ -7,9 +7,10 @@
 // Tabs: Dashboard | Users | Settings | Activity
 // ============================================
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useAssetDelete } from '@/hooks/useAssetDelete';
+import { useLiveConnectionCheck } from '@/hooks/useLiveConnectionCheck';
 import { useNavigate } from 'react-router';
 import {
   Users,
@@ -49,6 +50,8 @@ import {
   RotateCcw,
   Palette,
   LockOpen,
+  Package,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -83,6 +86,7 @@ import ThemePicker from '@/components/appearance/ThemePicker';
 import TableSkeleton from '@/components/skeletons/TableSkeleton';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import Button from '@/components/ui/Button';
+import Switch from '@/components/ui/Switch';
 import { apiErrorMessage, apiErrorStatus, apiDeletionBlockers } from '@/utils/errors';
 import Modal from '@/components/ui/Modal';
 import { ScrollChevrons, scrollFade, useScrollMore } from '@/components/ui/ScrollCue';
@@ -90,6 +94,8 @@ import { cn } from '@/utils/cn';
 import { assetScopeLabel } from '@/utils/assetUrl';
 import DeletionBlockers from '@/components/admin/DeletionBlockers';
 import OrphanedFilesPanel from '@/components/admin/OrphanedFilesPanel';
+import ApiKeysPanel from '@/components/admin/ApiKeysPanel';
+import SignInPanel from '@/components/admin/SignInPanel';
 import { LogActor, LogChanges } from '@/components/admin/AdminLogDetails';
 import { formatDuration, formatFileSize, formatRelativeTime, type FileSizeOptions } from '@/utils/format';
 import { tabKeyTarget } from '@/utils/tabKeys';
@@ -168,7 +174,10 @@ const LOG_LEVEL_COLORS: Record<string, string> = {
   CRITICAL: 'bg-danger/15 text-danger-ink font-bold',
 };
 
-type Tab = 'dashboard' | 'users' | 'settings' | 'appearance' | 'activity' | 'backups' | 'assets';
+type Tab = 'dashboard' | 'users' | 'settings' | 'appearance' | 'activity' | 'backups' | 'assets' | 'gameSystems';
+
+// The Game Systems tab draws a package's sheet; it is loaded when opened.
+const GameSystemsTab = lazy(() => import('@/components/admin/GameSystemsTab'));
 
 // ============================================
 // AdminPage
@@ -184,11 +193,20 @@ export default function AdminPage() {
   // The open tab stays in view in a row of tabs scrolled sideways, however
   // it was opened (Assets also opens from a link in Delete User).
   const tabStripRef = useRef<HTMLDivElement>(null);
+  // Set by a control in one tab that opens another (Open Backups): the
+  // control goes with the tab it was in, so focus moves to the tab opened.
+  const focusOpenedTab = useRef(false);
   useEffect(() => {
     const strip = tabStripRef.current;
     const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     if (strip && tab) keepInStrip(strip, tab);
+    if (tab && focusOpenedTab.current) tab.focus();
+    focusOpenedTab.current = false;
   }, [activeTab]);
+  const openTabFromPanel = useCallback((tab: Tab) => {
+    focusOpenedTab.current = true;
+    setActiveTab(tab);
+  }, []);
 
   // Which ends of the row have tabs past them, as it scrolls or resizes.
   const { ref: tabStripCue, more: tabStripMore } = useScrollMore(tabStripRef);
@@ -201,6 +219,9 @@ export default function AdminPage() {
   // not be asked, whether the request reached the server at all.
   const [health, setHealth] = useState<AdminHealth | null>(null);
   const [healthFailed, setHealthFailed] = useState<{ reachedServer: boolean } | null>(null);
+  // Counts the answers, so the card checks live connections after each one:
+  // a check open while the server counts them would be counted.
+  const [healthAnswers, setHealthAnswers] = useState(0);
 
   // ---- Users ----
   const [users, setUsers] = useState<AdminListedUser[]>([]);
@@ -265,6 +286,8 @@ export default function AdminPage() {
     instanceName: '',
     allowRegistration: false,
     requireAdminApproval: true,
+    // Off until an administrator allows keys, as the server starts.
+    apiKeysEnabled: false,
   });
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState('');
@@ -345,6 +368,7 @@ export default function AdminPage() {
   // ---- Global Asset Manager toggle ----
   const [togglingGlobalAssets, setTogglingGlobalAssets] = useState<string | null>(null);
   const [togglingTemplateEditor, setTogglingTemplateEditor] = useState<string | null>(null);
+  const [togglingApiKeys, setTogglingApiKeys] = useState<string | null>(null);
 
   // ---- Delete user — asset warning ----
   const [deletingUserAssetCount, setDeletingUserAssetCount] = useState<number>(0);
@@ -361,6 +385,8 @@ export default function AdminPage() {
     } catch (err: unknown) {
       setHealth(null);
       setHealthFailed({ reachedServer: apiErrorStatus(err) !== undefined });
+    } finally {
+      setHealthAnswers((answers) => answers + 1);
     }
   }, []);
 
@@ -483,6 +509,9 @@ export default function AdminPage() {
         instanceName: settings.instanceName,
         allowRegistration: settings.allowRegistration,
         requireAdminApproval: settings.requireAdminApproval,
+        // An older server sends none: it has no keys, and the server's own
+        // default is off.
+        apiKeysEnabled: settings.apiKeysEnabled ?? false,
       });
       setAppearanceForm({
         themeId: settings.themeId || 'cozy-default',
@@ -532,6 +561,23 @@ export default function AdminPage() {
   // ============================================
   // User management actions
   // ============================================
+
+  const handleToggleApiKeys = async (u: User) => {
+    setTogglingApiKeys(u.id);
+    const next = !u.apiKeysEnabled;
+    // Optimistic update
+    setUsers(prev => prev.map(x => x.id === u.id ? { ...x, apiKeysEnabled: next } : x));
+    try {
+      const updated = await adminService.updateUser(u.id, { apiKeysEnabled: next });
+      setUsers(prev => prev.map(x => x.id === u.id ? { ...x, ...updated } : x));
+      showToast(`API keys ${next ? 'enabled' : 'disabled'} for ${u.displayName}`, 'success');
+    } catch (err: unknown) {
+      setUsers(prev => prev.map(x => x.id === u.id ? { ...x, apiKeysEnabled: !next } : x));
+      showToast(apiErrorMessage(err) ?? 'Failed to update permission', 'error');
+    } finally {
+      setTogglingApiKeys(null);
+    }
+  };
 
   const handleToggleTemplateEditor = async (u: User) => {
     setTogglingTemplateEditor(u.id);
@@ -961,6 +1007,7 @@ export default function AdminPage() {
     { id: 'appearance', label: 'Appearance', icon: <Palette className="w-4 h-4" /> },
     { id: 'backups',   label: 'Backups',   icon: <HardDrive className="w-4 h-4" /> },
     { id: 'activity',  label: 'Activity',  icon: <Activity className="w-4 h-4" /> },
+    { id: 'gameSystems', label: 'Game Systems', icon: <Package className="w-4 h-4" /> },
   ];
 
   // The open tab is the one stop for Tab; the arrows, Home and End open
@@ -1011,9 +1058,11 @@ export default function AdminPage() {
 
           {/* Tab Navigation */}
           <nav aria-label="Admin panel sections" className={tabStripMore === 'none' ? undefined : 'relative'}>
-            {/* The seven tabs need about 820 px. Below 1024 px they scroll
+            {/* The eight tabs are wider than a phone. Below 1024 px they scroll
                 sideways in their own strip, which runs to the screen's
-                edges, so the page never does; its padding keeps a focus
+                edges, so the page never does; from 1024 px they wrap onto
+                a second row where the strip is too narrow for all eight.
+                The strip's padding keeps a focus
                 ring and the open tab's lower edge inside it, and an end
                 with more tabs past it fades under a chevron that is only
                 for the eye (ScrollCue.tsx). */}
@@ -1022,7 +1071,7 @@ export default function AdminPage() {
               role="tablist"
               aria-label="Admin tabs"
               className={cn(
-                'flex gap-1 mt-4 max-lg:-mx-4 max-lg:px-4 max-lg:py-1 max-lg:overflow-x-auto max-lg:overscroll-x-contain',
+                'flex gap-1 mt-4 lg:flex-wrap max-lg:-mx-4 max-lg:px-4 max-lg:py-1 max-lg:overflow-x-auto max-lg:overscroll-x-contain',
                 scrollFade(tabStripMore, { belowLg: true })
               )}
             >
@@ -1167,7 +1216,7 @@ export default function AdminPage() {
                     )}
                   </div>
 
-                  <HealthCard health={health} failed={healthFailed} />
+                  <HealthCard health={health} failed={healthFailed} answers={healthAnswers} />
                 </div>
 
                 {/* Asset Breakdown Table */}
@@ -1218,9 +1267,12 @@ export default function AdminPage() {
         {/* ===== USERS TAB ===== */}
         {activeTab === 'users' && (
           <div role="tabpanel" id="tabpanel-users" aria-labelledby="tab-users">
-            <div className="flex items-center justify-between mb-6">
+            {/* On a phone the buttons wrap below the heading, and onto a
+                second row if they must, so the page is never wider than the
+                screen. */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <h2 className="text-xl font-semibold text-brand-ink">User Management</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Only offered when email can actually be delivered — the
                     invitation link is the sole way into an invited account */}
                 {serverConfig?.smtp.configured && (
@@ -1335,13 +1387,14 @@ export default function AdminPage() {
                                 <td className="px-4 py-3 text-warm-gray">{u.email}</td>
                                 {/* Role */}
                                 <td className="px-4 py-3">
-                                  <div className="flex items-center gap-2 flex-wrap">
+                                  {/* On a touch screen the badges are 44 pixels tall and keep one line: the table scrolls sideways. */}
+                                  <div className="flex items-center gap-2 flex-wrap pointer-coarse:flex-nowrap pointer-coarse:whitespace-nowrap">
                                     <button
                                       onClick={() => !isSelf && !isRoleChanging && setRoleChangeTarget(u)}
                                       disabled={isSelf || isRoleChanging}
                                       aria-label={`Change role of ${u.displayName} (currently ${u.platformRole})`}
                                       title={isSelf ? 'Cannot change your own role' : 'Change role (asks to confirm)'}
-                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
+                                      className={`touch-target inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
                                         u.platformRole === PlatformRole.ADMIN
                                           ? 'bg-moss-green/15 text-brand-ink hover:bg-moss-green/30'
                                           : 'bg-warm-gray/20 text-warm-gray hover:bg-warm-gray/30'
@@ -1356,7 +1409,9 @@ export default function AdminPage() {
                                         onClick={() => !isSelf && togglingGlobalAssets !== u.id && handleToggleGlobalAssets(u)}
                                         disabled={isSelf || togglingGlobalAssets === u.id}
                                         title="Can upload and delete global assets"
-                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
+                                        aria-label={`Global Assets, ${u.displayName}`}
+                                        aria-pressed={!!u.globalAssetManager}
+                                        className={`touch-target inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
                                           u.globalAssetManager
                                             ? 'bg-warm-amber/15 text-accent-ink hover:bg-warm-amber/30'
                                             : 'bg-warm-gray/10 text-warm-gray/60 hover:bg-warm-gray/20'
@@ -1375,7 +1430,9 @@ export default function AdminPage() {
                                         onClick={() => !isSelf && togglingTemplateEditor !== u.id && handleToggleTemplateEditor(u)}
                                         disabled={isSelf || togglingTemplateEditor === u.id}
                                         title="Can edit and delete anyone's character template"
-                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
+                                        aria-label={`Templates, ${u.displayName}`}
+                                        aria-pressed={!!u.templateEditor}
+                                        className={`touch-target inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
                                           u.templateEditor
                                             ? 'bg-spirit-purple/15 text-spirit-ink hover:bg-spirit-purple/30'
                                             : 'bg-warm-gray/10 text-warm-gray/60 hover:bg-warm-gray/20'
@@ -1386,6 +1443,27 @@ export default function AdminPage() {
                                           : <FileText className="w-3 h-3" />
                                         }
                                         Templates
+                                      </button>
+                                    )}
+                                    {/* API key toggle — admins hold keys regardless; shown while keys are on */}
+                                    {u.platformRole !== PlatformRole.ADMIN && settings?.apiKeysEnabled !== false && (
+                                      <button
+                                        onClick={() => !isSelf && togglingApiKeys !== u.id && handleToggleApiKeys(u)}
+                                        disabled={isSelf || togglingApiKeys === u.id}
+                                        title="Can make API keys for scripts and other tools"
+                                        aria-label={`API Keys, ${u.displayName}`}
+                                        aria-pressed={!!u.apiKeysEnabled}
+                                        className={`touch-target inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium transition-colors ${
+                                          u.apiKeysEnabled
+                                            ? 'bg-moss-green/15 text-brand-ink hover:bg-moss-green/30'
+                                            : 'bg-warm-gray/10 text-warm-gray/60 hover:bg-warm-gray/20'
+                                        } ${isSelf ? 'opacity-60 cursor-default' : 'cursor-pointer'}`}
+                                      >
+                                        {togglingApiKeys === u.id
+                                          ? <Loader2 className="w-3 h-3 animate-spin" />
+                                          : <KeyRound className="w-3 h-3" />
+                                        }
+                                        API Keys
                                       </button>
                                     )}
                                   </div>
@@ -1411,13 +1489,13 @@ export default function AdminPage() {
                                 {/* Actions */}
                                 <td className="px-4 py-3">
                                   <div className="flex items-center justify-end gap-1.5">
-                                    {/* Resend invite — only useful before a first sign-in */}
-                                    {!u.lastLoginAt && serverConfig?.smtp.configured && (
+                                    {/* Resend invite: before a first sign-in, for an account with a password to set */}
+                                    {!u.lastLoginAt && u.hasPassword !== false && serverConfig?.smtp.configured && (
                                       <button
                                         onClick={() => handleResendInvite(u.id)}
                                         disabled={resendingInviteId === u.id}
                                         title="Email a fresh invitation link (invalidates any previous one)"
-                                        className="text-xs py-1 px-2 flex items-center gap-1 rounded-sm border border-moss-green/30 text-brand-ink hover:bg-moss-green/5 transition-colors disabled:opacity-50"
+                                        className="touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 rounded-sm border border-moss-green/30 text-brand-ink hover:bg-moss-green/5 transition-colors disabled:opacity-50"
                                       >
                                         {resendingInviteId === u.id
                                           ? <Loader2 className="w-3 h-3 animate-spin" />
@@ -1430,7 +1508,7 @@ export default function AdminPage() {
                                       <button
                                         onClick={() => setLockToClear(u)}
                                         title="Let this account sign in again at once (asks to confirm)"
-                                        className="text-xs py-1 px-2 flex items-center gap-1 rounded-sm border border-danger/30 text-danger-ink hover:bg-danger/10 transition-colors whitespace-nowrap"
+                                        className="touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 rounded-sm border border-danger/30 text-danger-ink hover:bg-danger/10 transition-colors whitespace-nowrap"
                                       >
                                         <LockOpen className="w-3 h-3" />
                                         Clear lock
@@ -1442,7 +1520,7 @@ export default function AdminPage() {
                                         onClick={() => handleApproveUser(u.id)}
                                         disabled={isApproving}
                                         title="Approve this account"
-                                        className="text-xs py-1 px-2 flex items-center gap-1 rounded-sm border border-success/30 text-success-ink hover:bg-success/10 transition-colors disabled:opacity-50"
+                                        className="touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 rounded-sm border border-success/30 text-success-ink hover:bg-success/10 transition-colors disabled:opacity-50"
                                       >
                                         {isApproving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                                         Approve
@@ -1464,7 +1542,7 @@ export default function AdminPage() {
                                         }}
                                         disabled={isSelf}
                                         title={isSelf ? 'Cannot reset your own MFA here' : 'Reset MFA'}
-                                        className={`text-xs py-1 px-2 flex items-center gap-1 rounded border transition-colors ${
+                                        className={`touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 rounded border transition-colors ${
                                           isSelf
                                             ? 'opacity-40 cursor-not-allowed border-warm-gray/20 text-warm-gray'
                                             : 'border-warning/30 text-warning-ink hover:bg-warning/10'
@@ -1489,7 +1567,7 @@ export default function AdminPage() {
                                       }}
                                       disabled={isSelf}
                                       title={isSelf ? 'Cannot reset your own password here' : 'Reset password'}
-                                      variant="secondary" className={`text-xs py-1 px-2 flex items-center gap-1 ${isSelf ? 'opacity-40 cursor-not-allowed' : ''}`}
+                                      variant="secondary" className={`touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 ${isSelf ? 'opacity-40 cursor-not-allowed' : ''}`}
                                     >
                                       <RefreshCw className="w-3 h-3" />
                                       Pwd
@@ -1505,7 +1583,7 @@ export default function AdminPage() {
                                       }}
                                       disabled={isSelf || loadingDeleteWarning === u.id}
                                       title={isSelf ? 'Cannot delete your own account' : 'Delete user'}
-                                      className={`text-xs py-1 px-2 flex items-center gap-1 rounded border transition-colors ${
+                                      className={`touch-target text-xs py-1 px-2 flex items-center justify-center gap-1 rounded border transition-colors ${
                                         isSelf
                                           ? 'opacity-40 cursor-not-allowed border-warm-gray/20 text-warm-gray'
                                           : 'border-danger/30 text-danger-ink hover:bg-danger/10'
@@ -2067,53 +2145,29 @@ export default function AdminPage() {
                   </p>
                 </div>
 
-                {/* Allow Registration */}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-stone-gray">Allow Public Registration</p>
-                    <p className="text-xs text-warm-gray mt-0.5">
-                      When enabled, anyone can create an account via the registration page.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setSettingsForm(f => ({ ...f, allowRegistration: !f.allowRegistration }))}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      settingsForm.allowRegistration ? 'bg-moss-green' : 'bg-warm-gray/40'
-                    }`}
-                    role="switch"
-                    aria-checked={settingsForm.allowRegistration}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        settingsForm.allowRegistration ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
+                <SettingSwitch
+                  id="settings-allow-registration"
+                  label="Allow Public Registration"
+                  description="When enabled, anyone can create an account via the registration page."
+                  checked={settingsForm.allowRegistration}
+                  onChange={allowRegistration => setSettingsForm(f => ({ ...f, allowRegistration }))}
+                />
 
-                {/* Require Admin Approval */}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-stone-gray">Require Admin Approval</p>
-                    <p className="text-xs text-warm-gray mt-0.5">
-                      New accounts must be approved by an admin before they can log in.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setSettingsForm(f => ({ ...f, requireAdminApproval: !f.requireAdminApproval }))}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      settingsForm.requireAdminApproval ? 'bg-moss-green' : 'bg-warm-gray/40'
-                    }`}
-                    role="switch"
-                    aria-checked={settingsForm.requireAdminApproval}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        settingsForm.requireAdminApproval ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
+                <SettingSwitch
+                  id="settings-require-approval"
+                  label="Require Admin Approval"
+                  description="New accounts must be approved by an admin before they can log in."
+                  checked={settingsForm.requireAdminApproval}
+                  onChange={requireAdminApproval => setSettingsForm(f => ({ ...f, requireAdminApproval }))}
+                />
+
+                <SettingSwitch
+                  id="settings-allow-api-keys"
+                  label="Allow API Keys"
+                  description="Admins, and users you give them to, can make keys for scripts and other tools. Off, as it starts, every key stops working."
+                  checked={settingsForm.apiKeysEnabled}
+                  onChange={apiKeysEnabled => setSettingsForm(f => ({ ...f, apiKeysEnabled }))}
+                />
 
                 <div className="pt-2 border-t border-warm-gray/20 flex items-center gap-3">
                   {settingsError && (
@@ -2129,6 +2183,20 @@ export default function AdminPage() {
                   </Button>
                 </div>
 
+              </section>
+            )}
+
+            {settings && (
+              <section className="glass-panel p-6">
+                <SignInPanel />
+              </section>
+            )}
+
+            {/* ---- Every account's API keys, shown while keys are off too, so a
+                 leaked one can be revoked before they go on again ---- */}
+            {settings && (
+              <section className="glass-panel p-6">
+                <ApiKeysPanel />
               </section>
             )}
 
@@ -2373,12 +2441,22 @@ export default function AdminPage() {
           </div>
         )}
 
+        {/* ===== GAME SYSTEMS TAB ===== */}
+        {activeTab === 'gameSystems' && (
+          <div role="tabpanel" id="tabpanel-gameSystems" aria-labelledby="tab-gameSystems">
+            <Suspense fallback={<div className="flex items-center justify-center py-12"><Loader2 className="w-6 h-6 text-brand-ink animate-spin" aria-label="Loading" /></div>}>
+              <GameSystemsTab onOpenBackups={() => openTabFromPanel('backups')} />
+            </Suspense>
+          </div>
+        )}
+
         {/* ===== BACKUPS TAB ===== */}
         {activeTab === 'backups' && (
           <div role="tabpanel" id="tabpanel-backups" aria-labelledby="tab-backups" className="max-w-3xl space-y-6">
-            <div className="flex items-center justify-between">
+            {/* Wraps on a phone as Users' row does. */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-xl font-semibold text-brand-ink">Instance Backups</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   onClick={handleCreateBackup}
                   disabled={creatingBackup}
@@ -2494,8 +2572,10 @@ export default function AdminPage() {
                     <p className="text-xs text-warm-gray">
                       The database and files have been restored. The database as it was before is saved as{' '}
                       <span className="font-mono">{restoreResult.safetyBackup}</span> in the backup list, in case this was
-                      the wrong file. Your current session is no longer valid.
+                      the wrong file.
                     </p>
+                    <p className="text-xs text-warm-gray">Your session has ended. Sign in again.</p>
+                    <p className="text-xs text-warm-gray">{restoreResult.apiKeys}</p>
                     {/* A full page load: this session went with the old database. */}
                     <a
                       href="/auth/login"
@@ -3013,45 +3093,115 @@ export default function AdminPage() {
 // Status card
 // ============================================
 
-type PartState = 'working' | 'down' | 'not known';
+type PartState = 'working' | 'polling only' | 'down' | 'not known' | 'checking';
+
+const PART_TEXT: Record<PartState, string> = {
+  working: 'Working',
+  'polling only': 'Polling only',
+  down: 'Down',
+  'not known': 'Not known',
+  checking: 'Checking…',
+};
+
+const PART_COLOUR: Record<PartState, string> = {
+  working: 'text-success-ink',
+  'polling only': 'text-warning-ink',
+  down: 'text-danger-ink',
+  'not known': 'text-warm-gray',
+  checking: 'text-warm-gray',
+};
+
+/** The deployment guide, where the card's hints send a self-hoster. */
+const DEPLOYMENT_GUIDE = 'https://github.com/CheekyChinchilla/CozyVTT/blob/main/docs/DEPLOYMENT.md';
 
 /**
- * The dashboard's status card, from GET /api/admin/health. When that could
- * not be asked, the API is down if the request never reached the server, and
- * the database and live connections are not known.
+ * The dashboard's status card. API and DB are as GET /api/admin/health says;
+ * when that could not be asked, the API is down if the request never reached
+ * the server, and the database is not known. WS is this browser's own check
+ * of live connections, made after each of those answers: the server can only
+ * say that its live-connection service runs, which stays true behind a proxy
+ * that refuses WebSocket connections.
  */
-function HealthCard({ health, failed }: { health: AdminHealth | null; failed: { reachedServer: boolean } | null }) {
+function HealthCard({ health, failed, answers }: { health: AdminHealth | null; failed: { reachedServer: boolean } | null; answers: number }) {
+  const live = useLiveConnectionCheck(answers);
   const api: PartState = health || failed?.reachedServer ? 'working' : failed ? 'down' : 'not known';
-  const part = (state: 'ok' | 'error' | undefined): PartState => (state === 'ok' ? 'working' : state === 'error' ? 'down' : 'not known');
+  const database = health?.services.database;
   const parts: [string, PartState][] = [
     ['API', api],
-    ['DB', part(health?.services.database)],
-    ['WS', part(health?.services.websocket)],
+    ['DB', database === 'ok' ? 'working' : database === 'error' ? 'down' : 'not known'],
+    ['WS', live],
   ];
-  const status = health ? (health.status === 'healthy' ? 'Healthy' : 'Degraded') : failed ? 'Unknown' : 'Checking…';
+  const status = !health
+    ? failed ? 'Unknown' : 'Checking…'
+    : health.status === 'degraded' || live === 'down' || live === 'polling only'
+      ? 'Degraded'
+      : live === 'checking' ? 'Checking…' : 'Healthy';
   const tone = status === 'Healthy' ? 'text-success-ink' : status === 'Degraded' ? 'text-danger-ink' : 'text-warm-gray';
-  const colour: Record<PartState, string> = { working: 'text-success-ink', down: 'text-danger-ink', 'not known': 'text-warm-gray' };
+  // The last answer of the WS check, kept while the next one runs, so a
+  // screen reader hears it once and not again when a check ends the same.
+  const [heard, setHeard] = useState<PartState | null>(null);
+  if (live !== 'checking' && live !== heard) setHeard(live);
 
   return (
     <div className="glass-panel p-5 flex flex-col items-center text-center">
+      <p role="status" className="sr-only">{heard ? `WS: ${PART_TEXT[heard]}` : ''}</p>
       <Shield className={`w-7 h-7 mb-2 ${tone}`} aria-hidden="true" />
       <p className={`text-sm font-bold ${tone}`}>{status}</p>
       <p className="text-xs text-warm-gray mt-1">Status</p>
-      <div className="mt-2 space-y-1 text-left w-full">
+      <dl className="mt-2 space-y-1 text-left w-full">
         {parts.map(([label, state]) => (
-          <div key={label} className="flex items-center justify-between text-xs">
-            <span className="text-stone-gray">{label}</span>
-            <span className={colour[state]} aria-label={`${label}: ${state}`} title={state}>
-              {state === 'not known' ? '?' : '\u25CF'}
-            </span>
+          <div key={label} className="flex items-center justify-between gap-2 text-xs">
+            <dt className="text-stone-gray">{label}</dt>
+            <dd className={`font-medium text-right ${PART_COLOUR[state]}`}>{PART_TEXT[state]}</dd>
           </div>
         ))}
-      </div>
+      </dl>
       {health && (
         <p className="text-[10px] text-warm-gray mt-1">
           {health.connections} live {health.connections === 1 ? 'connection' : 'connections'}
         </p>
       )}
+      {live === 'polling only' && (
+        <p className="text-[11px] text-warm-gray mt-2 text-left w-full">
+          Tables work, but slower.{' '}
+          <GuideLink section="minimum-proxy-requirements">Check your proxy&apos;s WebSocket settings</GuideLink>
+        </p>
+      )}
+      {live === 'down' && (
+        <p className="text-[11px] text-warm-gray mt-2 text-left w-full">
+          Tables cannot connect.{' '}
+          <GuideLink section="live-features-dont-work-dice-token-movement-chat">Troubleshoot live connections</GuideLink>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A link to a section of the deployment guide, opened in a new tab. */
+function GuideLink({ section, children }: { section: string; children: React.ReactNode }) {
+  return (
+    <a href={`${DEPLOYMENT_GUIDE}#${section}`} target="_blank" rel="noopener noreferrer" className="underline hover:text-brand-ink">
+      {children}
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+/** A setting on the Settings tab: its name and description, and its switch. */
+function SettingSwitch({ id, label, description, checked, onChange }: {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <p id={id} className="text-sm font-medium text-stone-gray">{label}</p>
+        <p className="text-xs text-warm-gray mt-0.5">{description}</p>
+      </div>
+      <Switch checked={checked} onChange={onChange} labelledBy={id} />
     </div>
   );
 }

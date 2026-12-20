@@ -4,17 +4,30 @@
  * The routes store the schema's parsed sheet. A key the editor writes and the
  * schema does not declare is dropped without an error, and a value the editor
  * can produce but the schema refuses makes every save fail. Both have shipped:
- * Pathfinder 2e feat descriptions were dropped, a cleared Background box made
+ * Fantasy d20 feat descriptions were dropped, a cleared Background box made
  * a sheet impossible to save.
  *
  * Each sheet below holds every field its editor lets a player fill in, each
  * kind of entry the editor adds, in the shape the editor builds it, and the
  * empty values a cleared box writes. When an editor gains a field, add it here.
+ *
+ * The editor of an installed game system's sheet is held to what it saved
+ * itself: its test fills in every kind of field of the example package,
+ * adds rows and entries, clears boxes, and commits what it saved
+ * (storedSheets/saved/ in frontend/src/components/character-sheets/__tests__);
+ * the sheets it saved for a stored sheet are there too.
  */
 
+import fs from 'fs';
+import path from 'path';
 import { validateCharacterData } from '../index';
-import { GameSystem } from '../../../game-systems';
+import { GameSystem, type SupportedGameSystem } from '../../../game-systems';
 import { getBlankTemplate } from '../../../utils/character-templates';
+import { holdPackages } from '../../../game-systems/registry';
+import { packageEntry } from '../../../game-systems/packageEntry';
+import { readSystemPackage } from '../../systemPackage';
+import { at, bytesOf, exampleCopy, put } from '../../systemPackage/__fixtures__/refused/cases';
+import type { JsonValue } from '../../systemPackage/canonical';
 
 type Sheet = Record<string, unknown>;
 
@@ -32,7 +45,7 @@ function droppedKeys(input: unknown, output: unknown, path = ''): string[] {
   return [];
 }
 
-function expectKeptWhole(system: GameSystem, sheet: Sheet): void {
+function expectKeptWhole(system: string, sheet: Sheet): void {
   const result = validateCharacterData(system, sheet);
   if (!result.success) {
     throw new Error(`refused: ${JSON.stringify(result.errors.issues.map((i) => [i.path.join('.'), i.message]))}`);
@@ -40,23 +53,23 @@ function expectKeptWhole(system: GameSystem, sheet: Sheet): void {
   expect(droppedKeys(sheet, result.data)).toEqual([]);
 }
 
-const blank = (system: GameSystem): Sheet => getBlankTemplate(system).data as Sheet;
+const blank = (system: SupportedGameSystem): Sheet => getBlankTemplate(system).data as Sheet;
 const slots = (ranks: number) =>
   Object.fromEntries(Array.from({ length: ranks }, (_, i) => [String(i + 1), { total: 1, expended: 1 }]));
 
-describe('what the D&D 5e editor writes', () => {
+describe('what the 5E editor writes', () => {
   it('preserves character size and inventory item identifiers', () => {
-    expectKeptWhole(GameSystem.DND_5E, {
-      ...blank(GameSystem.DND_5E),
+    expectKeptWhole(GameSystem.FIFTH_EDITION, {
+      ...blank(GameSystem.FIFTH_EDITION),
       size: 'Small',
       inventory: [{ id: 'item-1', name: 'Rope' }],
     });
   });
   it('is kept whole', () => {
-    const sheet = blank(GameSystem.DND_5E);
+    const sheet = blank(GameSystem.FIFTH_EDITION);
     const skills = sheet.skills as Record<string, Sheet>;
     const saves = sheet.savingThrows as Record<string, Sheet>;
-    expectKeptWhole(GameSystem.DND_5E, {
+    expectKeptWhole(GameSystem.FIFTH_EDITION, {
       ...sheet,
       // An other bonus beside the derived one: Jack of All Trades, Aura of
       // Protection, a Ring of Protection.
@@ -74,6 +87,7 @@ describe('what the D&D 5e editor writes', () => {
       speed: 30,
       initiative: 0,
       initiativeBonus: 0,
+      initiativeAdvantage: true,
       hp: { maximum: 10, current: 10, temporary: 0 },
       hitDice: [{ class: 'Fighter', die: 'd6', maximum: 1, remaining: 1 }],
       deathSaves: { successes: 0, failures: 0 },
@@ -108,11 +122,11 @@ describe('what the D&D 5e editor writes', () => {
   });
 });
 
-describe('what the Pathfinder 2e editor writes', () => {
+describe('what the Fantasy d20 editor writes', () => {
   it('is kept whole', () => {
     const newSpell = { name: 'New Spell', rank: 1, prepared: false, ritual: false, heightened: false };
-    expectKeptWhole(GameSystem.PATHFINDER_2E, {
-      ...blank(GameSystem.PATHFINDER_2E),
+    expectKeptWhole(GameSystem.FANTASY_D20, {
+      ...blank(GameSystem.FANTASY_D20),
       themeColor: 'Golden',
       background: '',
       alignment: '',
@@ -120,6 +134,8 @@ describe('what the Pathfinder 2e editor writes', () => {
       experiencePoints: 0,
       heroPoints: 1,
       loreSkills: [{ name: 'New Lore', attribute: 'intelligence', proficiencyRank: 'trained', itemBonus: 0, bonus: 0 }],
+      // A blank sheet has none; the editor writes this once a key attribute is chosen.
+      classDC: { keyAttribute: 'strength', proficiencyRank: 'untrained', total: 10 },
       deathAndDying: { dying: 0, wounded: 0, doomed: 0 },
       conditions: ['frightened'],
       proficiencies: {
@@ -166,72 +182,130 @@ describe('what the Pathfinder 2e editor writes', () => {
   });
 });
 
-describe('what the Call of Cthulhu 7e editor writes', () => {
+// Every field of the Horror d100 sheet, as the editor writes each: the rows
+// its add buttons add, and the boxes it fills or clears.
+describe('what the Horror d100 editor writes', () => {
   it('is kept whole', () => {
-    const sheet = blank(GameSystem.CALL_OF_CTHULHU_7E);
-    const skill = { baseValue: 1, currentValue: 10, improvementChecked: true };
-    expectKeptWhole(GameSystem.CALL_OF_CTHULHU_7E, {
+    const sheet = blank(GameSystem.HORROR_D100);
+    const rating = { value: 10, experienceCheck: true, notes: 'Learned at sea' };
+    expectKeptWhole(GameSystem.HORROR_D100, {
       ...sheet,
       themeColor: '#14532d',
+      playerName: 'Robin',
       age: '30',
       sex: '',
       residence: '',
       birthplace: '',
-      conditions: { majorWound: true, dying: false, unconscious: false, temporaryInsanity: false, indefiniteInsanity: false },
+      conditions: { majorWound: true, dying: false, unconscious: false, temporaryInsanity: false },
       skills: {
         ...(sheet.skills as Sheet),
-        languageOther: [{ language: 'Latin', ...skill }],
-        science: [{ specialization: 'Chemistry', ...skill }],
-        customSkills: [{ name: 'Cryptography', ...skill }],
-        // A Fighting or Firearms specialisation carries its name.
-        fighting: { brawl: { baseValue: 25, currentValue: 40, improvementChecked: false }, custom: [{ specialization: 'Sword', ...skill }] },
-        firearms: {
-          handgun: { baseValue: 20, currentValue: 20, improvementChecked: false },
-          rifle: { baseValue: 25, currentValue: 25, improvementChecked: false },
-          shotgun: { baseValue: 25, currentValue: 25, improvementChecked: false },
-          custom: [{ specialization: 'Bow', ...skill }],
-        },
-        artCraft: { baseValue: 5, currentValue: 25, improvementChecked: false, specialization: 'Photography' },
+        languageOther: [{ specialty: 'Latin', ...rating }],
+        science: [{ specialty: 'Chemistry', ...rating }],
+        meleeWeapon: [{ specialty: 'Sword', ...rating }],
+        // A specialty as its add button adds it: at its base, with no notes.
+        firearm: [{ specialty: 'Shotgun', value: 30, experienceCheck: false }],
+        missileWeapon: [{ specialty: '', value: 0, experienceCheck: false }],
+        own: [{ name: 'New skill', value: 0, experienceCheck: false }, { name: 'Cryptography', ...rating }],
       },
-      contacts: [{ name: 'Professor Armitage', role: 'Librarian', notes: 'Miskatonic University' }],
-      combat: {
-        weapons: [{
-          name: 'New Weapon', skill: '', skillValue: 25, damage: '1d3', range: 'Touch',
-          attacks: 1, ammo: null, malfunction: null, notes: '',
-        }],
-      },
+      // A weapon and a piece of armor as their add buttons add them.
+      weapons: [{
+        name: 'New Weapon', skill: 'Brawl', skillValue: 25, damage: '1D3+dm', range: 'Short',
+        attacks: 1, ammo: null, malfunction: null, notes: '',
+      }],
+      armor: [{ name: 'New Armor', armorValue: 0, notes: '' }, { name: 'Leather jacket', armorValue: 1, notes: 'Heavy' }],
+      hitPoints: { maximum: 10, current: -3 },
+      move: 12,
+      distinctiveFeatures: ['A crooked smile'],
+      spells: ['Ward of Ash'],
+      contacts: [{ name: 'Dr Edith Vane', role: 'Librarian', notes: 'Halloway College' }],
       possessions: [{ name: 'Knife', notes: 'sharp - old' }],
-      wealth: { spendingLevel: '', cash: 0, assets: '', notes: 'A trust fund' },
-      backstory: {
-        description: '', personalDescription: '', ideology: '', significantPeople: '', meaningfulLocations: '',
-        treasuredPossessions: '', traits: '', injuriesAndScars: '', phobiasAndManias: '',
-        arcaneTomesAndSpells: '', encountersWithStrangeEntities: '',
-      },
+      wealth: { level: '', cash: 0, assets: '', notes: 'A trust fund' },
+      // A note as its add button adds it, and one whose title was cleared.
+      story: [{ title: 'New note', text: '' }, { title: '', text: 'Grew up by the sea.' }],
       appearance: { age: '', height: '', weight: '', eyes: '', hair: '', skin: '' },
-      spellsAndMythos: { cthulhuMythos: 0, spells: ['Elder Sign'] },
       notes: '',
     });
   });
 });
 
-// The Call of Cthulhu editor's name boxes can be cleared to retype, and a
-// save then must not be refused for the empty name: the sheet shows "Other"
-// for a skill.
-describe('a Call of Cthulhu name box left empty', () => {
+// The Horror d100 editor's name boxes can be cleared to retype, and a
+// save then must not be refused for the empty name: the sheet lists a
+// specialty with no name under its skill's own.
+describe('a Horror d100 name box left empty', () => {
   it('is kept', () => {
-    const sheet = blank(GameSystem.CALL_OF_CTHULHU_7E);
-    const skill = { baseValue: 1, currentValue: 10, improvementChecked: false };
+    const sheet = blank(GameSystem.HORROR_D100);
+    const rating = { value: 10, experienceCheck: false };
     const skills = sheet.skills as Sheet;
-    expectKeptWhole(GameSystem.CALL_OF_CTHULHU_7E, {
+    expectKeptWhole(GameSystem.HORROR_D100, {
       ...sheet,
       skills: {
         ...skills,
         languageOwn: { ...(skills.languageOwn as Sheet), language: '' },
-        languageOther: [{ language: '', ...skill }],
-        science: [{ specialization: '', ...skill }],
+        languageOther: [{ specialty: '', ...rating }],
+        science: [{ specialty: '', ...rating }],
+        own: [{ name: '', ...rating }],
       },
       // A contact as the editor adds one, and one whose name was cleared.
       contacts: [{ name: 'New contact', role: '', notes: '' }, { name: '', role: '', notes: '' }],
     });
+  });
+});
+
+const savedSheets = path.resolve(__dirname, '../../../../../frontend/src/components/character-sheets/__tests__/storedSheets/saved');
+const sheetIn = (file: string): Sheet => JSON.parse(fs.readFileSync(path.join(savedSheets, file), 'utf8')) as Sheet;
+
+/** Holds `pkg` as an installed package, read as a package file is. */
+function holdAsInstalled(pkg: JsonValue): void {
+  const read = readSystemPackage(bytesOf(pkg));
+  if (!read.ok) throw new Error(`refused: ${JSON.stringify(read.issues)}`);
+  const made = packageEntry(read.definition);
+  if (!made.ok) throw new Error(`refused: ${JSON.stringify(made.issues)}`);
+  holdPackages([{ entry: made.entry, enabled: true, rowChecksum: null }]);
+}
+
+// The example package held as an installed one, so the save is checked as
+// the route checks it: by the schema the registry built from the package.
+describe('what the editor of an installed game system\'s sheet writes', () => {
+  beforeAll(() => holdAsInstalled(exampleCopy()));
+  afterAll(() => holdPackages([]));
+
+  it.each([
+    'brine-and-bellows-edited.json',
+    'brine-and-bellows-unchanged.json',
+    'brine-and-bellows-renamed.json',
+    'brine-and-bellows-player-unchanged.json',
+  ])('is kept whole: %s', (file) => {
+    expectKeptWhole('brine-and-bellows', sheetIn(file));
+  });
+
+  it('fills in every part of the package that a sheet stores', () => {
+    const sheet = sheetIn('brine-and-bellows-edited.json');
+    expect(Object.keys(sheet).sort()).toEqual([
+      'calling', 'cargo', 'debts', 'gm_notes', 'grit', 'knack', 'luck', 'motto', 'name', 'nerve', 'playerName',
+      'stamina', 'story', 'strain', 'tools', 'trades', 'veteran',
+    ]);
+  });
+});
+
+// The example with the parts it lacks: a resource that stores its maximum
+// and temporary points, the package giving no maximum, and a list without
+// ticks. The editor's test changes its copy of the package the same way.
+describe('what the editor writes for a resource storing its maximum and a list without ticks', () => {
+  beforeAll(() => {
+    const pkg = exampleCopy();
+    const sections = at(pkg, 'sheet.sections');
+    if (!Array.isArray(sections)) throw new Error('The example has no sections');
+    sections.push({ id: 'reserve', type: 'resource', title: 'Reserve', temporary: true });
+    expect(at(pkg, 'sheet.sections.6.id')).toBe('cargo');
+    put(pkg, 'sheet.sections.6.checkable', false);
+    holdAsInstalled(pkg);
+  });
+  afterAll(() => holdPackages([]));
+
+  it('is kept whole', () => {
+    const sheet = sheetIn('brine-and-bellows-reserve-edited.json');
+    expectKeptWhole('brine-and-bellows', sheet);
+    expect(Object.keys(sheet.reserve as Sheet).sort()).toEqual(['current', 'maximum', 'temporary']);
+    for (const entry of sheet.cargo as Sheet[]) expect(Object.keys(entry).sort()).toEqual(['id', 'text']);
   });
 });

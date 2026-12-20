@@ -1,7 +1,10 @@
 /**
  * Campaign Export Service
- * Builds a .crazyvtt ZIP archive containing all campaign data:
- * maps, tokens, creatures (custom only), token templates, and asset files.
+ * Builds a .cozyvtt ZIP archive containing all campaign data:
+ * maps, tokens, creatures (custom only), token templates, and asset files,
+ * and for a campaign on a game system package, the package's definition as
+ * the server stores it (system-package.json), so another server's
+ * administrator can install it from the archive.
  *
  * The archive is written to the response as it is made, never held whole:
  * a campaign's pictures can be hundreds of megabytes, in a backend that has
@@ -12,6 +15,8 @@
  * Security: strips all user IDs, server-specific paths, and internal references.
  */
 
+import { readStoredPackage } from '../validators/systemPackage/read';
+import { archivedPackageText } from '../validators/systemPackage/defaults';
 import type { Writable } from 'stream';
 import path from 'path';
 import fs from 'fs';
@@ -24,8 +29,10 @@ import { readTokens, readJsonObject } from '../utils/prisma-json';
 import { extractAssetId } from '../utils/asset-urls';
 import { vibePeriodAudioAssetId } from '../utils/vibeAudio';
 import { canReadAsset } from './permissions';
-import { IMPORT_LIMITS } from '../validators/campaignImport';
-import { DRAWING_ORDER, campaignDmId, drawingForArchive } from './mapDrawings';
+import { ARCHIVE_PACKAGE_FILE, IMPORT_LIMITS } from '../validators/campaignImport';
+import { isBuiltInSystemId } from '../utils/rules/systemRules';
+import { MAX_EXTENSION_LENGTH, MAX_ORIGINAL_NAME_LENGTH, shortenFileName } from '../validators/assets';
+import { DRAWING_ORDER, campaignGmId, drawingForArchive } from './mapDrawings';
 
 // ── Exported types ──────────────────────────────────────────────────────────
 
@@ -54,6 +61,7 @@ function dataFileLabel(name: string): string {
   if (name.startsWith('creatures/')) return 'creatures';
   if (name.startsWith('token-templates/')) return 'token templates';
   if (name.startsWith('assets/')) return 'picture and sound list';
+  if (name === ARCHIVE_PACKAGE_FILE) return 'game system package';
   return 'settings';
 }
 
@@ -148,9 +156,9 @@ export async function prepareCampaignExport(
   });
 
   if (!campaign) throw new Error('Campaign not found');
-  // The campaign's DM, by whom each drawing's share of its map's markup
+  // The campaign's GM, by whom each drawing's share of its map's markup
   // layer is written (drawingShare).
-  const dmId = await campaignDmId(prisma, campaignId);
+  const gmId = await campaignGmId(prisma, campaignId);
 
   // 2. Collect all asset IDs we need to include
   const assetIds = new Set<string>();
@@ -216,13 +224,13 @@ export async function prepareCampaignExport(
       drawnBackground: map.drawnBackground,
       tokens,
       // Empty: releases up to 1.5.4 store an archive's annotations and send
-      // them to every member of the campaign, so a drawing for the DM alone
+      // them to every member of the campaign, so a drawing for the GM alone
       // must not be here. They drop a key they do not know, such as
       // `drawings`. Map.annotations, which nothing reads, is not written.
       annotations: [],
       // The map's drawings, in drawing order and without their authors, each
       // with the share of the markup layer it counts to.
-      drawings: (await prisma.mapDrawing.findMany({ where: { mapId: map.id }, orderBy: [...DRAWING_ORDER] })).map((row) => drawingForArchive(row, dmId)),
+      drawings: (await prisma.mapDrawing.findMany({ where: { mapId: map.id }, orderBy: [...DRAWING_ORDER] })).map((row) => drawingForArchive(row, gmId)),
       wallSegments: map.wallSegments || [],
       fogData: map.fogData || null,
       lightingEnabled: map.lightingEnabled,
@@ -274,7 +282,10 @@ export async function prepareCampaignExport(
   const assetManifest: Record<string, Omit<ArchivedAsset, 'filePath' | 'details'> & Partial<AssetDetails>> = {};
   for (const [id, info] of assetMap.entries()) {
     assetManifest[id] = {
-      originalName: info.originalName,
+      // Cut to what an upload keeps: versions before 1.5.2 stored an upload's
+      // name at any length, and an import cannot read an entry whose name is
+      // over 500 characters.
+      originalName: shortenFileName(info.originalName, MAX_ORIGINAL_NAME_LENGTH),
       mimeType: info.mimeType,
       type: info.type,
       fileSize: info.fileSize,
@@ -292,7 +303,7 @@ export async function prepareCampaignExport(
   const manifest = {
     formatVersion: 1,
     exportedAt: new Date().toISOString(),
-    exportedFrom: `CrazyVTT v${process.env.npm_package_version || '1.6.0'}`,
+    exportedFrom: `CrazyVTT v${process.env.npm_package_version || '1.8.2'}`,
     campaignName: campaign.name,
     gameSystem: campaign.gameSystem || 'NONE',
     mapCount: mapDataArray.length,
@@ -332,6 +343,8 @@ export async function prepareCampaignExport(
   if (tokenTemplatesData.length > 0) {
     dataFiles.push({ name: 'token-templates/templates.json', content: JSON.stringify(tokenTemplatesData, null, 2) });
   }
+  const systemPackage = await storedPackageText(campaign.gameSystem);
+  if (systemPackage !== null) dataFiles.push({ name: ARCHIVE_PACKAGE_FILE, content: systemPackage });
   const assetManifestFile = { name: 'assets/asset-manifest.json', content: JSON.stringify(assetManifest, null, 2) };
 
   // 11. Refuse an archive an import would refuse or cut, before sending any
@@ -388,7 +401,7 @@ export async function prepareCampaignExport(
         // space the size check above counted. One deleted since it was
         // listed is left out, and an import says its file is missing.
         ...[...assetMap.entries()].map(([id, info]) => ({
-          name: `assets/${id}${path.extname(info.originalName) || mimeToExt(info.mimeType)}`,
+          name: assetEntryName(id, info.originalName, info.mimeType),
           file: info.filePath,
           store: true,
           skipIfGone: true,
@@ -410,6 +423,22 @@ export async function prepareCampaignExport(
   };
 }
 
+/**
+ * The definition of the game system package `gameSystem` names, as its row
+ * stores it, written as an archive carries a package (archivedPackageText):
+ * read back by an import to the same package, and no larger than the file
+ * the package reader took. A row the reader cannot read is written as it is
+ * stored. Null for a system CrazyVTT ships, for none, and for a row that
+ * keeps no definition.
+ */
+async function storedPackageText(gameSystem: string | null): Promise<string | null> {
+  if (gameSystem === null || isBuiltInSystemId(gameSystem)) return null;
+  const row = await prisma.installedGameSystem.findUnique({ where: { id: gameSystem }, select: { builtIn: true, definition: true } });
+  if (row === null || row.builtIn || row.definition === null) return null;
+  const read = readStoredPackage(row.definition);
+  return read.ok ? archivedPackageText(read.definition) : JSON.stringify(row.definition);
+}
+
 /** The audio assets a campaign's atmosphere names: its periods' tracks, then its ambient track. */
 function atmosphereTrackIds(vibeSettings: Parameters<typeof readJsonObject>[0]): string[] {
   const settings = readJsonObject(vibeSettings);
@@ -425,6 +454,18 @@ function atmosphereTrackIds(vibeSettings: Parameters<typeof readJsonObject>[0]):
   const ambientId = ambient && typeof ambient === 'object' ? vibePeriodAudioAssetId((ambient as Record<string, unknown>).assetId) : null;
   if (ambientId) ids.push(ambientId);
   return ids;
+}
+
+/**
+ * The name an asset's file has in the archive: its id, by which an import
+ * finds it, and the extension of its original name, or of its format when
+ * that name has none or one too long to be one. Older versions stored an
+ * upload's own name at any length, so its last dot could start an entry name
+ * longer than an import takes (MAX_ARCHIVE_NAME_BYTES).
+ */
+export function assetEntryName(id: string, originalName: string, mimeType: string): string {
+  const ext = path.extname(originalName);
+  return `assets/${id}${ext.length > 0 && ext.length <= MAX_EXTENSION_LENGTH ? ext : mimeToExt(mimeType)}`;
 }
 
 /** Map MIME type to file extension. */

@@ -9,21 +9,22 @@ This guide covers deploying CrazyVTT to a **production server** using Docker Com
 ## Table of Contents
 
 1. [Requirements](#requirements)
-2. [Docker Compose Deployment](#docker-compose-deployment)
-3. [Port Configuration](#port-configuration)
-4. [Using an External Reverse Proxy](#using-an-external-reverse-proxy)
-5. [SSL/TLS with Let's Encrypt](#ssltls-with-lets-encrypt)
-6. [Manual Deployment](#manual-deployment)
-7. [Environment Configuration](#environment-configuration)
-8. [File Storage](#file-storage)
-9. [Per-User Permissions](#per-user-permissions)
-10. [Database Backups](#database-backups)
-11. [Monitoring and Logs](#monitoring-and-logs)
-12. [Troubleshooting](#troubleshooting)
-13. [Updating CrazyVTT](#updating-crazyvtt)
-14. [Hardening Checklist](#hardening-checklist)
-15. [Cloudflare Tunnel (Recommended for Public Instances)](#cloudflare-tunnel-recommended-for-public-instances)
-16. [The API Documentation](#the-api-documentation)
+2. [Quick Install with the Published Images](#quick-install-with-the-published-images)
+3. [Docker Compose Deployment](#docker-compose-deployment)
+4. [Port Configuration](#port-configuration)
+5. [Using an External Reverse Proxy](#using-an-external-reverse-proxy)
+6. [SSL/TLS with Let's Encrypt](#ssltls-with-lets-encrypt)
+7. [Manual Deployment](#manual-deployment)
+8. [Environment Configuration](#environment-configuration)
+9. [File Storage](#file-storage)
+10. [Per-User Permissions](#per-user-permissions)
+11. [Database Backups](#database-backups)
+12. [Monitoring and Logs](#monitoring-and-logs)
+13. [Troubleshooting](#troubleshooting)
+14. [Updating CrazyVTT](#updating-crazyvtt)
+15. [Hardening Checklist](#hardening-checklist)
+16. [Cloudflare Tunnel (Recommended for Public Instances)](#cloudflare-tunnel-recommended-for-public-instances)
+17. [The API Documentation](#the-api-documentation)
 
 ---
 
@@ -33,20 +34,24 @@ This guide covers deploying CrazyVTT to a **production server** using Docker Com
 - Docker 24+ and Docker Compose v2
 - A domain name pointing to your server's IP (optional for LAN-only use)
 - At least 1 GB RAM; 2 GB recommended for comfortable operation
+- PostgreSQL 13 or newer, only if you use a database server of your own instead of the one the Docker setup runs (which is 15). On an older one the backend does not start, and its log says `CrazyVTT needs PostgreSQL 13 or newer`; without Docker, see [Install PostgreSQL 15](#2-install-postgresql-15)
 
-Once it is built, CrazyVTT needs no internet access to run, and visitors' browsers contact no site but yours: the pages, pictures and fonts all come from your own server. Building the images downloads software, and the Creature Library's **Import D&D 5e SRD** button fetches the creatures from Open5e (api.open5e.com) when an administrator presses it; email is sent only through the SMTP server you configure.
+Once it is built, CrazyVTT needs no internet access to run, and visitors' browsers contact no site but yours: the pages, pictures and fonts all come from your own server. Building the images, or pulling the published ones, downloads software, and the Creature Library's **Import 5E SRD** button fetches the creatures from Open5e (api.open5e.com) when an administrator presses it; email is sent only through the SMTP server you configure.
 
 ---
 
-## Docker Compose Deployment
+## Quick Install with the Published Images
 
-This is the recommended path. `docker-compose.yml` is the production stack: PostgreSQL, the compiled backend, the React frontend served by Nginx, and an Nginx reverse proxy that handles all public traffic.
+CrazyVTT builds its backend, frontend and proxy from the checkout. Published CozyVTT images contain upstream code and omit the fork's features. Follow the source installation steps below.
+
+## Docker Compose Deployment
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/CheekyChinchilla/CrazyVTT.git
+git clone https://github.com/Leo-Expose/CrazyVTT.git
 cd CrazyVTT
+mkdir -p nginx/certs nginx/conf.d
 ```
 
 ### 2. Configure environment
@@ -108,6 +113,15 @@ Every container runs with Docker's `no-new-privileges` option, so no program in 
 
 Database migrations run automatically when the backend starts.
 
+**Optional: skip the build.** Each release's images are also published, ready built, for 64-bit Intel and AMD servers (from 1.8.1) and for 64-bit ARM ones (from 1.8.2). To use them, run these two commands in place of the one above:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+You should see `Pulled` for four images, then the same four containers start. Everything else in this guide is the same either way. [Running the published images](#running-the-published-images) explains what they are, how to update with them, and how to switch an existing install over or back.
+
 ### 4. Complete the setup wizard
 
 Until the wizard has run, whoever submits it becomes the instance's administrator. So the wizard asks for a **setup token** that only you can read: the backend prints one in its log when it starts and setup is not yet complete.
@@ -162,7 +176,7 @@ docker compose down          # Stop and remove containers (data volume preserved
 docker compose down -v       # ⚠️ Also removes volumes — deletes all database data
 ```
 
-Stopping the backend takes about a second. It finishes the requests it is answering, disconnects everyone at the table (their browsers reconnect by themselves once it is back), closes its database connections, and exits. Anything still running after 8 seconds, such as a large download, is cut off and the backend exits anyway. A backend run without Docker stops the same way on Ctrl+C or when a service manager such as systemd or pm2 stops it. The bundled nginx stops at once, players connected or not.
+Stopping the backend takes about a second. A backend still starting stops once the step it is on is done: within two seconds while it waits for the database, or when the migrations it is running have finished. A running one finishes the requests it is answering, disconnects everyone at the table (their browsers reconnect by themselves once it is back), closes its database connections, and exits. Anything still running after 8 seconds, such as a large download, is cut off and the backend exits anyway. A backend run without Docker stops the same way on Ctrl+C or when a service manager such as systemd or pm2 stops it. The bundled nginx stops at once, players connected or not.
 
 **While the Admin Panel is making or restoring a backup, stopping waits for it.** The backend takes no new requests, lets the backup or restore finish for up to 10 minutes, and then stops as above. `docker compose stop`, `restart` and an upgrade's `up -d --build` show the backend as stopping until then, and `docker compose logs backend` says `A backup is being written; waiting up to 10 minutes for it to finish before stopping` (`A backup is being restored` for a restore). `docker-compose.yml` lets the backend take ten and a half minutes to stop before Docker forces it. A backup still unfinished after 10 minutes is lost, and the log says so; make it again once the backend is back. A restore still unfinished then may be left half done, and the log says so; restoring the backup again puts everything as it was in the backup.
 
@@ -192,7 +206,16 @@ A value can also start with an address, which publishes the port on that address
 
 ## Using an External Reverse Proxy
 
-If you already run a reverse proxy (Traefik, Caddy, another Nginx, or a Cloudflare Tunnel), you don't need the bundled `nginx` service.
+If you already run a reverse proxy (Traefik, Caddy, another Nginx, or a Cloudflare Tunnel), you don't need the bundled `nginx` service. Switched off, it costs nothing: its image is neither downloaded nor built.
+
+There are two ways to make the changes below, and they end in the same stack:
+
+| Way | For | What an update does |
+|---|---|---|
+| Edit `docker-compose.yml`, as Options A and B are written | A folder from `git clone` | `git pull` stops until you set your edits aside: [Updating after you've edited `docker-compose.yml`](#updating-after-youve-edited-docker-composeyml) |
+| Put the same changes in `docker-compose.override.yml` | Any install, and the only way for an install with [no copy of the repository](#quick-install-with-the-published-images) | Nothing: an update never touches that file. [Optional: avoid the conflicts entirely](#optional-avoid-the-conflicts-entirely-advanced) has the file to paste |
+
+On an install with no copy of the repository, do not edit `docker-compose.yml`: the next update fetches a new one, which brings the bundled proxy back on ports 80 and 443 and closes the ports you opened, so your site stops answering or the bundled proxy collides with your own.
 
 ### First, the one thing that trips everyone up
 
@@ -396,7 +419,6 @@ You want the phone's public address there. **If it starts with `172.`, `10.` or 
 
 - **A tunnel or proxy stands in front of nginx and is not listed** in `NGINX_TRUSTED_PROXIES`, or the range you listed does not hold the address shown. Add its line from the table above, or the range [your server uses](#the-range-for-a-proxy-on-the-same-server).
 - **Docker hands visitors to nginx from its own address** and there is no proxy in front: Docker Desktop and rootless Docker do this for every visitor, and a server reached over IPv6 does it for those visitors. Listing Docker's range would let them choose their address, so put a [Cloudflare Tunnel](#cloudflare-tunnel-recommended-for-public-instances) or your own proxy in front instead, set up as above.
-- **nginx never read the setting**, because `nginx/trusted-proxies.envsh` lost its permission to run (a ZIP download, or a copy through some Windows or NAS file systems, can do this): `docker compose logs nginx | grep "not executable"` then prints a line ending in `Ignoring /docker-entrypoint.d/19-crazyvtt-trusted-proxies.envsh, not executable`, and `chmod +x nginx/trusted-proxies.envsh` followed by `docker compose restart nginx` fixes it.
 
 If the address is one of Cloudflare's own (the ranges on [cloudflare.com/ips](https://www.cloudflare.com/ips/)), Cloudflare's proxy is in front of your server's public address: add those ranges as in the table.
 
@@ -444,13 +466,15 @@ Docker can give a network a new range when it makes it again, after `docker comp
 
 Whatever proxy you use, it must:
 - Forward `/api/*` and `/socket.io/*` to the backend, and everything else to the frontend
-- Support WebSocket upgrades (`Upgrade: websocket` / `Connection: upgrade`) on the `/socket.io/` path
+- Support WebSocket upgrades (`Upgrade: websocket` / `Connection: upgrade`) on the `/socket.io/` path. In nginx these are the `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;` and `proxy_set_header Connection "upgrade";` lines, as in [Serve with Nginx](#5-serve-with-nginx). Without them the live table falls back to polling: it still works, more slowly and with more load on the server, and the Admin Panel's **Status** card shows **WS** as **Polling only** (see [Health Check Endpoint](#health-check-endpoint))
 - Pass the `Host` header visitors used through unchanged (in nginx, `proxy_set_header Host $host;`, as every example in this guide does). The app page's security policy names the live table's connection by that host, and some browsers need it named
 - Pass `X-Forwarded-Proto` to the backend, and `X-Forwarded-For` with the visitor's own address last (see [Visitor addresses and sign-in limits](#visitor-addresses-and-sign-in-limits))
 - Allow request bodies of at least **55 MB** (covers the default `MAX_MAP_SIZE_MB=50` plus overhead), and more if you raise any `MAX_*_SIZE_MB` — see [Upload Size Limits](#upload-size-limits)
-- For importing campaigns: allow `/api/campaigns/import` (which also covers `/api/campaigns/import/preview`) a request body of at least **505 MB**, the 500 MB largest archive plus overhead, and give it about **300 seconds** to answer, since a large archive takes minutes to unpack. The bundled nginx allows 512 MB there whatever `NGINX_MAX_BODY_SIZE` says. Without this, importing an archive bigger than your body limit shows "This archive is larger than the server accepts", and a slow import shows an error while the backend carries on and finishes it. Where your proxy can, pass the upload straight through instead of saving it first (`proxy_request_buffering off` in nginx)
-- For the Admin Dashboard's backups: allow `/api/admin/backups/restore` a request body as large as your biggest backup (the bundled nginx allows 4 GB), and give both `/api/admin/backups` and `/api/admin/backups/restore` about **600 seconds** to answer (most proxies wait 60). Making or restoring a backup, uploaded files and all, happens inside that one request. Without this, restoring a backup bigger than your body limit fails with **413**, and making a backup that takes longer than your proxy waits shows **504**; the backend carries on, and the backup appears in the list when it is done. Where your proxy can, have it pass the restore upload straight through instead of saving it first (`proxy_request_buffering off` in nginx), so a stranger cannot fill its disk
+- For importing campaigns: allow `/api/campaigns/import` (which also covers `/api/campaigns/import/preview`, and `/api/campaigns/import/game-system`, where an administrator installs a game system package from a campaign archive) a request body of at least **505 MB**, the 500 MB largest archive plus overhead, and give it about **300 seconds** to answer, since a large archive takes minutes to unpack. The bundled nginx allows 512 MB there whatever `NGINX_MAX_BODY_SIZE` says. Without this, importing an archive bigger than your body limit shows "This archive is larger than the server accepts", and a slow import shows an error while the backend carries on and finishes it. Where your proxy can, pass the upload straight through instead of saving it first (`proxy_request_buffering off` in nginx)
+- For the Admin Panel's backups: allow `/api/admin/backups/restore` a request body as large as your biggest backup (the bundled nginx allows 4 GB), and give both `/api/admin/backups` and `/api/admin/backups/restore` about **600 seconds** to answer (most proxies wait 60). Making or restoring a backup, uploaded files and all, happens inside that one request. Without this, restoring a backup bigger than your body limit fails with **413**, and making a backup that takes longer than your proxy waits shows **504**; the backend carries on, and the backup appears in the list when it is done. Where your proxy can, have it pass the restore upload straight through instead of saving it first (`proxy_request_buffering off` in nginx), so a stranger cannot fill its disk
 - Let a large campaign import or backup restore take its time to arrive on a slow connection. CrazyVTT itself waits up to an hour for an upload, so it is your proxy's limits that count: give these paths a body timeout that drops a client that **stops** sending, not one that ends a slow but steady upload. nginx's `client_body_timeout` works that way (60 seconds between two pieces of the upload, by default), and the bundled nginx relies on it
+
+It must not add an `X-API-Key` header of its own to requests it passes on. CrazyVTT reads that header as a personal API key, and a request carrying one ignores the visitor's sign-in, so every visitor would be signed out. Passing on a header a visitor sent is fine.
 
 Optional: have your proxy compress the backend's answers (gzip for `application/json`), as the bundled nginx does. A map's tokens, walls and fog travel as JSON and shrink to a fraction of their size. The frontend container already compresses the app's own scripts and styles.
 
@@ -468,7 +492,7 @@ error: Your local changes to the following files would be overwritten by merge:
 Please commit your changes or stash them before you merge.
 ```
 
-The same happens if you edited `nginx/nginx.conf`; the message then names that file instead. You no longer need to: HTTPS goes in a file of your own in `nginx/conf.d/` (see [SSL/TLS with Let's Encrypt](#ssltls-with-lets-encrypt)), and a proxy's addresses go in `NGINX_TRUSTED_PROXIES` in `.env` (see [Visitor addresses and sign-in limits](#visitor-addresses-and-sign-in-limits)). If you made either change by editing `nginx/nginx.conf` in an older version, move it with the steps in the 1.5.2 upgrade notes in `CHANGELOG.md`, which put the shipped file back before any `git stash` steps below: 1.5.2 reworked it, so a `git stash pop` of your old edits conflicts with most of it.
+The same happens if you edited `nginx/nginx.conf`, `nginx/locations.conf` or `nginx/trusted-proxies.envsh`; the message then names that file instead, and [Your own proxy settings](#your-own-proxy-settings) says what an edited copy needs. You no longer need to edit them: HTTPS goes in a file of your own in `nginx/conf.d/` (see [SSL/TLS with Let's Encrypt](#ssltls-with-lets-encrypt)), and a proxy's addresses go in `NGINX_TRUSTED_PROXIES` in `.env` (see [Visitor addresses and sign-in limits](#visitor-addresses-and-sign-in-limits)). If you made either change by editing `nginx/nginx.conf` in an older version, move it with the steps in the 1.5.2 upgrade notes in `CHANGELOG.md`, which put the shipped file back before any `git stash` steps below: 1.5.2 reworked it, so a `git stash pop` of your old edits conflicts with most of it.
 
 Set your changes aside, update, then put them back:
 
@@ -478,7 +502,7 @@ git pull           # get the update
 git stash pop      # re-apply your edits
 ```
 
-If `git stash pop` reports a conflict, the file will contain both versions marked with `<<<<<<<`, `=======` and `>>>>>>>` lines. Open it, keep the lines you want, and delete the markers. Then tell Git you are done, and throw away the copy it kept of your edits (they are in the file now):
+If `git stash pop` reports a conflict, the file will contain both versions marked with `<<<<<<<`, `=======` and `>>>>>>>` lines. The lines between `<<<<<<< Updated upstream` and `=======` are the new release's; those between `=======` and `>>>>>>> Stashed changes` are your edits. Open the file, keep the lines you want (usually both: the release's new lines and your own), and delete the three marker lines. Where your edit was to remove a block the release changed, such as the `nginx` service, there is nothing between `=======` and `>>>>>>> Stashed changes`: delete the release's lines too, so the block stays removed. Then tell Git you are done, and throw away the copy it kept of your edits (they are in the file now):
 
 ```bash
 git reset          # mark the conflict as settled; your edits stay in the file
@@ -493,11 +517,15 @@ Then `docker compose up -d --build`. Skip these two commands and the next `git p
 
 If you update often and would rather never deal with the above, Docker Compose can read a **second, personal file** that sits on top of the shipped one. Name it `docker-compose.override.yml` and put it next to `docker-compose.yml`; `docker compose up -d` picks it up automatically, and CrazyVTT's `.gitignore` already excludes it, so `git pull` will never touch it.
 
-Copy the ready-made example to get started:
+**If you use the bundled nginx, do not copy the example file below.** It is for running your own reverse proxy: it switches the bundled nginx off, which on a default install takes your site offline. Make an empty `docker-compose.override.yml` instead and put only your own changes in it, each under its service, as [Database Backups](#database-backups) shows for a backup folder.
+
+If you run your own reverse proxy, copy the ready-made example to get started:
 
 ```bash
 cp docker-compose.override.example.yml docker-compose.override.yml
 ```
+
+On an install with no copy of the repository there is no example to copy: make a file named `docker-compose.override.yml` beside `docker-compose.yml` and paste the block below into it, which is all the example sets.
 
 It contains only the settings you're changing — **not** a copy of the whole file:
 
@@ -529,6 +557,26 @@ docker compose up -d
 ```
 
 `down` is needed the first time because an nginx container that is already running keeps running until it is stopped — the profile only controls what *starts*.
+
+For Option B (your proxy runs in Docker), the override file carries the network in place of the ports. Use your proxy's network name where this says `proxy`:
+
+```yaml
+services:
+  nginx:
+    profiles: ["disabled"]
+  backend:
+    networks:
+      - proxy
+  frontend:
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true
+```
+
+The two containers keep CrazyVTT's own network as well: this file adds to the list.
 
 > One catch: this automatic pickup only happens when you run plain `docker compose` commands. If you pass `-f` yourself, list both files: `docker compose -f docker-compose.yml -f docker-compose.override.yml up -d`.
 
@@ -571,7 +619,7 @@ So decide before you start that this name stays on HTTPS. If you try HTTPS brief
 
 ### How it works
 
-Let's Encrypt gives a certificate to whoever can show they control the domain. Certbot, the program that asks for it, shows that by writing a small file into a folder, and Let's Encrypt then fetches that file from `http://your-domain.com/.well-known/acme-challenge/` on port 80. So the nginx container has to serve that folder, and the folder has to be one the container can see. The `nginx/conf.d/` folder is already shared with the container (it appears there as `/etc/nginx/crazyvtt.d/`), so a folder inside it, `nginx/conf.d/acme/`, is shared too.
+Let's Encrypt gives a certificate to whoever can show they control the domain. Certbot, the program that asks for it, shows that by writing a small file into a folder, and Let's Encrypt then fetches that file from `http://your-domain.com/.well-known/acme-challenge/` on port 80. So the nginx container has to serve that folder, and the folder has to be one the container can see. The `nginx/conf.d/` folder is already shared with the container (it appears there as `/etc/nginx/cozyvtt.d/`), so a folder inside it, `nginx/conf.d/acme/`, is shared too.
 
 This is certbot's "webroot" method. It leaves nginx running, which matters at renewal: certbot renews by itself every couple of months, and the other method, `--standalone`, needs port 80 for itself and so fails while nginx holds it.
 
@@ -596,10 +644,10 @@ This is certbot's "webroot" method. It leaves nginx running, which matters at re
        server_name your-domain.com;
 
        location /.well-known/acme-challenge/ {
-           root /etc/nginx/crazyvtt.d/acme;
+           root /etc/nginx/cozyvtt.d/acme;
        }
 
-       include /etc/nginx/templates/locations.conf;
+       include /etc/nginx/cozyvtt/locations.conf;
    }
    ```
 
@@ -660,7 +708,7 @@ Your HTTPS settings go in a file of your own in the `nginx/conf.d/` folder, whic
        server_name your-domain.com;
 
        location /.well-known/acme-challenge/ {
-           root /etc/nginx/crazyvtt.d/acme;
+           root /etc/nginx/cozyvtt.d/acme;
        }
 
        location / {
@@ -688,7 +736,7 @@ Your HTTPS settings go in a file of your own in the `nginx/conf.d/` folder, whic
 
        # The same rules as the plain-HTTP server: /api/ and /socket.io/ to
        # the backend, everything else to the frontend.
-       include /etc/nginx/templates/locations.conf;
+       include /etc/nginx/cozyvtt/locations.conf;
    }
    ```
 
@@ -702,7 +750,7 @@ Your HTTPS settings go in a file of your own in the `nginx/conf.d/` folder, whic
    docker compose logs --tail 20 nginx
    ```
 
-   The log should end with lines about worker processes starting. If nginx found a mistake in your file, it does not start, and the last line names the file and the line, for example `nginx: [emerg] ... in /etc/nginx/crazyvtt.d/https.conf:12`.
+   The log should end with lines about worker processes starting. If nginx found a mistake in your file, it does not start, and the last line names the file and the line, for example `nginx: [emerg] ... in /etc/nginx/cozyvtt.d/https.conf:12`.
 
 5. Open `https://your-domain.com`. You should see CrazyVTT with a padlock in the address bar, and `http://your-domain.com` should send you there. If it does not, `acme.conf` is still in `nginx/conf.d/`: remove it and restart nginx again.
 
@@ -759,7 +807,7 @@ If the dry run fails, it names the domain and the reason; the table under "Obtai
 An earlier version of this guide had you stop nginx and run `certbot certonly --standalone`. That certificate works until it expires, about 90 days after it was issued, and then fails to renew. Run `sudo certbot renew --dry-run` to see whether yours is affected: if it says `Could not bind TCP port 80`, it is. To fix it:
 
 1. Make the folder: `mkdir -p nginx/conf.d/acme`
-2. In `nginx/conf.d/https.conf`, make the port-80 server's check location read `root /etc/nginx/crazyvtt.d/acme;` (it may say `root /var/www/certbot;`), or add the location as shown above if it has none. Then restart nginx: `docker compose restart nginx`
+2. In `nginx/conf.d/https.conf`, make the port-80 server's check location read `root /etc/nginx/cozyvtt.d/acme;` (it may say `root /var/www/certbot;`), or add the location as shown above if it has none. Then restart nginx: `docker compose restart nginx`
 3. Run the command from step 4 of "Obtain a certificate" again with `--force-renewal` added. It replaces the certificate and changes how certbot renews it from now on
 4. Copy the new certificate with the commands in step 1 of "Configure Nginx to use the certificate", restart nginx, and set up the script and the dry run under "Keep the certificate renewed"
 5. If you added the weekly `cron` line from the earlier steps, remove it with `crontab -e`: the script does its job
@@ -786,6 +834,8 @@ node --version
 If it worked, this prints `v26` followed by the rest of the version number, for example `v26.11.1`.
 
 ### 2. Install PostgreSQL 15
+
+CrazyVTT needs PostgreSQL 13 or newer, and these steps install 15. If you use a server you already have, check its version first with `sudo -u postgres psql -c 'SHOW server_version;'` on its machine. Without Docker nothing checks it for you: on an older server `npx prisma migrate deploy` in step 3 stops part-way through the migrations with an error, and the database keeps a note of the migration that did not finish, which [The backend keeps restarting, and its log says `Migration failed`](#the-backend-keeps-restarting-and-its-log-says-migration-failed) shows how to clear once the server is upgraded. (The Docker setup checks the version before any migration, and stops with `CrazyVTT needs PostgreSQL 13 or newer; this database server runs PostgreSQL` and the version it found.)
 
 Ubuntu's own package archive carries a single PostgreSQL version per release (14 on Ubuntu 22.04), so `postgresql-15` comes from the PostgreSQL project's package repository. Add it first:
 
@@ -1061,14 +1111,52 @@ Test it after deploying with **Send Test Email** on the **Settings** tab of the 
 | **Adding a user** | **Invite User** — they get an email with a link and choose their own password. Nobody else ever sees it. | **Create User** — a temporary password is generated and shown to you once, to hand over yourself |
 | Password resets (self-service) | User clicks **Forgot password?** on the sign-in page and gets a reset link | Unavailable — the user has to ask an admin |
 | Password resets (admin) | Email the user a reset link, or generate a temporary password | Generate a temporary password from the Users tab |
-| Campaign invitations | Appear on the player's dashboard. The DM may *optionally* tick a box to email them as well | Appear on the player's dashboard; the email option is disabled and says why |
+| Campaign invitations | Appear on the player's dashboard. The game master (GM) may *optionally* tick a box to email them as well | Appear on the player's dashboard; the email option is disabled and says why |
 
-**Campaign invitations do not depend on SMTP.** A DM invites someone who already has an account, and the invitation shows up on that player's dashboard for them to accept — no link is involved and nothing needs to be shared by hand. As of 1.2.2 the accompanying email is opt-in per invitation and off by default, so a campaign runs perfectly well on an instance with no mail server. This is the opposite of the *account* invitations in the row above, which are an email or nothing.
+**Campaign invitations do not depend on SMTP.** A GM invites someone who already has an account, and the invitation shows up on that player's dashboard for them to accept — no link is involved and nothing needs to be shared by hand. As of 1.2.2 the accompanying email is opt-in per invitation and off by default, so a campaign runs perfectly well on an instance with no mail server. This is the opposite of the *account* invitations in the row above, which are an email or nothing.
 
 Either way, an account created by an admin **must set its own password on first sign-in** — the
 temporary password works for nothing else, so an admin never keeps usable access to someone's
 account. Invitation links are valid for **7 days**; use **Invite** on the Users tab to send a fresh
 one if it expires.
+
+### Your own proxy settings
+
+The bundled proxy (the `nginx` service) carries CrazyVTT's settings inside its image. Three places take settings of your own. Use the first that does the job:
+
+1. **`.env`**, for the two settings most servers change: `NGINX_MAX_BODY_SIZE` ([Upload Size Limits](#upload-size-limits)) and `NGINX_TRUSTED_PROXIES` ([Visitor addresses and sign-in limits](#visitor-addresses-and-sign-in-limits)). Run `docker compose up -d` after changing one.
+
+2. **A file of your own in `nginx/conf.d/`**, for anything else nginx accepts, HTTPS among them ([SSL/TLS with Let's Encrypt](#ssltls-with-lets-encrypt)). Every file there whose name ends in `.conf` is read after CrazyVTT's own settings. git ignores the folder and an upgrade never changes it. Run `docker compose restart nginx` after changing one.
+
+3. **Your own copy of `nginx/nginx.conf`, `nginx/locations.conf` or `nginx/trusted-proxies.envsh`**, only for a change to CrazyVTT's own rules that the first two cannot make. Those files are inside the proxy image, so the copy in your folder is read only when an image is built from it. What you do depends on how you update:
+
+   - **You build on your server** (`docker compose up -d --build`): your edited file is built into the image each time, with nothing more to do.
+   - **You run the published images** (`docker compose pull`): the published proxy image holds CrazyVTT's files, and your edited copy is not read. To have it read, mount it over the image's copy. Put this in `docker-compose.override.yml` (see [Updating after you've edited `docker-compose.yml`](#updating-after-youve-edited-docker-composeyml) for that file), with only the line for the file you changed:
+
+     ```yaml
+     services:
+       nginx:
+         volumes:
+           - ./nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+           - ./nginx/locations.conf:/etc/nginx/cozyvtt/locations.conf:ro
+           - ./nginx/trusted-proxies.envsh:/docker-entrypoint.d/19-cozyvtt-trusted-proxies.envsh:ro
+     ```
+
+     Then `docker compose up -d`. After a later change to a mounted file, run `docker compose up -d --force-recreate nginx`.
+
+     The file must be there before you start. On an install with no copy of the repository the folder has no `nginx/nginx.conf`, and Docker makes an empty folder of that name in its place, which nginx cannot read, so the proxy does not start. Fetch the release's file first and edit that, with the version you run in place of `v1.8.2`:
+
+     ```bash
+     curl -fsSL -o nginx/nginx.conf https://raw.githubusercontent.com/CheekyChinchilla/CozyVTT/v1.8.2/nginx/nginx.conf
+     ```
+
+     Such an install has no `git pull` to tell it that a release changed the file: compare your copy with the new release's at each update.
+
+   The third file, `nginx/trusted-proxies.envsh`, is a short script that turns `NGINX_TRUSTED_PROXIES` into nginx's lines. There is rarely a reason to change it. An edited copy behaves as the other two do: built in when you build, and with the published images read only if mounted, with the third line above. It must keep its permission to run (`chmod +x nginx/trusted-proxies.envsh`), or nginx skips it and treats every proxy as a stranger.
+
+   Either way your copy no longer follows CrazyVTT's releases: a fix to that file reaches you only when you take it into your copy, and `git pull` stops when a release changes the file you edited ([`git pull` refuses to update because of local changes](#git-pull-refuses-to-update-because-of-local-changes)). That is the reason to prefer the first two.
+
+To see the settings nginx is running with, your own included: `docker compose exec nginx nginx -T`.
 
 ### Upload Size Limits
 
@@ -1090,7 +1178,7 @@ Whatever these say, a map, token or avatar picture can be at most 16,384 pixels 
 
 `MAX_DOCUMENT_SIZE_MB` covers the PDF, text and Markdown files in the document library. Core rulebooks often run past 50 MB; if your group's do, raise this one and `NGINX_MAX_BODY_SIZE` together.
 
-**Universal VTT imports need more room than the map limit.** A `.uvtt` file carries its picture as text, which is about a third (4/3) bigger than the picture itself. CrazyVTT accepts a `.uvtt` file of up to the map limit times 4/3, plus 8 MB for the walls and lights (about 75 MB with the default `MAX_MAP_SIZE_MB=50`), and answers a larger one with a message saying so. With the default `NGINX_MAX_BODY_SIZE=55M`, the proxy refuses any `.uvtt` file over 55 MB with a 413, which means a picture larger than about 40 MB, although a plain map upload of up to 50 MB works. To let through every file CrazyVTT accepts, multiply `MAX_MAP_SIZE_MB` by 4/3 and add 10: that covers the 8 MB for walls and lights and leaves a little over for the way the browser wraps the upload. With the default map limit, set `NGINX_MAX_BODY_SIZE=76M`. Whatever the limit, each import waits at most 20 seconds for its turn behind other DMs' imports and has 30 seconds to finish once it starts, so that one slow import cannot hold up every other DM's. Past either limit nothing is saved, and the DM's Map Library shows "Another map import is running on the server. Try again in a minute." or "This map import took longer than 30 seconds and was stopped, so nothing was saved. Try again in a minute." That answer comes at most 50 seconds after the upload has reached the backend, within the 60 seconds the bundled nginx waits for it. A proxy of your own must wait at least that long, or the DM sees only "Failed to import UVTT file."
+**Universal VTT imports need more room than the map limit.** A `.uvtt` file carries its picture as text, which is about a third (4/3) bigger than the picture itself. CrazyVTT accepts a `.uvtt` file of up to the map limit times 4/3, plus 8 MB for the walls and lights (about 75 MB with the default `MAX_MAP_SIZE_MB=50`), and answers a larger one with a message saying so. With the default `NGINX_MAX_BODY_SIZE=55M`, the proxy refuses any `.uvtt` file over 55 MB with a 413, which means a picture larger than about 40 MB, although a plain map upload of up to 50 MB works. To let through every file CrazyVTT accepts, multiply `MAX_MAP_SIZE_MB` by 4/3 and add 10: that covers the 8 MB for walls and lights and leaves a little over for the way the browser wraps the upload. With the default map limit, set `NGINX_MAX_BODY_SIZE=76M`. Whatever the limit, each import waits at most 20 seconds for its turn behind other GMs' imports and has 30 seconds to finish once it starts, so that one slow import cannot hold up every other GM's. Past either limit nothing is saved, and the GM's Map Library shows "Another map import is running on the server. Try again in a minute." or "This map import took longer than 30 seconds and was stopped, so nothing was saved. Try again in a minute." That answer comes at most 50 seconds after the upload has reached the backend, within the 60 seconds the bundled nginx waits for it. A proxy of your own must wait at least that long, or the GM sees only "Failed to import UVTT file."
 
 **If you raise a limit, raise the proxy limit too.** A file larger than the proxy's body cap is rejected with an HTTP 413 before it ever reaches CrazyVTT:
 
@@ -1170,10 +1258,14 @@ The rest of what the backend reads from its environment. Every one is optional; 
 | `BACKUP_DIR` | `backups` | Where the Admin Dashboard writes backups (see [File Storage](#file-storage)) | No: change the backups volume instead |
 | `INSTANCE_NAME` | none | The name emails use while the **Instance Name** in **Admin → Settings** is empty or still CrazyVTT | No |
 | `FRONTEND_URL` | none | An older name for `APP_URL`, read only when `APP_URL` is not set | No: the compose file always sets `APP_URL` |
+| `ALLOW_PASSWORD_AUTHENTICATION` and the eighteen `OIDC_*` settings | none: the Admin Panel decides | Signing in through an identity provider. Each one set overrides its field under **Admin → Settings → Sign-in**; [Settings in the environment](OPENID_CONNECT.md#settings-in-the-environment) lists them | Yes |
+| `NODE_EXTRA_CA_CERTS` | none | A certificate authority of your own for the backend to trust, for an identity provider whose certificate it signed | No: [set it in `docker-compose.override.yml`](OPENID_CONNECT.md#a-provider-whose-certificate-your-own-authority-signed-optional) |
 
 The instance's name is not an environment setting: set it in the setup wizard or in **Admin → Settings → Instance Name**. It is the browser tab's title and is used in every email the instance sends.
 
 `VITE_ALLOWED_HOSTS` in `.env.example` is for the development stack only ([DEVELOPMENT.md](DEVELOPMENT.md)); the production stack does not read it.
+
+`COZYVTT_IMAGE_TAG` is read by Docker Compose, not by the backend: it chooses which published images to run, and is left unset on most installs. See [Running another published version](#running-another-published-version-advanced).
 
 ---
 
@@ -1213,18 +1305,19 @@ For large or multi-server deployments, consider mounting an S3-compatible object
 
 ## Per-User Permissions
 
-Beyond the platform role (Admin / User), two permissions are granted individually from **Admin Panel → Users**, as pill toggles beside each user's role. Both default to off, including on upgrade, and neither appears for admins, who have both implicitly.
+Beyond the platform role (Admin / User), three permissions are granted individually from **Admin Panel → Users**, as pill toggles beside each user's role. All three default to off, including on upgrade, and none appears for admins, who have them implicitly. **API Keys** appears only while **Allow API Keys** is on in **Settings**.
 
 | Permission | Grants |
 |---|---|
 | **Global Assets** | Upload, re-scope and delete instance-wide assets that every user can see |
 | **Templates** | Edit or delete anyone's character template, not just their own — for curating what users have published |
+| **API Keys** | Make personal API keys, so a script can act as that account (see [API keys](USER_GUIDE.md#api-keys)); taking it away stops the account's keys at once |
 
-Grant these sparingly: both write content visible to every user on the instance. Revoking either takes effect on the user's next request; they do not need to sign out.
+Grant the first two sparingly: both write content visible to every user on the instance. Revoking any of them takes effect on the user's next request; they do not need to sign out.
 
 The **USER** / **ADMIN** pill beside a name changes that person's role, and it asks first: making someone an administrator spells out what that gives them, and taking it away says they lose the Admin Panel. Nothing changes until you confirm.
 
-An instance always keeps at least one admin. While you are the only one, you cannot remove your own admin role or delete your own account; promote another user to **Admin** first. Nothing else can make someone an admin once setup has run, so this is what stops an instance ending up with nobody able to manage it.
+An instance always keeps at least one admin who can sign in. While you are the only one, you cannot remove your own admin role or delete your own account; promote another user to **Admin** first. An admin still waiting for approval does not count until you approve them, since they cannot sign in. Once setup has run, only an admin can make someone an admin, or your identity provider's groups where an administrators' group is set (see [Roles and permissions](OPENID_CONNECT.md#roles-and-permissions)), so this is what stops an instance ending up with nobody able to manage it.
 
 ---
 
@@ -1239,7 +1332,7 @@ An instance always keeps at least one admin. While you are the only one, you can
 
 **A backup too large for the Admin Panel's restore is said to be one when it is made.** The restore takes a backup of at most 4 GB that unpacks to at most 10 GiB in at most 100,000 files. **Create Backup** still makes and keeps a larger one, and says so on screen and in the backend log (`Backup made that the Admin Panel cannot restore`); restore such a backup from the command line, as "To restore anyway" below describes, and keep making backups by script too (see [Via the included scripts](#via-the-included-scripts)).
 
-Only what is inside `backend/uploads/` itself goes into a backup. If you have put a symbolic link there (a shortcut to a folder on another disk, say), the backup leaves the link and everything it points to out, and the backend log names it with the line `The backup left out something in the uploads folder that is not a file or a folder`; back that folder up on its own. A file or folder you copied in by hand whose name has two dots in a row or a backslash in it is left out too, since a restore refuses such a name, and the log names it with the line `The backup left out something in the uploads folder whose name a restore refuses`; rename it if you want it in the backup. The files CrazyVTT stores itself never have such names.
+Only what is inside `backend/uploads/` itself goes into a backup. If you have put a symbolic link there (a shortcut to a folder on another disk, say), the backup leaves the link and everything it points to out, and the backend log names it with the line `The backup left out something in the uploads folder that is not a file or a folder`; back that folder up on its own. A file or folder you copied in by hand whose name has two dots in a row or a backslash in it, or whose name in the backup (`uploads/` and its path inside `backend/uploads/`) would be longer than 1,024 bytes (folders nested very deep), is left out too, since a restore refuses such a name, and the log names it with the line `The backup left out something in the uploads folder whose name a restore refuses`; rename it if you want it in the backup. The files CrazyVTT stores itself never have such names.
 
 **Backups are never deleted automatically.** Every backup made with **Create Backup**, and the database-only backup each restore makes first, stays in the folder until you delete it with the bin. A backup holds every uploaded file, so each one is about as large as `backend/uploads/`, and the folder grows with every backup: delete the ones you no longer need, or download them for safekeeping and then delete them. Watch the disk space with `df -h backend/backups`. (The 30-day pruning of the backup script below applies only to the script's own `crazyvtt_*.sql.gz` files.)
 
@@ -1312,9 +1405,9 @@ sudo sh -c 'mv backend/backups/*.zip /srv/crazyvtt-backups/'
 
 **Do not pick a folder inside `backend/uploads/`.** A backup holds every credential on the instance, and `uploads/` is the folder you may sync or copy anywhere. Under Docker nothing stops you: the backend sees only its own `/app/backups` and cannot tell where that is on the host. `BACKUP_DIR` applies only to an install without Docker, and there a folder inside the uploads directory is refused.
 
-**Admin Dashboard → Backups → Restore** replaces the database with the backup's, copies the backup's uploaded files over the existing ones (a file the backup does not have is left where it is), then runs this version's migrations, so a backup from an older CrazyVTT can be restored into a newer one and is brought up to date on its own.
+**Admin Panel → Backups → Restore** replaces the database with the backup's, copies the backup's uploaded files over the existing ones (a file the backup does not have is left where it is), then runs this version's migrations and converts a backup's Horror d100 characters and templates from before 1.7.0 to the rebuilt sheet, so a backup from an older CrazyVTT can be restored into a newer one and is brought up to date on its own, with no restart. A backup made by any version from 1.5.0 to 1.7.0 restores this way, and ends up as an instance upgraded to this version does: the game systems and the GM's role under their current names, the game systems in a table of their own, and every Horror d100 sheet converted with its original values kept. If either step fails, or some sheets could not be converted, the restore says the backup was restored but is not complete (with how many sheets, which the backend log names), and asks you to restart the backend, which runs both again. A sheet that could not be converted is still shown in the rebuilt shape meanwhile.
 
-Before anything is touched, the file is checked: its name must end in `.zip`, it must be a ZIP archive of at most 4 GB that unpacks to at most 10 GiB in at most 100,000 files, and its database must be a complete `pg_dump` of a CrazyVTT database, holding nothing but SQL. A file that fails any of these is refused with the reason on screen, and nothing has changed. Only one restore runs at a time: while one is running, a second restore, and **Create Backup**, are refused until it has finished. A backup of the database as it is at that moment is then written to the backup list (database only, named like any other backup), so restoring the wrong file can be undone by restoring that one; the restore names it when it finishes. The database is loaded in a single step that is undone as a whole if any part of it fails, so a backup that cannot be applied leaves your existing data untouched, and the reason is in the backend log:
+Before anything is touched, the file is checked: its name must end in `.zip`, it must be a ZIP archive of at most 4 GB that unpacks to at most 10 GiB in at most 100,000 files, each with a name of at most 1,024 bytes that the server can write (a damaged backup can hold a file and a folder of the same name), and its database must be a complete `pg_dump` of a CrazyVTT database, holding nothing but SQL. A file that fails any of these is refused with the reason on screen, and nothing has changed. Only one restore runs at a time: while one is running, a second restore, and **Create Backup**, are refused until it has finished. A backup of the database as it is at that moment is then written to the backup list (database only, named like any other backup), so restoring the wrong file can be undone by restoring that one; the restore names it when it finishes. The database is loaded in a single step that is undone as a whole if any part of it fails, so a backup that cannot be applied leaves your existing data untouched, and the reason is in the backend log:
 
 ```bash
 docker compose logs backend | grep -i restore
@@ -1327,7 +1420,7 @@ docker compose logs backend | grep -i restore
 ./backend/scripts/restore.sh restore-me.sql.gz
 ```
 
-Then put the backup's uploaded files back over the existing ones, restart the backend (which also brings an older backup up to this version), and delete the working copy, which holds every credential:
+Then put the backup's uploaded files back over the existing ones, restart the backend straight away (the restart brings an older backup up to this version and converts its Horror d100 sheets; until then the running backend cannot read a backup from before 1.8.0 properly), and delete the working copy, which holds every credential:
 
 ```bash
 sudo unzip -o backend/backups/backup-2026-01-01T03-00-00.zip 'uploads/*' -d backend/
@@ -1335,9 +1428,11 @@ docker compose restart backend
 rm restore-me.sql.gz
 ```
 
-A database-only backup (the kind a restore makes first) has no uploaded files, and the `unzip` for the uploaded files then says nothing matched; that is expected. If `unzip` is missing, install it (`sudo apt install unzip` on Debian or Ubuntu). Without Docker, run `restore.sh` with `DATABASE_URL` set, as in [Via the included scripts](#via-the-included-scripts), unpack the uploaded files into your uploads folder, run `cd backend && npx prisma migrate deploy` to bring an older backup up to this version (without Docker the backend does not do this when it starts), and restart the backend the way you run it.
+A database-only backup (the kind a restore makes first) has no uploaded files, and the `unzip` for the uploaded files then says nothing matched; that is expected. If `unzip` is missing, install it (`sudo apt install unzip` on Debian or Ubuntu). Without Docker, run `restore.sh` with `DATABASE_URL` set, as in [Via the included scripts](#via-the-included-scripts), unpack the uploaded files into your uploads folder, run `cd backend && npx prisma migrate deploy` to bring an older backup up to this version (without Docker the backend does not do this when it starts), and restart the backend the way you run it, which converts its Horror d100 sheets.
 
 **A restore signs everyone out.** Backups made from now on leave the login sessions out, and a restore empties whatever sessions an older backup carried, so a sign-in that was ended after the backup was made (a password change, a removed account) cannot come back with it. Every open game connection is dropped just before the database is replaced, and until the restore has finished nobody can reconnect and every page's requests are answered "The instance is being restored from a backup. Try again in a minute": a change someone made during the load would otherwise be written over the restored data. Everyone signs in again afterwards. Stopping play before you restore spares your players the interruption.
+
+**A restore brings back the API keys the backup held.** Personal API keys are kept in every backup, so a script or tool that uses one goes on working after a restore. The other side of that: a key revoked since the backup was made works again, and a key made since is gone. The Admin Panel's restore says so when it finishes. Afterwards, sign in and open **Admin Panel → Settings → API keys on this instance**, and revoke any key there that should not be working, such as one you revoked because it leaked. A restore from the command line brings the keys back the same way and does not remind you, so check the list then too. See [API keys](USER_GUIDE.md#api-keys).
 
 If the backend is stopped while a restore is running, the uploaded backup it was working from is left in the backups folder as `restore-temp-….zip`; it is deleted the next time the backend starts.
 
@@ -1386,18 +1481,27 @@ database container's own `psql`, and `docker compose pull database` followed by
 
 **Restart the backend as soon as a restore finishes.** The restore empties the
 login sessions an older backup carried, as part of that same single step, so
-every sign-in has ended and everyone signs in again. The script cannot reach
+every sign-in has ended and everyone signs in again. The backup's API keys come
+back as it held them; once the backend is up, review **API keys on this
+instance** in the Admin Panel's **Settings** tab (see the Admin Panel's restore
+above). The script cannot reach
 the running backend, though: a game table that is already open keeps its live
 connection, with the identity and campaign role it had before the restore,
 until the backend restarts. The restart also brings a backup from an older
-CrazyVTT up to this version. The script prints the command when it finishes:
+CrazyVTT up to this version and converts its Horror d100 sheets to the rebuilt
+sheet. A backup from before 1.7.0 names the game systems and the GM's role as
+older versions did, which the running backend cannot read, so most pages fail
+until it restarts. A backup from 1.7.0 lacks what 1.8.0 added to the database,
+so until the restart nobody can sign in (signing in shows an error), a dice
+roll fails and the dice history does not load. The script prints the command
+when it finishes:
 
 ```bash
 docker compose restart backend
 ```
 
 Without Docker, run `cd backend && npx prisma migrate deploy`, then restart the
-backend the way you normally start it.
+backend the way you normally start it; the restart converts the sheets.
 
 The script unpacks the whole backup into a working file before it loads
 anything, in `/tmp` unless `TMPDIR` says otherwise, so that folder needs room
@@ -1586,15 +1690,21 @@ docker compose exec -u appuser backend wget -qO- http://localhost:4000/health
 
 Docker already runs this check for you every 30 seconds; `docker compose ps` shows the backend as `healthy` or `unhealthy` based on it.
 
-The **Status** card on the Admin Panel's **Dashboard** tab shows three lights and a count of the live connections open at that moment:
+The **Status** card on the Admin Panel's **Dashboard** tab shows three parts, each in words, and a count of the live connections open at that moment:
 
-| Light | Green when | What it does not tell you |
+| Part | Shows | What it checks |
 |---|---|---|
-| **API** | The card's request reached the backend | |
-| **DB** | The database answers a simple query, as in the check above | |
-| **WS** | The backend's live-connection service (Socket.io) is running inside the backend. That is so whenever the backend itself is up, so it is practically always green | It does not tell you that a proxy in front lets live connections through. A proxy that refuses WebSocket connections leaves it green while dice, chat and token movement fail |
+| **API** | **Working** or **Down** | Whether the card's request reached the backend |
+| **DB** | **Working** or **Down** | Whether the database answers a simple query, as in the check above |
+| **WS** | **Working**, **Polling only** or **Down** | Whether your browser can open a live connection (dice, chat, token movement) through everything between it and the backend, your proxy included |
 
-The card says **Healthy** when all three are green, **Degraded** with the failing part in red when **DB** or **WS** is not, and **Unknown** when the backend could not be asked at all. To see whether live connections really work, open a campaign: the right of its header shows **Connected** (on a narrow screen only an icon), and a table that stays on **Connecting...**, **Disconnected** or **Connection Error** has the problem described under [Live features don't work](#live-features-dont-work-dice-token-movement-chat).
+For **WS**, your browser opens a live connection of its own each time the card appears and each time you press **Refresh**, after the count above is taken, and closes it as soon as it has the answer. It never joins a campaign, so nobody sees you arrive at their table.
+
+- **Working**: the live connection is made over WebSocket, as it should be.
+- **Polling only**: the live connection works, but only by polling, which is slower and puts more load on the server. Something between the browser and the backend, usually your reverse proxy, does not pass WebSocket connections through. The card says so and links to [Minimum proxy requirements](#minimum-proxy-requirements).
+- **Down**: no live connection could be made, or none was answered within 10 seconds, so dice, chat and token movement do not work. The card links to [Live features don't work](#live-features-dont-work-dice-token-movement-chat).
+
+A part still being checked shows **Checking…**, and one that could not be checked **Not known**. The card says **Healthy** when all three are **Working**, and **Degraded** when the backend answered and **DB** is **Down**, **WS** is **Down** or **Polling only**, or the backend's own live-connection service is not running. It says **Unknown** when the backend gave no answer, whatever **WS** shows: **API** then shows **Down**, or **Working** if the request reached the backend and failed there, and **DB** shows **Not known**. **WS** shows what your own browser gets: a player who reaches the site another way, through a different address or proxy, may get something else.
 
 If you run your own reverse proxy and want an uptime monitor to reach `/health` from outside, add a route for it alongside your `/api` route, both pointing at the backend.
 
@@ -1653,6 +1763,92 @@ docker compose logs backend | grep FATAL
 
 Use `docker compose up -d`, which reads `.env` again; `docker compose restart` keeps the old value. Once the backend starts, `docker compose ps` shows it as `healthy` within a minute.
 
+### The backend keeps restarting, and its log says `Migration failed`
+
+`docker compose ps` shows the backend as `Restarting` after an upgrade, and nobody can open CrazyVTT. A database migration did not finish: the server was stopped or lost power part-way through it, or the database refused a step. The two causes seen most are a full disk and something another program made on CrazyVTT's tables, such as a view a reporting tool reads; both are below. (On a brand-new install the same line usually means a character in `DATABASE_PASSWORD` broke the database's address; see [Configure environment](#2-configure-environment).) Look for what the database said. The log gives it once, at the first failure; from the second restart on it only repeats `migrate found failed migrations`, so search the whole log:
+
+```bash
+docker compose logs backend | grep -B2 -A8 "Database error"
+```
+
+Every failed start also says which migration failed, on a line such as `The migration that failed is 20261220020000_add_installed_game_systems.` under `Migration failed`; that is the name to use below. (The `migrate status` command the log suggests lists the migrations still to run, and does not always name the one that failed.) The search should show the migration's name, a line starting `Database error code:` and, under `Database error:`, the database's own message, such as `could not extend file` or `No space left on device` for a full disk. If the command prints nothing, either the migration was cut short by a stop or a power cut and there is no cause to remove, or the backend has restarted so often that the first failure is no longer in the log.
+
+Each migration runs as a single step that is undone as a whole when any part of it fails, so your data is as it was before that migration. 1.8.0 has three, run one after the other: `20261220020000_add_installed_game_systems`, which gives the game systems a table of their own, then `20261220030000_add_api_keys`, which adds the API keys, then `20261220040000_add_openid_sign_in`, which adds the settings for signing in through an identity provider. Each is undone on its own: if the second fails, the first stays done, and the log names the second. The database keeps a note of the migration that did not finish, though, and while the note is there every start stops at it with `Migration failed`. Do not reset or delete anything. If the message names a cause, remove it first, or the migration fails the same way again (see the causes below). Then clear the note, naming the migration the log names, and start again, which runs the migration from its beginning:
+
+```bash
+docker compose run --rm -u appuser --entrypoint ./node_modules/.bin/prisma backend migrate resolve --rolled-back 20261220020000_add_installed_game_systems
+docker compose up -d
+```
+
+The name above is 1.8.0's first migration; put the name from your log in its place if it differs, such as `20261220030000_add_api_keys` for the second or `20261220040000_add_openid_sign_in` for the third. `docker compose run` starts a container of its own for the one command, because `docker compose exec` needs a backend that is running. The first command should say the migration is marked as rolled back, and within a minute or two `docker compose ps` should show the backend as `healthy`. Check the log as in [Updating CrazyVTT](#updating-crazyvtt).
+
+Without Docker, the same two steps from the `backend` folder are:
+
+```bash
+npx prisma migrate resolve --rolled-back 20261220020000_add_installed_game_systems
+npx prisma migrate deploy
+```
+
+Then restart the backend the way you run it.
+
+**A full disk.** The database's message says `could not extend file` or `No space left on device`. `df -h` shows how full each disk is; free space on the one that holds the database (in the Docker setup, the disk Docker keeps its volumes on) before you clear the note. 1.8.0's first migration needs free space of about the size of the campaigns, characters, character templates and creatures tables.
+
+**Something another program made on CrazyVTT's tables.** A program other than CrazyVTT, such as a reporting or backup tool pointed at the database, may have added a view (a saved query over a table), a rule or a trigger to one of its tables. The database will not change a column such an object uses, and its message says so, for example `cannot alter type of a column used by a view or rule`, with a line under it starting `DETAIL:` that names the object, such as `rule _RETURN on view campaign_systems_report depends on column "gameSystem"`. CrazyVTT makes no views of its own, so every view this lists was made by something else:
+
+```bash
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -c "SELECT table_name FROM information_schema.views WHERE table_schema = 'public';"
+```
+
+Use your own `DATABASE_USER` and `DATABASE_NAME` from `.env` in place of `cozyvtt` if you changed them. Keep the view's definition, so the program that needs it can have it back after the upgrade, then remove it, with the view's name from the `DETAIL:` line in place of `campaign_systems_report`:
+
+```bash
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -At -c "SELECT 'CREATE VIEW campaign_systems_report AS ' || pg_get_viewdef('campaign_systems_report', true);" > campaign_systems_report.sql
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -c "DROP VIEW campaign_systems_report;"
+```
+
+The first line writes to `campaign_systems_report.sql` a whole `CREATE VIEW` statement that makes the view again as it is now; the second should print `DROP VIEW`. Then clear the note and start again as above. After the upgrade, this makes the view again from that file:
+
+```bash
+docker compose exec -T database psql -U cozyvtt -d cozyvtt < campaign_systems_report.sql
+```
+
+If it says `type "GameSystem" does not exist`, the view compared a game system with a value of a type 1.8.0 removes: delete each `::"GameSystem"` from the file and run it again, since the game system is plain text now.
+
+**A table named `ApiKey` made by another program.** The log names `20261220030000_add_api_keys`, and the database's message is `relation "ApiKey" already exists`. That migration makes CrazyVTT's table of that name, so one that is already there was made by something else. The migration was undone as a whole, and the first one stays done. Move the other program's table, with its rows, into a schema (a separate set of tables in the same database) of its own:
+
+```bash
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -c "CREATE SCHEMA set_aside;" -c 'ALTER TABLE "ApiKey" SET SCHEMA set_aside;'
+```
+
+It should print `CREATE SCHEMA` and `ALTER TABLE`. Renaming the table in place is not enough, because its primary key and indexes keep their names, which the migration may need for its own. Then clear the note, naming `20261220030000_add_api_keys`, and start again as above. The program that made the table now finds it as `set_aside."ApiKey"`.
+
+**A table named `SignInSettings` made by another program.** The log names `20261220040000_add_openid_sign_in`, and the database's message is `relation "SignInSettings" already exists`. As with `ApiKey` above, the migration was undone as a whole and the ones before it stay done. Move the other program's table into a schema of its own:
+
+```bash
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -c "CREATE SCHEMA IF NOT EXISTS set_aside;" -c 'ALTER TABLE "SignInSettings" SET SCHEMA set_aside;'
+```
+
+It should print `CREATE SCHEMA` and `ALTER TABLE`. Then clear the note, naming `20261220040000_add_openid_sign_in`, and start again as above. The program that made the table now finds it as `set_aside."SignInSettings"`.
+
+If the migration fails again, take the last lines of the log and open an issue with them. To have a working instance meanwhile, go back to the version you came from, as [Going back to the version you came from](#going-back-to-the-version-you-came-from) describes. When the log names 1.8.0's second or third migration, the first one has already changed the database, so going back to 1.7.0 means restoring the backup you took before the upgrade, as described there.
+
+If the log says `CrazyVTT needs PostgreSQL 13 or newer`, the backend stopped before running any migration, and nothing was changed: upgrade the database server, then start again.
+
+One message means starting again will not help: `Rows name a game system CrazyVTT does not know`, followed by a count for each kind of row. 1.8.0's first migration looks for it before it changes anything, so your data is as it was. A campaign, character, template or creature holds a game system that is none of CrazyVTT's own, which only an edit made to the database by hand can put there. Open an issue with the message.
+
+To have a working instance meanwhile, go back to 1.7.0, by checking out `v1.7.1`: 1.7.1 is 1.7.0 with a backend image that builds on the current base image. No backup needs restoring, because nothing was changed, but the note of the unfinished migration has to be cleared first, while the newer version's files are still in place. Checking out 1.7.0 with the note still there leaves the backend restarting as before, since 1.7.0 stops at the same note. From the CrazyVTT folder:
+
+```bash
+docker compose run --rm -u appuser --entrypoint ./node_modules/.bin/prisma backend migrate resolve --rolled-back 20261220020000_add_installed_game_systems
+git checkout v1.7.1
+docker compose up -d --build
+```
+
+1. The first line clears the note. It should say the migration is marked as rolled back.
+2. `git checkout v1.7.1` puts the older version's files in place, and the last line builds and starts it. `docker compose ps` should show the backend as `healthy` within a minute or two, and everything is as it was before the upgrade.
+
+Without Docker, run `npx prisma migrate resolve --rolled-back 20261220020000_add_installed_game_systems` from the `backend` folder, then `git checkout v1.7.1`, then the commands under [Without Docker](#without-docker) from `cd backend` on. To upgrade again later, run `git checkout main` before `git pull origin main`; the migration stops with the same message until the rows it counts are corrected.
+
 ### A container stops with "Permission denied", "Operation not permitted" or "Read-only file system"
 
 Each container gets only the Linux capabilities its start-up needs, and some have read-only files (see [Build and start the stack](#3-build-and-start-the-stack)). Something that needs one of the other capabilities, or writes where nothing may be written, fails, and the container's log says so. Find the line:
@@ -1700,17 +1896,41 @@ On a share that ignores owners, set the owner, or write permission for everyone,
 
 ### The site answers 502 after `docker compose up -d` recreated the backend
 
-The bundled nginx looks the backend and frontend up again within ten seconds of either being recreated, so this clears by itself. If it does not, your `nginx/nginx.conf` is an older or edited copy that still names `http://backend:4000` in its `proxy_pass` lines: when `docker compose up -d` recreates only the backend (after you change `.env`, for example), nginx keeps using the old container's address, and everything sent to the backend answers **502 Bad Gateway**. The pages load, but signing in fails, while `docker compose ps` shows the backend as `healthy`. Restart nginx so it finds the new one:
+The bundled nginx looks the backend and frontend up again within ten seconds of either being recreated, so this clears by itself. If it does not, the proxy is running an older or edited copy of `nginx/nginx.conf` that still names `http://backend:4000` in its `proxy_pass` lines: when `docker compose up -d` recreates only the backend (after you change `.env`, for example), nginx keeps using the old container's address, and everything sent to the backend answers **502 Bad Gateway**. The pages load, but signing in fails, while `docker compose ps` shows the backend as `healthy`. Restart nginx so it finds the new one:
 
 ```bash
 docker compose restart nginx
 ```
 
-It ends by printing `Container crazyvtt-nginx  Started`, and the site answers normally again. To stop it happening, put the shipped `nginx/nginx.conf` back and move your changes out of it, with the steps in the 1.5.2 upgrade notes in `CHANGELOG.md`: keep a copy of your changes, `git checkout nginx/nginx.conf`, pull, then put HTTPS in `nginx/conf.d/` and a proxy's addresses in `.env`. The `git stash` steps for `docker-compose.yml` do not suit this file: 1.5.2 reworked it, so a `git stash pop` of your old edits conflicts with most of it.
+It ends by printing `Container cozyvtt-nginx  Started`, and the site answers normally again. To stop it happening, find where the proxy gets that copy and put CrazyVTT's own back:
+
+| Where the copy comes from | How to tell | What to do |
+|---|---|---|
+| A mount of your own copy over the image's | `docker-compose.override.yml` has a line naming `nginx/nginx.conf` | Remove the line and run `docker compose up -d`, or bring your copy up to date with the release's file |
+| An edited file built into the image on your server | `git status` lists `nginx/nginx.conf` as `modified`, and you update with `--build` | Keep a copy of your changes, `git checkout nginx/nginx.conf`, then `docker compose up -d --build` |
+
+Then put what your copy was for where it follows releases: HTTPS in `nginx/conf.d/` and a proxy's addresses in `.env`, as [Your own proxy settings](#your-own-proxy-settings) says. The published proxy image, with no mount, always holds the release's own file and does not have this problem.
 
 ### Live features don't work (dice, token movement, chat)
 
-The page loads and you can log in, but nothing updates in real time. Your proxy is routing `/api` but not `/socket.io`. Add the `/socket.io/...` → backend route, and make sure your proxy allows WebSocket upgrades.
+The page loads and you can log in, but nothing updates in real time, and the Admin Panel's **Status** card shows **WS** as **Down** (see [Health Check Endpoint](#health-check-endpoint)). Your proxy is routing `/api` but not `/socket.io`. Add the `/socket.io/...` → backend route, and make sure your proxy allows WebSocket upgrades.
+
+### `docker compose pull` says an image does not exist, just after a release
+
+```
+failed to resolve reference "ghcr.io/cheekychinchilla/cozyvtt-backend:1.8.2": ... not found
+WARNING: Some service image(s) must be built from source
+```
+
+A release's images are published some minutes after its files reach `main`, once they have been built and tested. If you fetched the new `docker-compose.yml` in between, the version it names is not there yet. Wait a quarter of an hour and run `docker compose pull` again. Your running stack is not touched until `docker compose up -d`.
+
+### `docker compose up -d` tries to build and fails, in a folder with no source
+
+```
+unable to prepare context: path "/home/you/cozyvtt/backend" not found
+```
+
+Docker builds an image only when it cannot find the one `docker-compose.yml` names, and an install with no copy of the repository has nothing to build from. The usual cause is `COZYVTT_IMAGE_TAG` in `.env` naming a version that was never published (a typing mistake, or a version from before all three images were published). Correct or remove the line, then `docker compose pull` and `docker compose up -d`. It also happens straight after a release, as above.
 
 ### `git pull` refuses to update because of local changes
 
@@ -1718,7 +1938,10 @@ The page loads and you can log in, but nothing updates in real time. Your proxy 
 error: Your local changes to the following files would be overwritten by merge
 ```
 
-You edited a tracked file (usually `docker-compose.yml`). See [Updating after you've edited `docker-compose.yml`](#updating-after-youve-edited-docker-composeyml).
+You edited a tracked file, and the message names it.
+
+- **`docker-compose.yml`**: see [Updating after you've edited `docker-compose.yml`](#updating-after-youve-edited-docker-composeyml).
+- **`nginx/nginx.conf`, `nginx/locations.conf` or `nginx/trusted-proxies.envsh`**: set your change aside, update, and put it back, with the same `git stash`, `git pull origin main`, `git stash pop` steps as for `docker-compose.yml`. Then, if you build on your server, `docker compose up -d --build` builds your edited file into the proxy. If you run the published images, your edited file is no longer read unless you mount it: see [Your own proxy settings](#your-own-proxy-settings), which also says where a setting can live so that this does not happen again.
 
 ### Uploads fail on large files
 
@@ -1744,15 +1967,191 @@ docker compose up -d --build
 docker compose logs backend | grep -i migrat
 ```
 
-Database migrations run automatically via `prisma migrate deploy` on every startup. Downtime is typically under 30 seconds while containers restart.
+Database migrations run automatically via `prisma migrate deploy` on every startup. Downtime is typically under 30 seconds while containers restart; a release that changes many rows or writes large tables again, as 1.7.0 and 1.8.0 do, takes longer on a large instance. If the log says `Migration failed`, see [The backend keeps restarting, and its log says `Migration failed`](#the-backend-keeps-restarting-and-its-log-says-migration-failed).
 
 > **Back up before you upgrade.** See [Database Backups](#database-backups): one command, `./backend/scripts/backup.sh`, and back up `backend/uploads/` alongside it.
 
+### Running the published images
+
+This part is optional. Building on your own server, as the commands above do, keeps working exactly as before, and nothing here is needed for it.
+
+From 1.8.1, every release is also published as ready-built images, so a server can download them and skip the build, which is the slow part of an install or an update and the part that needs the most memory:
+
+| Image | What it is |
+|---|---|
+| `ghcr.io/cheekychinchilla/cozyvtt-backend` | The backend container |
+| `ghcr.io/cheekychinchilla/cozyvtt-frontend` | The frontend container |
+| `ghcr.io/cheekychinchilla/cozyvtt-proxy` | The proxy in front of the two: nginx with CrazyVTT's settings inside. |
+
+`ghcr.io` is the GitHub Container Registry, where GitHub stores images; pulling from it needs no account. The database has always been pulled ready built (`postgres`), and still is.
+
+**With the CrazyVTT folder or without it.** An install made with `git clone` keeps its folder and runs `git pull` at each update: `docker-compose.yml` there names the version of the images to run. An install with no copy of the repository needs only that file and a `.env`: see [Quick Install with the Published Images](#quick-install-with-the-published-images). Either way the proxy reads your own settings and certificates from `nginx/conf.d` and `nginx/certs` in the folder.
+
+**Which servers.** From 1.8.2 each image is made for two kinds of processor, and `docker compose pull` takes the one that fits your server with nothing to set:
+
+| Processor | Docker's name for it | Examples |
+|---|---|---|
+| 64-bit Intel and AMD | `linux/amd64` | Most rented servers and most PCs |
+| 64-bit ARM | `linux/arm64` | A Raspberry Pi 4 or 5 running a 64-bit system, an ARM cloud server, a Mac with Apple silicon |
+
+What is proved for ARM: at every release the ARM images are built on GitHub's ARM machines, started as a whole stack and put through the same browser tests as the Intel and AMD ones. What is not tried: a small board's memory and storage, and a kernel that hands out memory in 16K pages where most use 4K, which Raspberry Pi OS does by default on a Raspberry Pi 5. If a container of the published images stops or keeps restarting on such a board (`docker compose ps` shows it as `Exited` or `Restarting`), build on it instead, with `docker compose up -d --build` in a folder from `git clone`; that stays fully supported, and a report of what happened is welcome.
+
+To see what your ARM server is, on Raspberry Pi OS, Debian or Ubuntu:
+
+| Run | It prints | Meaning |
+|---|---|---|
+| `dpkg --print-architecture` | `arm64` | A 64-bit system: the published images fit |
+| | `armhf` | A 32-bit system, even on a 64-bit board: no published images |
+| `getconf PAGESIZE` | `4096` | 4K pages, as the images are tested |
+| | `16384` | 16K pages: not tried |
+
+A 32-bit ARM system (an older Raspberry Pi, or a 64-bit one running a 32-bit system) has no published images, and `docker compose pull` answers `no matching manifest` there. Building from source on 32-bit ARM has not been tried and is not supported.
+
+1.8.1's images were made for Intel and AMD alone. An ARM server asked for 1.8.1 downloads them without complaint, and then no container starts: `docker compose logs` shows `exec format error`. Run 1.8.2 or later there.
+
+**Which version you get.** `docker-compose.yml` names the images of the release your folder is at, such as `1.8.1`, so the images always match the files beside them. Each published version keeps its own tag for good: `1.8.1` is never replaced by a different build. Two more tags move with each release, `1.8` (the newest 1.8 release) and `latest` (the newest release of all). `latest` is only ever a finished release; nothing in between is published under it. CrazyVTT does not run `latest` by itself, and running it is not recommended: a newer image beside an older folder can be started with settings and folders it no longer expects, since `docker-compose.yml` in the folder is the older release's.
+
+#### Updating with the published images
+
+```bash
+git pull origin main
+docker compose pull
+docker compose up -d
+
+# Confirm migrations ran
+docker compose logs backend | grep -i migrat
+```
+
+1. `git pull origin main` brings the new release's files, among them the `docker-compose.yml` that names its images.
+2. `docker compose pull` downloads them. You should see `Pulled` beside each image.
+3. `docker compose up -d` recreates the containers whose image changed. `docker compose ps` should show the backend as `healthy` within a minute or two.
+   A container can keep running after `Pulled` appeared beside its image, and that is not a fault. The usual reason: one tag covers builds for several kinds of processor, and a pull downloads the new list even when only another processor's build changed. The build for your server is then the same as before, so there is nothing to recreate.
+
+Read the release's **Upgrading** notes and take a backup first, as for any update.
+
+If `docker compose pull` answers `pull access denied for cozyvtt-backend`, the folder is at a version older than 1.8.1, whose `docker-compose.yml` names images that only a build on your server makes. Run `git pull origin main` first, then pull again.
+
+Leave out `--build` here. With it, Docker builds the images on your server and uses those, whatever was pulled. That does no harm, and it is how you switch back.
+
+#### Switching an existing install to the published images
+
+Nothing is moved or converted. Your database, uploads, backups and settings stay where they are; only where the images come from changes.
+
+1. Update to 1.8.1 or newer the way you always have (`git pull origin main`, then `docker compose up -d --build`), and check the site works.
+2. Run:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+   The backend, frontend and proxy containers are recreated from the pulled images, as at any update.
+3. To check which you are running, ask the image for the commit it was built from:
+
+   ```bash
+   docker image inspect "$(docker inspect cozyvtt-backend --format '{{.Image}}')" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
+   ```
+
+   A published image prints a long string of letters and digits. An image built on your server prints an empty line.
+
+The images your server built under the old names are no longer used. To free the disk space they hold: `docker image rm cozyvtt-backend:latest cozyvtt-frontend:latest`. If Docker answers that there is no such image, there was nothing to remove.
+
+#### Switching back to building
+
+```bash
+docker compose up -d --build
+```
+
+This builds the images from your folder and recreates their containers from them. Nothing else changes, and you can switch again at any update.
+
+#### Running another published version (advanced)
+
+Most installs never need this. `COZYVTT_IMAGE_TAG` in `.env` chooses a published version other than the one `docker-compose.yml` names. Its use is trying a release candidate, a build published for testing before a release, such as `1.8.2-rc.1`:
+
+```bash
+# in .env
+COZYVTT_IMAGE_TAG=1.8.2-rc.1
+```
+
+Then `docker compose pull` and `docker compose up -d`. Take a backup first: a candidate may change the database, and an older version cannot read a newer database. Remove the line to return to the version your folder names. While the line is there, `git pull` no longer changes which images run, so do not leave it behind.
+
+#### Checking where an image came from (optional)
+
+Each published image carries a signed record of the commit and the build that produced it. With the [GitHub command-line tool](https://cli.github.com/) installed and signed in:
+
+```bash
+gh attestation verify oci://ghcr.io/cheekychinchilla/cozyvtt-backend:1.8.1 --owner CheekyChinchilla
+```
+
+It should print `Verification succeeded!`, then the repository and the workflow that built the image, which should be `CheekyChinchilla/CozyVTT` and `.github/workflows/release.yml`. The same works for `cozyvtt-frontend` and `cozyvtt-proxy`.
+
+### Going back to the version you came from
+
+A release's **Upgrading** notes say how to go back from it. Where the release changed the database, the older version cannot read it, and going back means restoring the backup you took before the upgrade. That is so for 1.7.0: 1.6.0 and older know neither the new names of the game systems and the GM's role nor the rebuilt Horror d100 sheet. It is so for 1.8.0 too, which keeps the game systems in a table of their own that 1.7.0 does not know. For that change 1.8.0 also has a second way back, which keeps what you did since the upgrade, described [below](#putting-the-game-systems-back-as-170-keeps-them-without-a-restore-optional). Everything done since the upgrade goes with the restore.
+
+From the CrazyVTT folder, with your own backup's name in the second line and the version you came from in the third (here 1.7.0, going back from 1.8.0). The tag for 1.7.0 is `v1.7.1`, which is 1.7.0 with a backend image that builds on the current base image:
+
+```bash
+docker compose stop backend
+./backend/scripts/restore.sh ./backups/cozyvtt_20260101_030000.sql.gz
+git checkout v1.7.1
+docker compose up -d --build
+```
+
+1. The first line stops the backend, so the newer version cannot bring the restored database up to date again. The database keeps running, which the restore needs.
+2. The restore asks you to type `yes` and prints `Restore complete`. Leave out the restart it suggests: the last line starts the backend. The restore ends every sign-in, so everyone signs in again afterwards.
+3. `git checkout v1.7.1` puts the older version's files in place, and the last line builds and starts it. `docker compose ps` should show the backend as `healthy` within a minute or two.
+
+A backup from the Admin Panel is a `.zip` holding the database and the uploaded files. Take the database out of it for the restore script, put the uploaded files back, and delete the working copy, which holds every credential. These lines go in place of the second line above:
+
+```bash
+(umask 077; sudo unzip -p backend/backups/backup-2026-01-01T03-00-00.zip database.sql | gzip > restore-me.sql.gz)
+./backend/scripts/restore.sh restore-me.sql.gz
+sudo unzip -o backend/backups/backup-2026-01-01T03-00-00.zip 'uploads/*' -d backend/
+rm restore-me.sql.gz
+```
+
+Without Docker, the order is the same: stop the backend the way you run it (`pm2 stop cozyvtt-backend`), restore the backup with `DATABASE_URL` set, as [Via the included scripts](#via-the-included-scripts) shows, run `git checkout v1.7.1`, then run the commands under [Without Docker](#without-docker) from `cd backend` on, which install, build and start the older version.
+
+Afterwards, have everyone reload their CrazyVTT tabs: a page still open from the newer version sends requests the older one refuses. To upgrade again later, run `git checkout main` before `git pull origin main`.
+
+Campaign archives and character files go forward only, too. A file exported by an older version imports into a newer one. One exported by 1.7.0 names the game systems by their new names, so 1.6.0 and older refuse such a character file, and import such a campaign archive with no game system and without its drawings for the GM alone.
+
+#### Putting the game systems back as 1.7.0 keeps them, without a restore (optional)
+
+Restoring the backup, above, always works. This way is for an instance that has been played on since the upgrade to 1.8.0 and wants to keep that play. It runs a script that takes back one change to the database, the one that gave the game systems a table of their own, and covers nothing else. 1.8.0's two other changes to the database stay in place: the API keys table, with the instance's **Allow API Keys** setting and each account's **API Keys** badge, and the settings for signing in through an identity provider, with each account's link to the provider. 1.7.0 uses neither, and an upgrade later finds both already there. Every campaign, character, template and creature keeps its game system, and every dice roll made since the upgrade stays with its total.
+
+The script needs every game system package you imported to be removed first, from the Admin Panel. If one is still installed it stops and changes nothing. Removing a package that something is on converts it for good: its characters become Flexible sheets and its campaigns have no game system (see [Game systems](USER_GUIDE.md#game-systems-admins) in the User Guide). If you need those characters as they were, restore the backup instead.
+
+From the CrazyVTT folder, still on 1.8.0:
+
+```bash
+docker compose stop backend
+docker compose exec -T database psql -U cozyvtt -d cozyvtt -v ON_ERROR_STOP=1 < backend/prisma/reverse/add_installed_game_systems.sql
+git checkout v1.7.1
+docker compose up -d --build
+```
+
+1. The first line stops the backend, so nothing writes to the database while it changes. The database keeps running.
+2. The second line runs the script inside the database container. `-U` and `-d` are the database's user and name: put your own in place of `cozyvtt` if you set `DATABASE_USER` or `DATABASE_NAME` in `.env`. Its last line of output should be `COMMIT`. If it prints `ERROR:` instead, nothing was changed: read the reason, and do not go on to the third line.
+3. The last two lines put 1.7.0's files in place, from the tag `v1.7.1`, and start it. `docker compose ps` should show the backend as `healthy` within a minute or two.
+
+The script works as a single step that is undone as a whole if any part of it fails. Take a backup first all the same (`./backend/scripts/backup.sh`, before the first line). To upgrade again later, run `git checkout main` before `git pull origin main`; the upgrade then runs the first migration again, and leaves the API keys table and the sign-in settings, which are still there, as they are.
+
+**Accounts that sign in only through your identity provider.** This matters only if anyone has signed in through an identity provider (see [Signing In Through an Identity Provider](OPENID_CONNECT.md)). An account made at its first sign-in through the provider, or linked to it by email, has no password, and 1.7.0 has no button for the provider. On 1.7.0 such an account:
+
+- cannot sign in: a password typed for it is refused with "Invalid email or password", as a wrong one is;
+- stays signed in where it already was, until it signs out or the sign-in ends;
+- shows in the Admin Panel's **Users** tab like any other account, and an administrator can rename or delete it there;
+- can be given a password, after which it signs in with that password: with **Forgot password?** on the sign-in page, if your instance sends email, or by an administrator with the **Pwd** button beside it in **Users**, then **Generate Temporary Password** or **Send Reset Link**.
+
+Accounts that have a password as well sign in with it as before. **If you sign in only through the provider yourself, have another administrator give you a password before you go back**, with the same **Pwd** button in 1.8.0, which cannot reset your own: otherwise, on an instance that sends no email, nobody may be left who can sign in as an administrator. With no other administrator, restore the backup instead, as above. After an upgrade to 1.8.0 again, the provider signs these accounts in as before, and a password given to one in the meantime keeps working beside it.
+
 ### One-off data migration (only if upgrading from before 1.3.0)
 
-**None of 1.4.0, 1.5.0, 1.5.1, 1.5.2, 1.5.3, 1.5.4 and 1.6.0 needs a manual step here**: their database migrations run automatically, and 1.5.1, 1.5.2 and 1.5.4 have none. Only one of them changes existing data: 1.5.3 clears the author of any custom creature whose account had already been deleted, and keeps the creature. (1.5.0 has four things to know after the upgrade, all in the changelog's upgrade note: backups now live in `backend/backups/`, MFA backup codes must be regenerated, a production instance refuses to start while `DATABASE_PASSWORD` is still the placeholder, and an install without Docker needs the database role to own the database before a backup can be restored.) This section applies only if you have characters created on a version **before 1.3.0** and never ran it.
+**None of 1.4.0, 1.5.0, 1.5.1, 1.5.2, 1.5.3, 1.5.4, 1.6.0, 1.7.0, 1.7.1, 1.8.0, 1.8.1 and 1.8.2 needs a manual step here**: their database migrations run automatically, and 1.5.1, 1.5.2, 1.5.4, 1.7.1, 1.8.1 and 1.8.2 have none. Two of them change existing data: 1.5.3 clears the author of any custom creature whose account had already been deleted, and keeps the creature; 1.7.0 gives the stored game systems and the GM's role their new names, and on its first start converts every Horror d100 character and character template to the sheet rebuilt on the open rules, keeping the old values in each sheet, before it lets anyone in. The backend log says how many it converted, and names any sheet that kept values it could not place or could not be converted (`docker compose logs backend | grep -i "Horror d100"`); a sheet it could not convert is still shown converted, and the next start tries it again. (1.5.0 has four things to know after the upgrade, all in the changelog's upgrade note: backups now live in `backend/backups/`, MFA backup codes must be regenerated, a production instance refuses to start while `DATABASE_PASSWORD` is still the placeholder, and an install without Docker needs the database role to own the database before a backup can be restored.) This section applies only if you have characters created on a version **before 1.3.0** and never ran it.
 
-Characters made from the built-in templates of those versions keep some of their content in fields the sheet no longer reads: a Pathfinder 2e character's strikes and class features, and a D&D 5e character's languages, personality traits, ideals, bonds, flaws and allies. Saving a character moves its own content to the right place. Until a character is saved or moved, though, a Pathfinder 2e sheet shows no strikes or class features. Run this once to move every character at once:
+Characters made from the built-in templates of those versions keep some of their content in fields the sheet no longer reads: a Fantasy d20 character's strikes and class features, and a 5E character's languages, personality traits, ideals, bonds, flaws and allies. Saving a character moves its own content to the right place. Until a character is saved or moved, though, a Fantasy d20 sheet shows no strikes or class features. Run this once to move every character at once:
 
 ```bash
 # See what would change, without writing anything
@@ -1768,7 +2167,7 @@ What to expect:
 
 - The dry run prints how many characters it looked at, then each character it would change, with its name, game system and id, and a line for each change, for example `moved 2 attack(s) to strikes`.
 - Nothing is deleted that has not been moved. Where a character already has its own text, the older text is added after it, and where there is no room for it, for example a second player name, the old field is left as it is and the character is listed under "keep something in an older field" so you can look at it.
-- You do not need to stop the stack. A player who saves, or a DM who changes hit points, while it runs keeps that change.
+- You do not need to stop the stack. A player who saves, or a GM who changes hit points, while it runs keeps that change.
 - If it prints an error, or says a character changed while being written, it ends with an error status; run it again. Running it twice is harmless.
 
 Details in
@@ -1831,7 +2230,8 @@ Before going live:
 - [ ] **CORS_ORIGIN** — Set to your specific domain, not a wildcard
 - [ ] **Setup finished** — The setup wizard has been completed, so `curl -s https://your-domain.com/api/setup/status` prints `"setupCompleted":true`. Until then the wizard, protected by the setup token, is the only thing the instance offers
 - [ ] **Registration** — **Enable Public Registration** is **off** for private instances. You choose this in the setup wizard, and can change it later with **Allow Public Registration** in **Admin → Settings**
-- [ ] **Admin MFA** — Every administrator account has two-factor authentication on. CrazyVTT requires it: an administrator without it sees a banner for 7 days, then can only set it up, change their password or sign out
+- [ ] **API keys** — **Allow API Keys** in **Admin → Settings** stays off (it starts off) unless someone needs a script to act as their account, and the **API Keys** badge in **Admin → Users** goes only to the accounts that need it. After restoring a backup, look through **API keys on this instance** in **Settings** and revoke any key that should not be working: a restore brings back the keys the backup held (see [API keys](USER_GUIDE.md#api-keys))
+- [ ] **Admin MFA** — Every administrator account has two-factor authentication on. CrazyVTT requires it: an administrator without it sees a banner for 7 days, then can only set it up, change their password or sign out. The one exception is an administrator only your identity provider signs in while **Leave two-factor authentication to the provider** is on: make sure the provider asks that administrator for a second factor ([Without a password](OPENID_CONNECT.md#without-a-password))
 - [ ] **Backups tested** — Automated backups configured and a restore drill completed successfully
 - [ ] **Upload isolation** — `backend/uploads/` is served only through authenticated backend endpoints, not directly by the web server
 - [ ] **Security headers** — CrazyVTT sends its own (Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy) from the container that serves the app page, so they arrive whether you use the bundled Nginx or your own proxy. A manual install has no such container: its Nginx example in [Manual Deployment](#manual-deployment) sets them in `location /`. Confirm with `curl -sI https://your-host/ | grep -i content-security`. If your proxy strips or overwrites response headers, stop doing that. **HSTS**: the backend already sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` with every answer from `/api`, so a browser that has used the instance over HTTPS keeps that name on HTTPS for a year (see [HTTPS is remembered by browsers](#https-is-remembered-by-browsers)). The app page itself carries it only if you turn on the commented line in the `nginx/conf.d/https.conf` example
@@ -1840,8 +2240,9 @@ Before going live:
 - [ ] **OS updates** — A plan exists for keeping the host OS and Docker up to date
 - [ ] **Brute-force protection** — `fail2ban` (or equivalent) is configured to block IPs hammering `/api/auth/login` and SSH; CrazyVTT's own limits are 5 failed sign-ins per 15 minutes per visitor address and 10 per hour per account from everywhere (each lock is noted in **Admin → Activity**), but a host-level ban catches scanners earlier
 - [ ] **Visitor addresses** — CrazyVTT sees each visitor's own address, not your tunnel's or proxy's. Check it as described in [Visitor addresses and sign-in limits](#visitor-addresses-and-sign-in-limits)
-- [ ] **Stable update plan** — You watch the [CrazyVTT repo](https://github.com/CheekyChinchilla/CrazyVTT) for releases and apply security patches promptly (no auto-update is bundled — that's your choice)
+- [ ] **Stable update plan** — You watch the [CrazyVTT repo](https://github.com/Leo-Expose/CrazyVTT) for releases and apply security patches promptly (no auto-update is bundled — that's your choice)
 - [ ] **Vulnerability reporting path** — You've read [SECURITY.md](../SECURITY.md) and know how to report issues responsibly
+- [ ] **Credits reachable**: if other people use your instance, **About CrazyVTT** still opens from the sign-in page, the dashboard, the profile page and a campaign's **Campaign Info** panel. The licences of the game rules CrazyVTT uses ask for their credits wherever the rules are used, and that window is where CrazyVTT shows them. If you change the app, keep the window and its credits as they are (see [Credits](USER_GUIDE.md#credits))
 - [ ] **Origin hidden (optional but recommended)** — Instance is fronted by a Cloudflare Tunnel, Tailscale Funnel, or equivalent so the server's real IP is never exposed (see below)
 
 ---
@@ -1922,7 +2323,7 @@ Alternatives in the same family: **Tailscale Funnel** (P2P, no third-party termi
 
 CrazyVTT keeps a description of its HTTP routes in [`backend/docs/API_DOCUMENTATION.yaml`](../backend/docs/API_DOCUMENTATION.yaml) (an OpenAPI 3.0 file), and of its live-connection events in [`backend/docs/WEBSOCKET_DOCUMENTATION.md`](../backend/docs/WEBSOCKET_DOCUMENTATION.md). They are for developers. Running an instance needs neither, and there is nothing to set up or host.
 
-They describe what the web client calls. That is **not a public API**: it is not versioned, carries no compatibility promise, and can change in any release. A program can still use it by signing in as a user, and it then acts with that user's permissions. The [Community Projects](../README.md#community-projects) section of the README says more.
+They describe what the web client calls. That is **not a public API**: it is not versioned, carries no compatibility promise, and can change in any release. A program can still use it, by signing in as a user or, once an administrator turns on **Allow API Keys**, with a personal API key that user made (see [API keys](USER_GUIDE.md#api-keys)), and it then acts with that user's permissions. The [Community Projects](../README.md#community-projects) section of the README says more.
 
 ### Reading it
 
@@ -1942,7 +2343,7 @@ There is no need to serve it from your instance. The bundled nginx only sees its
 The routes are the same whether the file is published or not, since the web client's own code shows them to anyone who loads the page. What protects an instance is:
 
 - every request is checked on the server: that the caller is signed in, their role in the campaign, and that they may touch what they ask for (`backend/src/middleware/` and `backend/src/services/permissions.ts`)
-- rate limits: 5 failed sign-ins per 15 minutes and 10 new accounts per hour from one address, 300 requests a minute from one address, 30 uploads a minute per user, 20 campaign imports, 20 import previews and 20 campaign exports an hour per user, one at a time, 20 campaign invitation emails an hour per DM, and a limit per account on every kind of event sent to the live table (chat, dice, token moves, the DM's controls), set far above what a game sends
+- rate limits: 5 failed sign-ins per 15 minutes, 20 wrong API keys per 15 minutes and 10 new accounts per hour from one address, 5 changes of one's own email address an hour per account, 300 requests a minute from one address, 30 uploads a minute per user, 20 campaign imports, 20 import previews and 20 campaign exports an hour per user, one at a time, 20 campaign invitation emails an hour per GM, and a limit per account on every kind of event sent to the live table (chat, dice, token moves, the GM's controls), set far above what a game sends
 - uploads checked by what the file contains, not by its name or the type it claims
 - Argon2id password hashing and a strong `SESSION_SECRET`
 - security headers on every response: from helmet on the API, and from the frontend container on the app page (the manual install's Nginx example sets them itself)

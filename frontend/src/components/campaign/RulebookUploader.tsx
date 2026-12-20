@@ -1,6 +1,6 @@
 // ============================================
 // RulebookUploader
-// DM-only component for uploading rulebook PDFs/EPUBs
+// GM-only component for uploading rulebook PDFs/EPUBs
 // ============================================
 
 import { useState, useCallback } from 'react';

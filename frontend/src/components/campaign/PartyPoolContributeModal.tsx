@@ -41,9 +41,9 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
 
   const campaignId = campaign?.id;
   const gameSystem = campaign?.gameSystem;
-  const isDnD = gameSystem?.startsWith('DND') || gameSystem === 'PATHFINDER_2E';
+  const isDnD = gameSystem?.startsWith('DND') || gameSystem === 'FANTASY_D20';
   const isShadowrun = gameSystem === 'SHADOWRUN_6E';
-  const isCoC = gameSystem === 'CALL_OF_CTHULHU_7E';
+  const isCoC = gameSystem === 'HORROR_D100';
 
   // Load characters and their currency
   const loadCharacters = useCallback(async () => {
@@ -51,10 +51,10 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
     setLoading(true);
     try {
       const { roster } = await api.getCampaignCharacters(campaignId);
-      // Filter to current user's characters (or all if DM)
+      // Filter to current user's characters (or all if GM)
       const userChars = roster.flatMap(member =>
         member.characters
-          .filter(c => userRole === 'DM' || c.userId === user?.id)
+          .filter(c => userRole === 'GM' || c.userId === user?.id)
           .map(c => ({ id: c.id, name: c.name, userId: member.userId }))
       );
       
@@ -63,10 +63,10 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
         userChars.map(async char => {
           try {
             const { total } = await api.getTotalCurrency(campaignId, char.id);
-            const formatted = formatPoolCurrency(total, gameSystem || 'DND_5E');
+            const formatted = formatPoolCurrency(total, gameSystem || 'FIFTH_EDITION');
             return { ...char, currency: total, formatted };
           } catch {
-            return { ...char, currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }, formatted: formatPoolCurrency({ cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }, gameSystem || 'DND_5E') };
+            return { ...char, currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }, formatted: formatPoolCurrency({ cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 }, gameSystem || 'FIFTH_EDITION') };
           }
         })
       );
@@ -126,7 +126,7 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
         amounts,
         description: description.trim(),
       });
-      showToast(`Contributed ${formatPoolCurrency(amounts, gameSystem || 'DND_5E').display} to ${pool.name}`, 'success');
+      showToast(`Contributed ${formatPoolCurrency(amounts, gameSystem || 'FIFTH_EDITION').display} to ${pool.name}`, 'success');
       onSuccess();
     } catch (err) {
       setError(apiErrorMessage(err) ?? 'Failed to contribute');
@@ -144,7 +144,7 @@ export default function PartyPoolContributeModal({ isOpen, onClose, pool, onSucc
 
   if (!isOpen) return null;
 
-  const formattedAmounts = formatPoolCurrency(amounts, gameSystem || 'DND_5E');
+  const formattedAmounts = formatPoolCurrency(amounts, gameSystem || 'FIFTH_EDITION');
 
   return (
     <Modal open={isOpen} onClose={handleClose} title={`Contribute to ${pool.name}`} size="md">

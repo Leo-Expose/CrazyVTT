@@ -11,14 +11,14 @@ describe('overrideService (Backend)', () => {
     fieldPath: 'hp.current',
     previousValue: 12,
     newValue: 30,
-    reason: 'DM fiat: heroic recovery',
+    reason: 'GM fiat: heroic recovery',
     visibility: OverrideVisibility.DM_ONLY,
     overriddenById: 'user-dm',
     overriddenAt: new Date(),
     revertedAt: null,
     revertedById: null,
     revertReason: null,
-    overriddenBy: { id: 'user-dm', displayName: 'DM Alice' },
+    overriddenBy: { id: 'user-dm', displayName: 'GM Alice' },
   };
 
   afterEach(() => {
@@ -37,7 +37,7 @@ describe('overrideService (Backend)', () => {
       fieldPath: 'hp.current',
       previousValue: 12,
       newValue: 30,
-      reason: 'DM fiat: heroic recovery',
+      reason: 'GM fiat: heroic recovery',
       overriddenById: 'user-dm',
     });
 

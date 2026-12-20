@@ -1,6 +1,6 @@
 /**
- * DM Review Panel
- * Sidebar for DMs to review, suggest, lock, override character changes
+ * GM Review Panel
+ * Sidebar for GMs to review, suggest, lock, override character changes
  * and manage conflicts
  */
 
@@ -69,7 +69,7 @@ interface PresenceUser {
   fieldPath?: string;
   cursorPosition?: { x: number; y: number };
   lastActive: number;
-  isDM?: boolean;
+  isGM?: boolean;
 }
 
 interface DMReviewPanelProps {
@@ -125,7 +125,7 @@ export function DMReviewPanel({
         setHistory(historyRes.changes || []);
         setHasMoreHistory(historyRes.total > 50);
       } catch (error) {
-        console.error('Failed to load DM review data:', error);
+        console.error('Failed to load GM review data:', error);
         showToast('Failed to load review data', 'error');
       } finally {
         setLoading(false);
@@ -323,7 +323,7 @@ export function DMReviewPanel({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="DM Review Panel"
+      title="GM Review Panel"
       size="lg"
       className="max-h-[90vh] flex flex-col"
     >
@@ -415,7 +415,7 @@ export function DMReviewPanel({
                             <X className="w-4 h-4" />
                           </Button>
                         </Tooltip>
-                        <Tooltip content="Force resolution (DM decides)">
+                        <Tooltip content="Force resolution (GM decides)">
                           <Button
                             variant="ghost"
                             size="sm"
@@ -556,8 +556,8 @@ export function DMReviewPanel({
                       <div className="flex-1">
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-ink">{user.displayName}</span>
-                          {user.isDM && (
-                            <span className="px-2 py-0.5 text-xs rounded bg-brand/20 text-brand-ink">DM</span>
+                          {user.isGM && (
+                            <span className="px-2 py-0.5 text-xs rounded bg-brand/20 text-brand-ink">GM</span>
                           )}
                         </div>
                         {user.fieldPath && (

@@ -2,17 +2,15 @@
  * Facts recorded in more than one place, with nothing keeping them in
  * step but a comment. A comment is not a check, so these are.
  *
- * The nginx stamp. `docker compose up -d --build` leaves a running container
- * alone unless its definition changed, and the nginx template is a mounted
- * file, not part of the definition. A change to it reaches an upgraded
- * instance only if something in the nginx service's definition changes too.
- * `NGINX_CONF_STAMP` is that something, and it has to change every time the
- * template does, so it is required to be the template's hash. The same holds
- * for every other single file the service mounts from the repository (the
- * script that renders the trusted proxies, among them): a mount of one file
- * keeps the file it found when the container was made, so an edited copy is
- * not seen until the container is made again. The stamp covers them all,
- * read from the service's own list of mounts.
+ * The proxy image. nginx/Dockerfile copies three files into the image
+ * docker-compose.yml runs as the proxy, and nginx/.dockerignore lets the
+ * build see those three and nothing else of the folder, where a self-hoster
+ * keeps a certificate's key and settings of their own. The two lists are
+ * held to each other, each file to the path nginx reads it from, and the
+ * compose file to mounting no single file of the repository over them: a
+ * mounted copy would hide the image's, and a changed file would no longer
+ * be a changed image, which is what makes Compose recreate the container
+ * on an upgrade.
  *
  * The database client. The backend image installs a pinned PostgreSQL client
  * major for pg_dump and psql, and the server image is pinned separately in
@@ -26,13 +24,18 @@
  * The password rule's special characters, checked in the browser as you type
  * and decided on the server. The email address check, likewise.
  *
+ * What someone who may not change their own email address is told: the
+ * server refuses with it and Profile shows it in place of Change Email. And
+ * the fields the server adds to the signed-in user, which the frontend's
+ * User declares.
+ *
  * The combat state. The server sends it and the client reads it, and each
  * package declares it; the first field added to it after the split already
  * disagreed (required on one side, optional on the other). The fields are
  * compared here, comments aside.
  *
  * The map limits. The server enforces them and the map dialogs offer what
- * they allow; a dialog offering more than the server takes is a map the DM
+ * they allow; a dialog offering more than the server takes is a map the GM
  * fills in and cannot save. The file is kept identical in both packages.
  *
  * The socket flood ceilings, applied by the server and listed in the
@@ -45,7 +48,7 @@
  *
  * The Invite Player search limits: the shortest search that matches part of
  * a name and the most matches one search returns. The server applies them and
- * the Invite Player dialog tells the DM what they are. The file is kept
+ * the Invite Player dialog tells the GM what they are. The file is kept
  * identical in both packages.
  *
  * The character sheet limits. The server refuses a sheet over them and the
@@ -59,6 +62,11 @@
  * The limits on a token's conditions. The server refuses a token over them and
  * the token editor's condition box stops at them. The file is kept identical in
  * both packages.
+ *
+ * The conditions that cancel advantage on initiative. The initiative rules read
+ * them from a 5E sheet by the name its condition boxes write, in lower case,
+ * and the boxes come from the list of conditions the browser keeps. A name the
+ * rules read that no box writes would never cancel anything.
  *
  * The limits on a campaign's name and description. The server refuses a
  * campaign over them and the campaign dialogs stop each box at them. The file
@@ -86,7 +94,7 @@
  * same list, and refused Ogg, WAV and Markdown files the server takes while
  * its own list differed. The file is kept identical in both packages.
  *
- * The Campaign Settings the server sends every member's page when the DM
+ * The Campaign Settings the server sends every member's page when the GM
  * saves them, `campaign.settings.updated`: Players may draw was added to
  * the route, and the payload is declared on each side.
  *
@@ -112,7 +120,7 @@
  * The kinds of thing that can use an asset. The server lists them when it
  * refuses to delete one, the client describes each kind and drops a kind it
  * does not know, and the API document lists them; a kind added on the server
- * alone shows the DM a shorter list than the server sent.
+ * alone shows the GM a shorter list than the server sent.
  *
  * The themes and fonts. The server accepts a theme or font only from its
  * list, for a user's preferences and the instance's default theme alike; a
@@ -154,7 +162,10 @@
  * what is stored, and the frontend type every sheet component trusts. The
  * frontend cannot import the schema, so the TypeScript compiler compares the
  * two here, field by field: names, whether a field can be absent or null,
- * arrays and the values a field takes (helpers/sheetTypeParity.ts).
+ * arrays and the values a field takes (helpers/sheetTypeParity.ts). The
+ * rebuilt Horror d100 sheet's skills block is written out in its schema and
+ * listed in the rules (utils/rules/horrorD100.ts) with each skill's base
+ * chance; the two name the same skills.
  *
  * The Basic Flexible sheet. The server offers it as a starter sheet, and its
  * four sections are the Flexible editor's Attributes, Skills, Inventory and
@@ -165,9 +176,15 @@
  * one by one, and one missing there is a change players are never sent. The
  * types are declared in each package, and compared here.
  *
- * The game systems. The database decides them (the GameSystem enum in
- * prisma/schema.prisma), the backend re-exports Prisma's, and the frontend
- * declares its own enum, which has to name the same values.
+ * The game systems. The rules file both projects share lists the ones
+ * CrazyVTT ships (BUILT_IN_SYSTEM_IDS in utils/rules/systemRules.ts); the
+ * backend names each by its stored value (GameSystem in
+ * game-systems/index.ts), and the frontend declares its own enum, which has
+ * to name the same ones. In the database each is a row of
+ * InstalledGameSystem, and a model that names a system refers to a row; the
+ * schema has no enum of them. The values older versions used are
+ * read through an alias table, held once in each package
+ * (legacy/gameSystemAliases.ts), and the two copies are the same file.
  *
  * The columns of a map. What a member is sent of a map is built from three
  * lists in utils/spirit-layer.ts: the columns sent to everyone as stored, the
@@ -178,7 +195,7 @@
  * document's map list and campaign fetch what the first list selects.
  *
  * The Universal VTT import's longest wait. An import waits for its turn and
- * then runs, each up to a limit (services/uvttImportQueue.ts), so the DM is
+ * then runs, each up to a limit (services/uvttImportQueue.ts), so the GM is
  * told why it failed before the bundled nginx gives up on the request and
  * shows a proxy error instead. Both limits together, and five seconds more,
  * stay within the proxy_read_timeout of the location in nginx/locations.conf
@@ -190,13 +207,20 @@
  * the schemas they parse their bodies with and the fields they take from
  * req.body by name. A password field the list missed is refused, and an
  * account whose password holds the character could not use it there.
+ *
+ * Where a game system is named. What the app knows about a system is in its
+ * registry entry (game-systems/registry.ts and utils/rules/systemRules.ts),
+ * and code asks the entry in place of comparing identifiers. A source file
+ * that writes a system's identifier is therefore one of a short list with a
+ * reason each, or one of the files that still compare identifiers, listed by
+ * path; a file leaves that list when it stops, and never joins it.
  */
 
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { RESTORE_TRAILER } from '../utils/pgRestore';
 import { sessionSecretProblem } from '../config/sessionSecret';
+import { OWN_EMAIL_HELD_BY_PROVIDER } from '../services/signInSettings';
 import { SOCKET_CEILINGS, SOCKET_EVENTS_PER_SECOND, type CeilingWindow } from '../websocket/shared';
 import { MAX_QUEUED_PACKETS, MAX_QUEUED_BYTES, MAX_QUEUED_BYTES_PER_USER } from '../websocket/outgoingQueue';
 import { REVEALS_PER_SECOND } from '../websocket/handlers/exploration';
@@ -206,7 +230,7 @@ import ts from 'typescript';
 import { flexibleBasicTemplate } from '../utils/character-templates/flexible-templates';
 import { IMPORT_LIMITS } from '../validators/campaignImport';
 import { WallSegmentSchema, LightSourceSchema } from '../validators/walls';
-import { ChatMessageSchema } from '../validators/chat';
+import { CHAT_TYPES, ChatMessageSchema } from '../validators/chat';
 import { DRAWING_AUDIENCES, DRAWING_KINDS, DRAWING_LAYERS } from '../validators/drawingLimits';
 import {
   NewDrawingSchema, DrawingPreviewSchema, DrawingAddEventSchema, DrawingRemoveEventSchema, DrawingClearMineEventSchema,
@@ -214,11 +238,32 @@ import {
 } from '../validators/drawings';
 import { UVTT_IMPORT_MAX_WAIT_MS, UVTT_IMPORT_TIME_LIMIT_MS } from '../services/uvttImportQueue';
 import { Prisma, type MapDrawing } from '@prisma/client';
+import { GameSystem, SUPPORTED_GAME_SYSTEMS, isSupportedGameSystem } from '../game-systems';
+import { BUILT_IN_SYSTEM_IDS } from '../utils/rules/systemRules';
 import { drawingForArchive } from '../services/mapDrawings';
 import { MAP_FIELDS_SENT_TO_EVERYONE, MAP_FIELDS_DECIDED_PER_RECIPIENT, MAP_FIELDS_NEVER_SENT } from '../utils/spirit-layer';
 import { PASSWORD_FIELDS } from '../middleware/nulCharacter';
 import { PICTURE_LIMITS } from '../utils/pictureLimits';
 import { PICTURE_SIZE_LIMITS } from '../validators/pictureSizeLimits';
+import { FIFTH_EDITION_CHECK_DISADVANTAGE_CONDITIONS } from '../utils/rules/initiative';
+import { HORROR_D100_FIXED_SKILLS, HORROR_D100_SPECIALISED_SKILLS } from '../utils/rules/horrorD100';
+import { HorrorD100SheetSchema } from '../validators/game-systems/horrorD100Sheet.schema';
+import { PACKAGE_FIELD_ID_PATTERN, PACKAGE_NUMBER_MAX } from '../validators/game-systems/sheetLimits';
+import { PACKAGE_ISSUES_LISTED } from '../validators/systemPackage';
+import { ARCHIVE_PACKAGE_FILE } from '../validators/campaignImport';
+import { PACKAGE_RESERVED_IDS } from '../validators/systemPackage/schema';
+import { readStoredPackage } from '../validators/systemPackage/read';
+import { exampleCopy } from '../validators/systemPackage/__fixtures__/refused/cases';
+import { withGmOnlyParts } from './helpers/gmOnlyPackage';
+import { openPartIds, provenOpenPartIds } from '../game-systems/gmOnlyMarks';
+import {
+  BUNDLED_PROXY_ANSWER_MS, HEAVIEST_ACCOUNTS_TRANSACTION, PACKAGE_FILE_READ_MS, REPLACING_LOCK_WAIT_MS, REPLACING_TRANSACTION,
+} from '../services/installedGameSystems';
+import { PACKAGE_RETIRED_KEY } from '../utils/rules/packageRetired';
+import { PACKAGE_SHEET_ID_MAX, PACKAGE_SHEET_ISSUES_LISTED, PACKAGE_SHEET_NUMBER_MAX } from '../utils/rules/packageSheet';
+import { CREATURE_HIT_POINTS_MAX } from '../utils/rules/packageCreatures';
+import { STAT_BLOCK_LIMITS } from '../validators/statBlockLimits';
+import { GUARDED_TRANSACTION_MS, PACKAGE_ROW_WAIT_MS } from '../services/statBlockInCampaign';
 
 const root = path.resolve(__dirname, '../../..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -226,7 +271,7 @@ const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 /**
  * The single files the nginx service mounts from the repository, in the
  * order its volumes list them. A mounted folder (certificates, local
- * settings) is left out: a folder mount sees its files change.
+ * settings) is left out: those are the self-hoster's own.
  */
 function nginxMountedFiles(compose: string): string[] {
   const start = compose.indexOf('\n  nginx:\n');
@@ -236,18 +281,7 @@ function nginxMountedFiles(compose: string): string[] {
   const service = end === -1 ? rest : rest.slice(0, end + 1);
   return [...service.matchAll(/^ {6}- \.\/([^:\s]+):/gm)]
     .map((m) => m[1])
-    .filter((rel) => fs.statSync(path.join(root, rel)).isFile());
-}
-
-/**
- * The stamp those files call for: the first twelve hex digits of the SHA-256
- * of each file's path and contents, with line endings normalised so a Windows
- * checkout agrees.
- */
-function nginxStampFor(files: string[]): string {
-  const hash = crypto.createHash('sha256');
-  for (const rel of files) hash.update(`${rel}\n${read(rel).replace(/\r\n/g, '\n')}\n`);
-  return hash.digest('hex').slice(0, 12);
+    .filter((rel) => fs.existsSync(path.join(root, rel)) && fs.statSync(path.join(root, rel)).isFile());
 }
 
 /**
@@ -273,24 +307,51 @@ function majors(rel: string, pattern: RegExp): number[] {
   return found;
 }
 
-describe('NGINX_CONF_STAMP in docker-compose.yml', () => {
-  const compose = read('docker-compose.yml');
-  const mounted = nginxMountedFiles(compose);
+describe('the proxy image', () => {
+  // Where nginx reads each of the three files; the entrypoint runs only the
+  // scripts in /docker-entrypoint.d that it may execute.
+  // A mode on a file whose folder COPY makes is given to that folder too,
+  // which would lose its search bit, so only the script carries one.
+  const PLACED: Record<string, { to: string; mode?: string }> = {
+    'nginx.conf': { to: '/etc/nginx/templates/default.conf.template' },
+    'locations.conf': { to: '/etc/nginx/cozyvtt/locations.conf' },
+    'trusted-proxies.envsh': { to: '/docker-entrypoint.d/19-cozyvtt-trusted-proxies.envsh', mode: '755' },
+  };
+  const dockerfile = instructions('nginx/Dockerfile');
+  const copies = dockerfile.filter((line) => /^\s*(COPY|ADD)\s/.test(line));
 
-  it('covers the template and the script that renders the trusted proxies', () => {
-    expect(mounted).toEqual(expect.arrayContaining(['nginx/nginx.conf', 'nginx/trusted-proxies.envsh']));
+  it('copies each of its three files to the path nginx reads it from, the script executable', () => {
+    expect(copies.map((line) => line.trim())).toEqual(
+      Object.entries(PLACED).map(([file, { to, mode }]) => `COPY ${mode ? `--chmod=${mode} ` : ''}${file} ${to}`),
+    );
   });
 
-  it('is the hash of every file the nginx service mounts, so a changed one recreates the container on upgrade', () => {
-    const expected = nginxStampFor(mounted);
-    const m = /NGINX_CONF_STAMP:\s*"([^"]*)"/.exec(compose);
-    if (!m) throw new Error('docker-compose.yml no longer sets NGINX_CONF_STAMP on the nginx service');
-    if (m[1] !== expected) {
-      throw new Error(
-        `${mounted.join(', ')} changed: set NGINX_CONF_STAMP in docker-compose.yml to "${expected}" (it is "${m[1]}")`
-      );
+  it('is built from those three files alone: the allow-list admits them and nothing else of the folder', () => {
+    const rules = read('nginx/.dockerignore').split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'));
+    expect(rules[0]).toBe('*');
+    expect(rules.slice(1).sort()).toEqual(Object.keys(PLACED).map((file) => `!${file}`).sort());
+  });
+
+  it('runs nothing while it is built, so it is the same on every kind of processor', () => {
+    expect(dockerfile.filter((line) => /^\s*RUN\s/.test(line))).toEqual([]);
+  });
+
+  it('is what the compose file builds and runs as the proxy, with no file of the repository mounted over it', () => {
+    const compose = read('docker-compose.yml');
+    expect(nginxMountedFiles(compose)).toEqual([]);
+    const service = compose.slice(compose.indexOf('\n  nginx:\n'), compose.indexOf('\nvolumes:'));
+    // Nor a folder over one of them, in the short form or the long one.
+    const targets = [
+      ...[...service.matchAll(/^ {6}- [^:\s]+:(\/[^:\s]+)/gm)].map((m) => m[1]),
+      ...[...service.matchAll(/^\s+target:\s*(\S+)/gm)].map((m) => m[1]),
+    ];
+    expect(targets.sort()).toEqual(['/etc/nginx/certs', '/etc/nginx/cozyvtt.d', '/var/cache/nginx']);
+    for (const { to } of Object.values(PLACED)) {
+      expect(targets.filter((target) => to === target || to.startsWith(`${target.replace(/\/$/, '')}/`))).toEqual([]);
     }
-    expect(m[1]).toBe(expected);
+    expect(service).toMatch(/\n {4}build: \.\/nginx\n/);
+    expect(service).toMatch(/\n {4}image: crazyvtt-proxy:latest\n/);
+    expect(compose).not.toContain('NGINX_CONF_STAMP');
   });
 });
 
@@ -401,12 +462,37 @@ describe('the email address check', () => {
   });
 });
 
-/** An interface's fields, one per line, with comments and spacing removed. */
+describe('what someone who may not change their own email address is told', () => {
+  // Profile shows it in place of Change Email, and the server refuses the
+  // change with it.
+  it('is one sentence on the Profile page and in the server\'s refusal', () => {
+    const shown = /const OWN_EMAIL_HELD_BY_PROVIDER = '([^']*)';/.exec(read('frontend/src/components/profile/ChangeEmailForm.tsx'))?.[1];
+    expect(shown).toBe(OWN_EMAIL_HELD_BY_PROVIDER);
+  });
+});
+
+describe('the signed-in user, which the server sends and the client reads', () => {
+  // clientUser adds fields to the sanitised account; the frontend's User
+  // declares what the pages may read of it.
+  it('declares on the frontend every field clientUser adds', () => {
+    const fn = /export async function clientUser\([\s\S]*?\n\}\n/.exec(read('backend/src/routes/auth.ts'))?.[0] ?? '';
+    const returned = /return \{([\s\S]*?)\n {2}\};/.exec(fn)?.[1] ?? '';
+    const named = [...returned.matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
+    const spread = [...fn.matchAll(/let \w+: \{ (\w+):/g)].map((m) => m[1]);
+    const added = [...named, ...spread];
+    const declared = interfaceFields(read('frontend/src/types/index.ts'), 'User').map((line) => line.split(/\??:/)[0]);
+
+    expect(added).toEqual(expect.arrayContaining(['apiKeysAllowed', 'emailChangeAllowed', 'adminMfaDeadline']));
+    expect(added.filter((field) => !declared.includes(field))).toEqual([]);
+  });
+});
+
+/** An interface's fields, one per line, with comments and spacing removed; what it extends comes first. */
 function interfaceFields(source: string, name: string): string[] {
-  const m = new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`).exec(source);
+  const m = new RegExp(`export interface ${name} (extends [\\w, ]+ )?\\{([\\s\\S]*?)\\n\\}`).exec(source);
   if (!m) throw new Error(`no interface ${name}; update this test with the declaration`);
-  return m[1]
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+  return [m[1] ?? '', m[2]
+    .replace(/\/\*[\s\S]*?\*\//g, '')].join('\n')
     .split('\n')
     .map((line) => line.replace(/\/\/.*$/, '').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
@@ -452,6 +538,20 @@ describe('campaign.settings.updated, which the server sends and the client reads
   });
 });
 
+describe('gameSystem.changed, which the server sends and the client reads', () => {
+  const client = read('frontend/src/types/index.ts');
+  const server = read('backend/src/routes/adminGameSystems.ts');
+
+  it('has the same fields on both sides', () => {
+    expect(interfaceFields(client, 'GameSystemChangedBroadcast')).toEqual(interfaceFields(server, 'GameSystemChangedBroadcast'));
+  });
+
+  it('names the same changes on both sides', () => {
+    const line = (source: string) => /export type GameSystemChange = .*;/.exec(source)?.[0] ?? 'missing';
+    expect(line(client)).toBe(line(server));
+  });
+});
+
 describe('chat.message, which the client sends and the server checks', () => {
   const fields = interfaceFields(read('frontend/src/types/index.ts'), 'ChatMessageEvent');
 
@@ -466,7 +566,7 @@ describe('chat.message, which the client sends and the server checks', () => {
 
   it('asks for the types the schema takes', () => {
     const line = fields.find((l) => l.startsWith('type:')) ?? '';
-    expect([...line.matchAll(/MessageType\.(\w+)/g)].map((m) => m[1]).sort()).toEqual([...ChatMessageSchema.shape.type.unwrap().options].sort());
+    expect([...line.matchAll(/MessageType\.(\w+)/g)].map((m) => m[1]).sort()).toEqual([...CHAT_TYPES].sort());
   });
 });
 
@@ -475,6 +575,22 @@ describe('the kinds of chat message', () => {
     const prismaBlock = /enum MessageType \{([^}]*)\}/.exec(read('backend/prisma/schema.prisma'));
     const frontendBlock = /export enum MessageType \{([^}]*)\}/.exec(read('frontend/src/types/index.ts'));
     if (!prismaBlock || !frontendBlock) throw new Error('a MessageType enum moved; update this test');
+    const database = prismaBlock[1].split('\n').map((l) => l.replace(/\/\/.*$/, '').trim()).filter(Boolean);
+    const frontend = [...frontendBlock[1].matchAll(/(\w+)\s*=\s*'(\w+)'/g)].map((m) => {
+      expect(m[1]).toBe(m[2]);
+      return m[2];
+    });
+    expect(frontend).toEqual(database);
+  });
+});
+
+// The Role picker under Members offers every role but the GM, read from the
+// frontend's enum; the role route takes the database's.
+describe('the roles in a campaign', () => {
+  it('are the same in the database schema and the frontend', () => {
+    const prismaBlock = /enum CampaignRole \{([^}]*)\}/.exec(read('backend/prisma/schema.prisma'));
+    const frontendBlock = /export enum CampaignRole \{([^}]*)\}/.exec(read('frontend/src/types/index.ts'));
+    if (!prismaBlock || !frontendBlock) throw new Error('a CampaignRole enum moved; update this test');
     const database = prismaBlock[1].split('\n').map((l) => l.replace(/\/\/.*$/, '').trim()).filter(Boolean);
     const frontend = [...frontendBlock[1].matchAll(/(\w+)\s*=\s*'(\w+)'/g)].map((m) => {
       expect(m[1]).toBe(m[2]);
@@ -711,6 +827,25 @@ describe('the creature and stat block limits', () => {
 describe('the limits on a token\'s conditions', () => {
   it('are the same file in the browser and on the server', () => {
     expect(read('frontend/src/constants/tokenLimits.ts')).toBe(read('backend/src/validators/tokenLimits.ts'));
+  });
+});
+
+// Poisoned is one of the 5E sheet's condition boxes. Exhausted is not any
+// more, since the sheet records exhaustion as a level, but a sheet saved before
+// 1.3.0 can hold it; it is still a name in the shared list the token editor
+// offers.
+describe('the conditions that cancel advantage on initiative', () => {
+  it('are names in the shared 5E condition list', () => {
+    const list = /export const FIFTH_EDITION_CONDITIONS[^=]*=\s*\[([^\]]*)\]/.exec(read('frontend/src/game-systems/conditionLists.ts'));
+    if (!list) throw new Error('frontend/src/game-systems/conditionLists.ts no longer declares FIFTH_EDITION_CONDITIONS as a list');
+    const written = [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1].toLowerCase());
+    expect(FIFTH_EDITION_CHECK_DISADVANTAGE_CONDITIONS.length).toBeGreaterThan(0);
+    expect(FIFTH_EDITION_CHECK_DISADVANTAGE_CONDITIONS.filter((name) => !written.includes(name))).toEqual([]);
+  });
+
+  it('are written in lower case by the sheet', () => {
+    const editor = read('frontend/src/components/character-sheets/fifth-edition/FifthEditionCharacterEditor.tsx');
+    expect(editor).toContain("updateField('conditions', [...currentConditions, condition.toLowerCase()]);");
   });
 });
 
@@ -958,6 +1093,10 @@ describe('the Node.js major', () => {
       (rel): [string, string[]] => [rel, found(rel, instructions(rel).join('\n'), /^FROM\s+node:(\S+)/gm)]
     ),
     ['.github/workflows/ci.yml', found('.github/workflows/ci.yml', ci, /^\s*node-version:\s*['"]?([^'"\s]+)/gm)],
+    [
+      '.github/actions/build-and-smoke/action.yml',
+      found('.github/actions/build-and-smoke/action.yml', read('.github/actions/build-and-smoke/action.yml'), /^\s*node-version:\s*['"]?([^'"\s]+)/gm),
+    ],
     ['backend/package.json engines', [majorOf(pkg('backend/package.json').engines?.node ?? 'missing')]],
     ['frontend/package.json engines', [majorOf(pkg('frontend/package.json').engines?.node ?? 'missing')]],
     ...['backend', 'frontend'].flatMap((dir): [string, string[]][] => [
@@ -1077,20 +1216,26 @@ describe('the character sheets, as the schemas take them and the frontend types 
   const schemas = 'backend/src/validators/game-systems';
   const types = 'frontend/src/types';
   const mismatches = sheetTypeMismatches([
-    { label: 'D&D 5e', schemaModule: `${schemas}/dnd5e.schema`, schemaExport: 'dnd5eCharacterDataSchema',
-      typeModule: `${types}/game-systems/dnd5e`, typeExport: 'DnD5eCharacterData' },
-    { label: 'Pathfinder 2e', schemaModule: `${schemas}/pathfinder2e.schema`, schemaExport: 'pathfinder2eCharacterDataSchema',
-      typeModule: `${types}/game-systems/pathfinder2e`, typeExport: 'PF2eCharacterData' },
-    { label: 'Call of Cthulhu 7e', schemaModule: `${schemas}/callOfCthulhu7e.schema`, schemaExport: 'callOfCthulhu7eCharacterDataSchema',
-      typeModule: `${types}/game-systems/callOfCthulhu7e`, typeExport: 'CoC7eCharacterData' },
-    { label: 'Shadowrun 6e', schemaModule: `${schemas}/shadowrun6e.schema`, schemaExport: 'shadowrun6eCharacterDataSchema',
-      typeModule: `${types}/game-systems/shadowrun6e`, typeExport: 'SR6CharacterData' },
+    { label: '5E', schemaModule: `${schemas}/fifthEdition.schema`, schemaExport: 'fifthEditionCharacterDataSchema',
+      typeModule: `${types}/game-systems/fifthEdition`, typeExport: 'FifthEditionCharacterData' },
+    { label: 'Fantasy d20', schemaModule: `${schemas}/fantasyD20.schema`, schemaExport: 'fantasyD20CharacterDataSchema',
+      typeModule: `${types}/game-systems/fantasyD20`, typeExport: 'FantasyD20CharacterData' },
+    { label: 'Horror d100', schemaModule: `${schemas}/horrorD100Sheet.schema`, schemaExport: 'HorrorD100SheetSchema',
+      typeModule: `${types}/game-systems/horrorD100Sheet`, typeExport: 'HorrorD100Sheet' },
     { label: 'Flexible', schemaModule: `${schemas}/flexible.schema`, schemaExport: 'flexibleCharacterDataSchema',
       typeModule: `${types}/flexible-character-sheet`, typeExport: 'FlexibleCharacterData' },
   ]);
 
   it.each(Object.keys(mismatches))('%s: the frontend type matches what the schema takes', (label) => {
     expect(mismatches[label]).toEqual([]);
+  });
+});
+
+describe('the rebuilt Horror d100 sheet\'s skills, as the schema takes them and the rules list them', () => {
+  it('are every skill of the rules\' list, the own language and the character\'s own skills, and no others', () => {
+    expect(Object.keys(HorrorD100SheetSchema.shape.skills.unwrap().shape).sort()).toEqual(
+      [...Object.keys(HORROR_D100_FIXED_SKILLS), ...Object.keys(HORROR_D100_SPECIALISED_SKILLS), 'languageOwn', 'own'].sort()
+    );
   });
 });
 
@@ -1160,7 +1305,7 @@ describe('the fields of a wall and a light', () => {
     expect(compared('sameLight').sort()).toEqual(Object.keys(LightSourceSchema.shape).sort());
   });
 
-  it.each(['WallSegment', 'FogState', 'LightSource'])('%s has the same fields in the browser and on the server', (name) => {
+  it.each(['WallSegment', 'SkippedWall', 'WallsAdded', 'FogState', 'LightSource'])('%s has the same fields in the browser and on the server', (name) => {
     expect(interfaceFields(read('frontend/src/types/walls.ts'), name)).toEqual(interfaceFields(read('backend/src/types/walls.ts'), name));
   });
 
@@ -1172,16 +1317,465 @@ describe('the fields of a wall and a light', () => {
 });
 
 describe('the game systems', () => {
-  it('are the same in the database schema and the frontend', () => {
-    const prismaBlock = /enum GameSystem \{([^}]*)\}/.exec(read('backend/prisma/schema.prisma'));
-    const frontendBlock = /export enum GameSystem \{([^}]*)\}/.exec(read('frontend/src/types/gameSystem.ts'));
-    if (!prismaBlock || !frontendBlock) throw new Error('a GameSystem enum moved; update this test');
-    const prisma = prismaBlock[1].split('\n').map((l) => l.replace(/\/\/.*$/, '').trim()).filter(Boolean);
+  const schema = read('backend/prisma/schema.prisma');
+  const frontendBlock = /export enum GameSystem \{([^}]*)\}/.exec(read('frontend/src/types/gameSystem.ts'));
+  if (!frontendBlock) throw new Error('the frontend\'s GameSystem enum moved; update this test');
+
+  it('are the supported ones in the frontend', () => {
     const frontend = [...frontendBlock[1].matchAll(/(\w+)\s*=\s*'(\w+)'/g)].map((m) => {
       expect(m[1]).toBe(m[2]);
       return m[2];
     });
-    expect(frontend).toEqual(prisma);
+    expect(frontend).toEqual([...SUPPORTED_GAME_SYSTEMS]);
+  });
+
+  it('are the ones the rules file lists, each named by its own stored value', () => {
+    expect([...SUPPORTED_GAME_SYSTEMS]).toEqual([...BUILT_IN_SYSTEM_IDS]);
+    expect(Object.entries(GameSystem)).toEqual(BUILT_IN_SYSTEM_IDS.map((id) => [id, id]));
+    expect(BUILT_IN_SYSTEM_IDS.every((value) => isSupportedGameSystem(value))).toBe(true);
+  });
+
+  // The database lists them as rows of InstalledGameSystem, which the
+  // migration and ensureBuiltInSystems insert from the same list
+  // (installedGameSystemsMigration.test.ts, builtInSystems.test.ts).
+  it('are no enum of the database schema: each model that names one refers to a row, which cannot go while it is named', () => {
+    expect(schema).not.toMatch(/\benum GameSystem\b/);
+    const naming = [...schema.matchAll(/\nmodel (\w+) \{([\s\S]*?)\n\}/g)].filter(([, , body]) => /^\s+gameSystem\s/m.test(body));
+    expect(naming.map(([, model]) => model).sort()).toEqual(['Campaign', 'Character', 'CharacterTemplate', 'CreatureTemplate']);
+    for (const [, , body] of naming) {
+      expect(body).toMatch(/^\s+gameSystem\s+String\?$/m);
+      expect(body).toMatch(/^\s+system\s+InstalledGameSystem\?\s+@relation\(fields: \[gameSystem\], references: \[id\], onDelete: Restrict\)$/m);
+    }
+  });
+
+  it('are read from the values older versions used by the same alias table in the browser and on the server', () => {
+    expect(read('frontend/src/legacy/gameSystemAliases.ts')).toBe(read('backend/src/legacy/gameSystemAliases.ts'));
+  });
+
+  it('name the value of the unreleased system older files can carry in one file, the same in the browser and on the server', () => {
+    expect(read('frontend/src/legacy/retiredGameSystem.ts')).toBe(read('backend/src/legacy/retiredGameSystem.ts'));
+  });
+});
+
+describe('the formula evaluator', () => {
+  it('is the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/formula.ts')).toBe(read('backend/src/utils/formula.ts'));
+  });
+
+  it('imports nothing, so both projects can hold it', () => {
+    expect(read('backend/src/utils/formula.ts')).not.toMatch(/^\s*import\b|\brequire\(|\bimport\(/m);
+  });
+
+  /**
+   * The file's code alone: comments removed, and the text of every string
+   * emptied, a template's `${}` parts kept. It reads no regular expression
+   * literal, which the file must not have and the check below refuses.
+   */
+  function codeAlone(source: string): string {
+    let code = '';
+    let at = 0;
+    while (at < source.length) {
+      const char = source[at];
+      if (source.startsWith('//', at)) {
+        const end = source.indexOf('\n', at);
+        at = end === -1 ? source.length : end;
+      } else if (source.startsWith('/*', at)) {
+        const end = source.indexOf('*/', at + 2);
+        at = end === -1 ? source.length : end + 2;
+        code += ' ';
+      } else if (char === "'" || char === '"' || char === '`') {
+        code += char;
+        at += 1;
+        while (at < source.length && source[at] !== char) {
+          if (source[at] === '\\') {
+            at += 2;
+          } else if (char === '`' && source.startsWith('${', at)) {
+            const end = source.indexOf('}', at);
+            code += source.slice(at, end + 1);
+            at = end + 1;
+          } else {
+            at += 1;
+          }
+        }
+        code += char;
+        at += 1;
+      } else {
+        code += char;
+        at += 1;
+      }
+    }
+    return code;
+  }
+
+  // A formula is text from a stranger, so the file should never run text,
+  // build a pattern from it, or read a member by a name. This reads the
+  // file's code for the usual ways that slips in. It is a check of the
+  // text: it catches a slip, and proves nothing more.
+  describe('keeps clear, in its code, of the usual ways text gets run or a member read by name', () => {
+    const code = codeAlone(read('backend/src/utils/formula.ts'));
+
+    it('names nothing that runs text, reaches the global object or reads a member by name', () => {
+      const named = code.match(/\b(eval|Function|RegExp|Reflect|Proxy|constructor|prototype\.(?!forEach\.call\()|__proto__|globalThis|window|self|global|process|setTimeout|setInterval|setImmediate|queueMicrotask|import|require|in|with)\b|\bObject\.(?!freeze\()|\.(match|matchAll|replace|replaceAll|search|split|test|exec|apply|bind)\(/g);
+      expect(named ?? []).toEqual([]);
+    });
+
+    it('has no regular expression literal: every slash is a division between two values', () => {
+      const slashes = code.match(/\//g) ?? [];
+      const divisions = code.match(/[\w)\]] \/ [\w(-]/g) ?? [];
+      expect(slashes.length).toBe(divisions.length);
+      expect(divisions.length).toBeGreaterThan(0);
+    });
+
+    it('opens a square bracket only where this list says, each read and found to be no member by name', () => {
+      // Every `[...]` that follows a name, a closing bracket, `?.` or a space:
+      // the indexes, and with them the array types, lists and destructurings
+      // that look the same. An index is a number or a counter, never a name
+      // from a formula. A new line of code that opens a bracket fails here
+      // until it is read and added.
+      const brackets = [...code.matchAll(/(?:[\w)\]]|\?\.|\s)\[([^[\]]*)\]/g)].map((m) => m[1]);
+      expect([...new Set(brackets)].sort()).toEqual(['', '0', '1', '2', 'PARSED', 'next', 'placed']);
+    });
+  });
+
+  it('answers to the same tests in both, the frontend\'s under one line importing Vitest', () => {
+    expect(read('frontend/src/utils/__tests__/formula.test.ts'))
+      .toBe(`import { describe, it, expect } from 'vitest';\n${read('backend/src/utils/__tests__/formula.test.ts')}`);
+  });
+});
+
+describe('the time budgets of the tests both projects share', () => {
+  it('come from the same file in both', () => {
+    expect(read('frontend/src/__tests__/helpers/timeBudget.ts')).toBe(read('backend/src/__tests__/helpers/timeBudget.ts'));
+  });
+});
+
+describe('a condition\'s name, as both projects compare it', () => {
+  it('is read by the same file in the browser and on the server, which imports nothing', () => {
+    expect(read('frontend/src/utils/rules/conditionNames.ts')).toBe(read('backend/src/utils/rules/conditionNames.ts'));
+    expect(read('backend/src/utils/rules/conditionNames.ts')).not.toMatch(/^\s*import\b|\brequire\(|\bimport\(/m);
+  });
+
+  it('is the one the page matches a condition by, and the package reader compares a package\'s by', () => {
+    expect(read('frontend/src/utils/conditions.ts')).toMatch(/^import \{ conditionKey \} from '\.\/rules\/conditionNames';$/m);
+    expect(read('backend/src/validators/systemPackage/check.ts')).toMatch(/^import \{ conditionKey \} from '\.\.\/\.\.\/utils\/rules\/conditionNames';$/m);
+  });
+});
+
+describe('a game system package, as both projects describe it', () => {
+  it('has its type in the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/rules/packageDefinition.ts')).toBe(read('backend/src/utils/rules/packageDefinition.ts'));
+  });
+
+  it('has a type that imports nothing, so the browser holds it without the schema', () => {
+    expect(read('backend/src/utils/rules/packageDefinition.ts')).not.toMatch(/^\s*import\b|\brequire\(|\bimport\(/m);
+  });
+
+  it('has its formulas read by the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/rules/packageSheet.ts')).toBe(read('backend/src/utils/rules/packageSheet.ts'));
+  });
+
+  it('has that file import the formula language, the type and the rule a current value is read by alone, by paths both projects have', () => {
+    const imports = [...read('backend/src/utils/rules/packageSheet.ts').matchAll(/^import\b[^;]*?from '([^']+)';/gms)].map((match) => match[1]);
+    expect([...new Set(imports)].sort()).toEqual(['../formula', './hitPoints', './packageDefinition']);
+    expect(read('backend/src/utils/rules/packageSheet.ts')).not.toMatch(/\brequire\(|\bimport\(/);
+  });
+
+  it('has its initiative settled by the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/rules/packageInitiative.ts')).toBe(read('backend/src/utils/rules/packageInitiative.ts'));
+  });
+
+  it('has that file import the dice parser, the package\'s sheet and type and the initiative answer alone, by paths both projects have', () => {
+    const source = read('backend/src/utils/rules/packageInitiative.ts');
+    const imports = [...source.matchAll(/^import\b[^;]*?from '([^']+)';/gms)].map((match) => match[1]);
+    expect([...new Set(imports)].sort()).toEqual(['../dice-parser', './initiative', './packageDefinition', './packageSheet']);
+    // The rules of the built-in systems are no part of it: only the answer's type.
+    expect(source).toMatch(/^import type \{ InitiativeResolution \} from '\.\/initiative';$/m);
+    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
+  });
+
+  it('answers to the same tests in both, the frontend\'s under one line importing Vitest', () => {
+    expect(read('frontend/src/utils/__tests__/packageSheet.test.ts'))
+      .toBe(`import { describe, it, expect } from 'vitest';\n${read('backend/src/utils/__tests__/packageSheet.test.ts')}`);
+  });
+
+  it('has a sheet\'s record of values no longer on the sheet read by the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/rules/packageRetired.ts')).toBe(read('backend/src/utils/rules/packageRetired.ts'));
+  });
+
+  it('has that file import the package\'s type alone, by a path both projects have', () => {
+    const source = read('backend/src/utils/rules/packageRetired.ts');
+    const imports = [...source.matchAll(/^import\b[^;]*?from '([^']+)';/gms)].map((match) => match[1]);
+    expect([...new Set(imports)]).toEqual(['./packageDefinition']);
+    expect(source).toMatch(/^import type \{[^}]*\} from '\.\/packageDefinition';$/m);
+    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
+  });
+
+  it('keeps that record under the id a package may not take', () => {
+    expect(PACKAGE_RESERVED_IDS).toContain(PACKAGE_RETIRED_KEY);
+  });
+
+  it('fingerprints a stat block by the same file in the browser and on the server, which imports nothing', () => {
+    const source = read('backend/src/utils/rules/statBlockFingerprint.ts');
+    expect(read('frontend/src/utils/rules/statBlockFingerprint.ts')).toBe(source);
+    expect(source).not.toMatch(/^import\b|\brequire\(|\bimport\(/m);
+  });
+
+  it('has its creatures read by the same file in the browser and on the server', () => {
+    expect(read('frontend/src/utils/rules/packageCreatures.ts')).toBe(read('backend/src/utils/rules/packageCreatures.ts'));
+  });
+
+  it('has that file import the package\'s sheet, initiative and type and the initiative answer alone, by paths both projects have', () => {
+    const source = read('backend/src/utils/rules/packageCreatures.ts');
+    const imports = [...source.matchAll(/^import\b[^;]*?from '([^']+)';/gms)].map((match) => match[1]);
+    expect([...new Set(imports)].sort()).toEqual(['./initiative', './packageDefinition', './packageInitiative', './packageSheet']);
+    expect(source).toMatch(/^import type \{ InitiativeResolution \} from '\.\/initiative';$/m);
+    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
+  });
+
+  it('answers to the same creature tests in both, the frontend\'s under one line importing Vitest', () => {
+    expect(read('frontend/src/utils/__tests__/packageCreatures.test.ts'))
+      .toBe(`import { describe, it, expect } from 'vitest';\n${read('backend/src/utils/__tests__/packageCreatures.test.ts')}`);
+  });
+
+  it('holds the numbers the shared file cannot import to the ones they repeat', () => {
+    expect(CREATURE_HIT_POINTS_MAX).toBe(STAT_BLOCK_LIMITS.maxHitPoints);
+    expect(PACKAGE_SHEET_NUMBER_MAX).toBe(PACKAGE_NUMBER_MAX);
+    expect(PACKAGE_SHEET_ISSUES_LISTED).toBe(PACKAGE_ISSUES_LISTED);
+    expect(PACKAGE_FIELD_ID_PATTERN.test('a'.repeat(PACKAGE_SHEET_ID_MAX))).toBe(true);
+    expect(PACKAGE_FIELD_ID_PATTERN.test('a'.repeat(PACKAGE_SHEET_ID_MAX + 1))).toBe(false);
+  });
+
+  it('has the page read the package file of a campaign archive under the name the export writes it to', () => {
+    // Written in two parts there (the page's About window test reads the whole name followed by a quote as the build's package.json).
+    const [stem, extension] = [ARCHIVE_PACKAGE_FILE.slice(0, -'.json'.length), ARCHIVE_PACKAGE_FILE.slice(-'.json'.length)];
+    expect(extension).toBe('.json');
+    expect(read('frontend/src/utils/archiveManifest.ts')).toContain(`export const ARCHIVE_PACKAGE_FILE = '${stem}' + '${extension}';`);
+  });
+
+  it('has the example package the frontend\'s tests read in the same file as the server\'s', () => {
+    expect(read('frontend/src/test/fixtures/examplePackage.json'))
+      .toBe(read('backend/src/validators/systemPackage/__fixtures__/examplePackage.json'));
+  });
+
+  it('has the example package a self-hoster is offered in Examples/ in the same file as the server\'s', () => {
+    expect(read('Examples/game_system_package.json'))
+      .toBe(read('backend/src/validators/systemPackage/__fixtures__/examplePackage.json'));
+  });
+
+  it('reads a creature\'s stat block by the same table on the page and on the server', () => {
+    expect(read('frontend/src/test/fixtures/statBlockReadings.json'))
+      .toBe(read('backend/src/game-systems/__tests__/fixtures/statBlockReadings.json'));
+  });
+
+  it('has, in that type, every key the format\'s schema takes and no other', () => {
+    const mismatches = sheetTypeMismatches([{
+      label: 'package',
+      schemaModule: 'backend/src/validators/systemPackage/schema',
+      schemaExport: 'SystemPackageSchema',
+      typeModule: 'frontend/src/utils/rules/packageDefinition',
+      typeExport: 'SystemPackage',
+    }]);
+    expect(mismatches.package).toEqual([]);
+  });
+});
+
+describe('a creature\'s stat block, as the server checks it and the page types it', () => {
+  it('has, in the page\'s NpcStatBlock, every key the stat block schema names and no other', () => {
+    const mismatches = sheetTypeMismatches([{
+      label: 'stat block',
+      schemaModule: 'backend/src/validators/statBlock',
+      schemaExport: 'NpcStatBlockSchema',
+      typeModule: 'frontend/src/types/index',
+      typeExport: 'NpcStatBlock',
+    }]);
+    // The schema lets keys it does not name through (MAX_EXTRA_STAT_BLOCK_KEYS), so its input is also a
+    // record; the page types only the keys the schema names.
+    const passedThrough = '(the sheet): one side is a record, the other is not';
+    expect(mismatches['stat block']).toContain(passedThrough);
+    expect(mismatches['stat block'].filter((mismatch) => mismatch !== passedThrough)).toEqual([]);
+  });
+});
+
+describe('what the administrator\'s game system routes answer, as the server writes it and the Admin Panel reads it', () => {
+  const client = read('frontend/src/types/adminGameSystems.ts');
+  const changes = read('backend/src/game-systems/packageChanges.ts');
+  const service = read('backend/src/services/installedGameSystems.ts');
+
+  it.each(['PackageNamed', 'PackagePartRef', 'PackagePartWidened', 'PackageChangeReport'])('%s has the same fields on both sides', (name) => {
+    expect(interfaceFields(client, name)).toEqual(interfaceFields(changes, name));
+  });
+
+  it.each(['GameSystemCounts', 'InstalledComparison', 'HeavyAccount'])('%s has the same fields on both sides', (name) => {
+    expect(interfaceFields(client, name)).toEqual(interfaceFields(service, name));
+  });
+
+  it.each(['SheetValueMoves', 'OverLimitSheet', 'RetiredValueCounts'])('%s has the same fields on both sides', (name) => {
+    expect(interfaceFields(client, name)).toEqual(interfaceFields(read('backend/src/services/retiredSheetValues.ts'), name));
+  });
+
+  it.each(['CreatureValueMoves', 'CreatureValueCounts'])('%s, what an update does to the creatures\' values, has the same fields on both sides', (name) => {
+    expect(interfaceFields(client, name)).toEqual(interfaceFields(read('backend/src/services/storedCreatureValues.ts'), name));
+  });
+
+  it.each(['RemovalCounts', 'RemovalPreview'])('%s, what a removal counts, has the same fields on both sides', (name) => {
+    const removal = read('backend/src/services/gameSystemRemoval.ts');
+    expect(interfaceFields(client, name)).toEqual(interfaceFields(name === 'RemovalCounts' ? removal : service, name));
+  });
+
+  it.each(['StoredShapeChange', 'StoredShapeWidening'])('has the same kinds of %s, each with the same fields', (name) => {
+    const members = (source: string) => {
+      const m = new RegExp(`export type ${name} =([\\s\\S]*?\\});\\n`).exec(source);
+      if (!m) throw new Error(`no ${name}; update this test with the declaration`);
+      return m[1].replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    };
+    expect(members(client)).toEqual(members(changes));
+  });
+
+  it('has a listed system with the same fields on both sides, its times sent as text', () => {
+    const sent = interfaceFields(service, 'GameSystemRow').map((line) => line.replace(/: Date;$/, ': string;'));
+    expect(interfaceFields(client, 'AdminGameSystem')).toEqual(sent);
+  });
+
+  it('names the same reasons an update is refused for on both sides', () => {
+    const line = (source: string) => /export type UpdateRefusal = .*;/.exec(source)?.[0] ?? 'missing';
+    expect(line(client)).toBe(line(service));
+  });
+
+  it('has a starting sheet with the same fields on both sides', () => {
+    expect(interfaceFields(client, 'PackageStartingSheet')).toEqual(interfaceFields(service, 'StartingSheet'));
+  });
+
+  /** The names of an interface's fields, in order. */
+  const names = (fields: string[]) => fields.map((line) => {
+    const m = /^(\w+)\??:/.exec(line);
+    if (!m) throw new Error(`a field line this test cannot read: ${line}`);
+    return m[1];
+  });
+  /** The keys of an object literal's body, shorthand or not. */
+  const keysOf = (literal: string) => literal.split(',').map((part) => part.trim().split(':')[0].trim()).filter(Boolean);
+  const routes = read('backend/src/routes/adminGameSystems.ts');
+
+  it('has a preview\'s summary with the fields the route answers', () => {
+    const summary = /const summaryOf = [^=]*=> \(\{([\s\S]*?)\}\);/.exec(routes);
+    if (!summary) throw new Error('no summaryOf in routes/adminGameSystems.ts; update this test with it');
+    const answered = /summary: \{ \.\.\.summaryOf\(file\.accepted\), (\w+) \}/.exec(routes);
+    if (!answered) throw new Error('the preview no longer answers summaryOf with one field beside it; update this test');
+    expect(names(interfaceFields(client, 'PackageSummary'))).toEqual([...keysOf(summary[1]), answered[1]]);
+  });
+
+  it('has an update\'s answer with the fields the route answers, for an update or a restore made and for the package already installed', () => {
+    const answers = [...routes.matchAll(/res\.status\(200\)\.json\(\{ message: '[^']*', system: row, ([^}]*) \}\)/g)]
+      .map((m) => ['message', 'system', ...keysOf(m[1])]);
+    expect(answers).toHaveLength(3);
+    for (const keys of answers) expect(names(interfaceFields(client, 'PackageUpdated'))).toEqual(keys);
+  });
+
+  it('has a part\'s type and its removal written the same way', () => {
+    const line = (source: string, pattern: RegExp) => pattern.exec(source)?.[0] ?? 'missing';
+    expect(line(client, /export type PackagePartType = .*;/)).toBe(line(changes, /export type PackagePartType = .*;/));
+    expect(line(client, /type SheetPart = .*;/)).toBe(line(changes, /type SheetPart = .*;/));
+    const removed = /export interface PackagePartRemoved extends PackagePartRef \{([\s\S]*?)\n\}/;
+    expect(removed.exec(client)?.[1].replace(/\/\*[\s\S]*?\*\//g, '').trim()).toBe(removed.exec(changes)?.[1].replace(/\/\*[\s\S]*?\*\//g, '').trim());
+  });
+});
+
+// A game system's identifier is written where the system is described: its
+// registry entry in each project, its rules, its own files, and the code that
+// reads what older versions stored. Every other source file asks the registry,
+// so a system is added or changed in those places alone. The same holds for
+// the conversion of sheets an older version stored: the system's entry carries
+// it, and nothing else on the server imports it.
+describe('a game system is named only by its registry', () => {
+  /** The source files that may write a system's identifier, and why. */
+  const ALLOWED: { pattern: RegExp; reason: string }[] = [
+    { pattern: /^(backend|frontend)\/src\/game-systems\//, reason: 'the registry: the entry of each system, and the list of systems' },
+    { pattern: /^(backend|frontend)\/src\/utils\/rules\/systemRules\.ts$/, reason: 'the rules of each system, shared by both projects' },
+    { pattern: /^(backend|frontend)\/src\/legacy\//, reason: 'reads the values and shapes older versions stored' },
+    { pattern: /\/([fF]ifthEdition|[fF]antasyD20|[hH]orrorD100)[^/]*$/, reason: 'a file named for the one system it belongs to' },
+    { pattern: /^frontend\/src\/components\/character-sheets\/(fifth-edition|fantasy-d20|horror-d100)\//, reason: 'the sheet of one system' },
+    { pattern: /^frontend\/src\/types\/gameSystem\.ts$/, reason: 'the frontend\'s list of systems' },
+    { pattern: /^frontend\/src\/types\/game-systems\/index\.ts$/, reason: 'the sheet type of each system, by system' },
+    { pattern: /^backend\/src\/services\/creatureSeed\.ts$/, reason: 'the bundled creatures, which are 5E content' },
+  ];
+
+  const ids = SUPPORTED_GAME_SYSTEMS.join('|');
+  /**
+   * An identifier as a whole word, wherever it is written: in quotes, as a
+   * member of the GameSystem enum or as an object's key. A longer name that
+   * starts or ends with one (a limit named after its system) is not one.
+   */
+  const namesASystem = new RegExp(`(?<![A-Za-z0-9_])(${ids})(?![A-Za-z0-9_])`);
+
+  /** Every source file under `dir`: no tests, no fixtures, no declarations. */
+  function sourceFiles(dir: string): string[] {
+    return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        return entry.name === '__tests__' || entry.name === '__fixtures__' || rel === 'frontend/src/test' ? [] : sourceFiles(rel);
+      }
+      return /\.tsx?$/.test(entry.name) && !/\.(test|d)\.tsx?$/.test(entry.name) ? [rel] : [];
+    });
+  }
+
+  const naming = ['backend/src', 'frontend/src'].flatMap(sourceFiles).filter((rel) => namesASystem.test(read(rel))).sort();
+  // The fork's pre-existing mechanics also contain rules specific to these systems.
+  // List the files individually so that new uses still have to go through the registry.
+  const builtInMechanics = new Set([
+    'backend/src/routes/campaigns.ts',
+    'backend/src/routes/characters.ts',
+    'backend/src/routes/inventory.ts',
+    'backend/src/routes/partyPool.ts',
+    'backend/src/services/actionApply.ts',
+    'backend/src/services/actionRegistry.ts',
+    'backend/src/services/characterAdvancement.ts',
+    'backend/src/services/characterDraft.ts',
+    'backend/src/services/inventory/attunement.ts',
+    'backend/src/services/inventory/containers.ts',
+    'backend/src/services/inventory/currency.ts',
+    'backend/src/services/inventory/encumbrance.ts',
+    'backend/src/services/inventory/loot.ts',
+    'backend/src/services/inventory/partyPool.ts',
+    'backend/src/services/spellTemplates.ts',
+    'backend/src/utils/rules/qualitativeHealth.ts',
+    'backend/src/utils/rules/spellAoE.ts',
+    'backend/src/websocket/handlers/actions.ts',
+    'backend/src/websocket/handlers/characters.ts',
+    'frontend/src/components/campaign/CreatureLibrary.tsx',
+    'frontend/src/components/campaign/InitiativeTracker.tsx',
+    'frontend/src/components/campaign/PartyPoolContributeModal.tsx',
+    'frontend/src/components/campaign/PartyPoolPanel.tsx',
+    'frontend/src/components/campaign/PartyPoolTransactionLog.tsx',
+    'frontend/src/components/campaign/PartyPoolWithdrawModal.tsx',
+    'frontend/src/components/campaign/SpellTemplatePlacer.tsx',
+    'frontend/src/components/campaign/TokenRoster.tsx',
+    'frontend/src/components/campaign/map/layers/drawTokens.ts',
+    'frontend/src/components/campaign/map/tools/useAoETool.ts',
+    'frontend/src/components/character/EncumbranceDisplays.tsx',
+    'frontend/src/components/character/InventoryManager.tsx',
+    'frontend/src/pages/CampaignPage.tsx',
+    'frontend/src/utils/currency.ts',
+    'frontend/src/utils/rules/qualitativeHealth.ts',
+    'frontend/src/utils/rules/spellAoE.ts',
+  ]);
+  const allowed = (rel: string) => builtInMechanics.has(rel) || ALLOWED.some(({ pattern }) => pattern.test(rel));
+
+  it('finds the files it is meant to read', () => {
+    expect(naming).toContain('backend/src/game-systems/registry.ts');
+    expect(naming).toContain('frontend/src/types/gameSystem.ts');
+  });
+
+  it('in no file but the allowed ones', () => {
+    expect(naming.filter((rel) => !allowed(rel))).toEqual([]);
+  });
+
+  it('and each allowance is used by a file that names one', () => {
+    expect(ALLOWED.filter(({ pattern }) => !naming.some((rel) => pattern.test(rel))).map(({ reason }) => reason)).toEqual([]);
+  });
+
+  it('and stored sheets are converted through its entry alone', () => {
+    const converting = sourceFiles('backend/src')
+      .filter((rel) => /from '[./]+\/legacy\/sheetConversion'/.test(read(rel)));
+    expect(converting).toEqual(['backend/src/game-systems/registry.ts']);
   });
 });
 
@@ -1347,6 +1941,63 @@ describe('the Universal VTT import\'s longest wait', () => {
   });
 });
 
+describe('a game system package taken out of a campaign archive', () => {
+  const ROUTE = '/api/campaigns/import/game-system';
+
+  it('goes through the location nginx gives a campaign archive, with its body limit and time', () => {
+    const conf = read('nginx/locations.conf');
+    const location = nginxLocationFor(conf, ROUTE);
+    expect(location).toEqual(nginxLocationFor(conf, '/api/campaigns/import'));
+    expect(location.body).toMatch(/\bclient_max_body_size\s+512M;/);
+  });
+});
+
+describe('which parts of a package everyone reads, read from its definition and from a stored one the reader refuses', () => {
+  // game-systems/gmOnlyMarks.ts reads the same fact twice: from the definition as read, and from the stored JSON alone.
+  const stored = JSON.parse(read('backend/src/validators/systemPackage/__fixtures__/storedPackage-1.8.0.json')) as unknown;
+  const asImported = JSON.parse(read('backend/src/validators/systemPackage/__fixtures__/storedPackage-as-imported.json')) as unknown;
+  const withGmOnly = exampleCopy();
+  withGmOnlyParts(withGmOnly);
+  it.each([
+    ['the package as 1.8.0 stored it', stored],
+    ['the package as an import stores it', asImported],
+    ['the example package', JSON.parse(JSON.stringify(exampleCopy())) as unknown],
+    ['the example with parts for the GM of every kind', JSON.parse(JSON.stringify(withGmOnly)) as unknown],
+  ])('%s: the parts the stored JSON proves open are those the reader finds open', (_name, raw) => {
+    const readBack = readStoredPackage(raw);
+    if (!readBack.ok) throw new Error('refused');
+    expect([...provenOpenPartIds(raw)].sort()).toEqual([...openPartIds(readBack.definition)].sort());
+    expect([...provenOpenPartIds(raw)].length).toBeGreaterThan(0);
+  });
+});
+
+describe('an update, a restore or a removal of a game system package', () => {
+  const UPDATE = '/api/admin/game-systems/brine-and-bellows';
+
+  it('ends, on its slowest path, at least two seconds before nginx stops waiting for the answer', () => {
+    const proxy = proxyReadTimeoutMs(nginxLocationFor(read('nginx/locations.conf'), UPDATE));
+    // An update or a preview of a file: the file read and checked, the wait for a connection, the walk to its deadline
+    // (services/walkPace.ts, checked after each row) and a statement still waiting on a lock then. A restore and a
+    // removal read no file, and every preview reads in a transaction of the same time.
+    // One that ran out of time then counts who holds the most on the package before it answers.
+    const slowest = PACKAGE_FILE_READ_MS + REPLACING_TRANSACTION.maxWait + REPLACING_TRANSACTION.timeout + REPLACING_LOCK_WAIT_MS
+      + HEAVIEST_ACCOUNTS_TRANSACTION.maxWait + HEAVIEST_ACCOUNTS_TRANSACTION.timeout;
+    expect(slowest + 2_000).toBeLessThanOrEqual(proxy);
+    // The removal is sent to the update's address, and its counts are read in a transaction of the same time.
+    for (const also of [`${UPDATE}/restore`, `${UPDATE}/removal`]) expect(proxyReadTimeoutMs(nginxLocationFor(read('nginx/locations.conf'), also))).toBe(proxy);
+  });
+
+  it('names the proxy\'s time as the bundled nginx gives it', () => {
+    expect(BUNDLED_PROXY_ANSWER_MS).toBe(proxyReadTimeoutMs(nginxLocationFor(read('nginx/locations.conf'), UPDATE)));
+  });
+
+  it('gives a stat block write that holds to its package room for three waits for a row or a map in a row, and answers it inside the proxy\'s time', () => {
+    // The package's row, then a creature's or a template's row, or up to two maps; each wait at most PACKAGE_ROW_WAIT_MS.
+    expect(GUARDED_TRANSACTION_MS).toBeGreaterThanOrEqual(3 * PACKAGE_ROW_WAIT_MS + 2_000);
+    expect(GUARDED_TRANSACTION_MS + 2_000).toBeLessThanOrEqual(BUNDLED_PROXY_ANSWER_MS);
+  });
+});
+
 /** The names of a body schema's fields that say they hold a password, by the schema's exported name. */
 function passwordFieldsOfSchemas(): Map<string, string[]> {
   const fields = new Map<string, string[]>();
@@ -1406,5 +2057,59 @@ describe('the password fields the U+0000 refusal leaves alone', () => {
   it('are every password field a route reads from its body', () => {
     const listed = Object.fromEntries(Object.entries(PASSWORD_FIELDS).map(([route, fields]) => [route, [...fields].sort()]));
     expect(listed).toEqual(passwordFieldsRoutesRead());
+  });
+});
+
+
+// Dependabot moves the pins it can see; a file it does not read would stay
+// behind, with one action at two commits.
+describe('an action pinned in more than one workflow file', () => {
+  const folder = (rel: string): string[] =>
+    fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
+      const at = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) return folder(at);
+      return /\.ya?ml$/.test(entry.name) ? [at] : [];
+    });
+  const files = [...folder('.github/workflows'), ...folder('.github/actions')];
+
+  it('is at one commit and one version everywhere', () => {
+    const pins = new Map<string, Set<string>>();
+    for (const rel of files) {
+      for (const m of read(rel).matchAll(/uses:\s*([\w.-]+\/[\w./-]+)@(\S+)(?:\s+#\s*(\S+))?/g)) {
+        const at = pins.get(m[1]) ?? new Set<string>();
+        at.add(`${m[2]} ${m[3] ?? 'no version comment'}`);
+        pins.set(m[1], at);
+      }
+    }
+    expect(pins.size).toBeGreaterThan(0);
+    const disagree = [...pins].filter(([, at]) => at.size > 1).map(([action, at]) => `${action}: ${[...at].join(' | ')}`);
+    expect(disagree).toEqual([]);
+  });
+
+  it('is a full commit, with its version beside it', () => {
+    const loose = files.flatMap((rel) =>
+      [...read(rel).matchAll(/uses:\s*(\S+)(.*)$/gm)]
+        .filter((m) => !m[1].startsWith('./'))
+        .filter((m) => !/@[0-9a-f]{40}$/.test(m[1]) || !/^\s+#\s*v\d+\.\d+\.\d+$/.test(m[2]))
+        .map((m) => `${rel}: ${m[1]}${m[2]}`),
+    );
+    expect(loose).toEqual([]);
+  });
+
+  it('is in a folder Dependabot is told to read', () => {
+    const listed = [...read('.github/dependabot.yml').matchAll(/^\s*-\s*"?(\/\.github\/actions\/[\w-]+)"?\s*$/gm)].map((m) => m[1]);
+    const needed = files.filter((rel) => rel.startsWith('.github/actions/')).map((rel) => `/${path.dirname(rel)}`);
+    expect(listed.sort()).toEqual([...new Set(needed)].sort());
+  });
+});
+
+// The two projects cannot import each other, and an administrator reads one
+// or the other after a restore.
+describe('what a finished restore says of the session', () => {
+  const SENTENCE = 'Your session has ended.';
+
+  it('is one sentence in the API reply and on the Admin Panel', () => {
+    const said = ['backend/src/routes/admin.ts', 'frontend/src/pages/AdminPage.tsx'].filter((rel) => read(rel).includes(SENTENCE));
+    expect(said).toEqual(['backend/src/routes/admin.ts', 'frontend/src/pages/AdminPage.tsx']);
   });
 });

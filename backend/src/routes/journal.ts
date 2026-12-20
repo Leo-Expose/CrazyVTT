@@ -8,7 +8,7 @@ import { canReadAssetById } from '../services/permissions';
 import { z } from 'zod';
 import { patchSchema } from '../validators/patchSchema';
 import { requireAuth } from '../middleware/auth';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
 import {
@@ -103,9 +103,9 @@ router.get('/:campaignId/journal/folders', campaignMember, async (req: Authentic
 /**
  * POST /api/campaigns/:campaignId/journal/folders
  * Create a journal folder
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/journal/folders', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/journal/folders', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = createFolderSchema.parse(req.body);
@@ -130,9 +130,9 @@ router.post('/:campaignId/journal/folders', campaignDM, async (req: Authenticate
 /**
  * PATCH /api/campaigns/:campaignId/journal/folders/:folderId
  * Update a journal folder
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.patch('/:campaignId/journal/folders/:folderId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/journal/folders/:folderId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { folderId } = req.params;
     const validated = updateFolderSchema.parse(req.body);
@@ -159,9 +159,9 @@ router.patch('/:campaignId/journal/folders/:folderId', campaignDM, async (req: A
 /**
  * DELETE /api/campaigns/:campaignId/journal/folders/:folderId
  * Delete a journal folder
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.delete('/:campaignId/journal/folders/:folderId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/journal/folders/:folderId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { folderId } = req.params;
     const cascade = req.query.cascade === 'true';
@@ -236,7 +236,7 @@ router.get('/:campaignId/journal/tree', campaignMember, async (req: Authenticate
 /**
  * POST /api/campaigns/:campaignId/journal
  * Create a journal entry
- * Requires: Campaign membership (any role - players can create own, DM can create any)
+ * Requires: Campaign membership (any role - players can create own, GM can create any)
  */
 router.post('/:campaignId/journal', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -246,9 +246,9 @@ router.post('/:campaignId/journal', campaignMember, requireWriter, async (req: A
     const userRole = req.campaignMembership!.role;
 
     // Players can only create PUBLIC or PLAYER_SPECIFIC entries for themselves
-    if (userRole !== 'DM') {
+    if (userRole !== 'GM') {
       if (validated.visibility === 'DM_ONLY') {
-        return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can create DM-only entries' });
+        return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can create GM-only entries' });
       }
       if (validated.visibility === 'PLAYER_SPECIFIC') {
         // Players can only include themselves in allowedPlayerIds
@@ -311,7 +311,7 @@ router.get('/:campaignId/journal/:entryId', campaignMember, async (req: Authenti
 /**
  * PATCH /api/campaigns/:campaignId/journal/:entryId
  * Update a journal entry
- * Requires: Campaign membership, and authorship (or DM)
+ * Requires: Campaign membership, and authorship (or GM)
  */
 router.patch('/:campaignId/journal/:entryId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -326,13 +326,13 @@ router.patch('/:campaignId/journal/:entryId', campaignMember, requireWriter, asy
     });
     if (!entryBefore) return res.status(404).json({ error: 'Entry not found' });
 
-    if (userRole !== 'DM') {
+    if (userRole !== 'GM') {
       if (entryBefore.createdById !== userId || entryBefore.visibility === 'DM_ONLY') {
         return res.status(403).json({ error: 'Forbidden', message: 'You can only edit your own entries' });
       }
 
       if (validated.visibility === 'DM_ONLY') {
-        return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can create DM-only entries' });
+        return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can create GM-only entries' });
       }
 
       if ((validated.visibility ?? entryBefore.visibility) === 'PLAYER_SPECIFIC') {
@@ -366,7 +366,7 @@ router.patch('/:campaignId/journal/:entryId', campaignMember, requireWriter, asy
 /**
  * DELETE /api/campaigns/:campaignId/journal/:entryId
  * Delete a journal entry
- * Requires: Campaign membership, and authorship (or DM)
+ * Requires: Campaign membership, and authorship (or GM)
  */
 router.delete('/:campaignId/journal/:entryId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -385,9 +385,9 @@ router.delete('/:campaignId/journal/:entryId', campaignMember, requireWriter, as
     }
 
     const isAuthor = entry.createdById === userId;
-    const isDM = userRole === 'DM';
+    const isGM = userRole === 'GM';
 
-    if (!isAuthor && !isDM) {
+    if (!isAuthor && !isGM) {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only delete your own entries' });
     }
 
@@ -410,7 +410,7 @@ router.delete('/:campaignId/journal/:entryId', campaignMember, requireWriter, as
 /**
  * POST /api/campaigns/:campaignId/journal/:entryId/images
  * Add image to journal entry
- * Requires: Campaign membership, and authorship (or DM)
+ * Requires: Campaign membership, and authorship (or GM)
  */
 router.post('/:campaignId/journal/:entryId/images', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -430,10 +430,10 @@ router.post('/:campaignId/journal/:entryId/images', campaignMember, requireWrite
     }
 
     const isAuthor = entry.createdById === userId;
-    const isDM = userRole === 'DM';
+    const isGM = userRole === 'GM';
 
-    if (!isAuthor && !isDM) {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only the author or DM can add images' });
+    if (!isAuthor && !isGM) {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only the author or GM can add images' });
     }
 
     if (!await canReadAssetById(validated.assetId, userId, req.session.platformRole === 'ADMIN')) {
@@ -454,7 +454,7 @@ router.post('/:campaignId/journal/:entryId/images', campaignMember, requireWrite
 /**
  * DELETE /api/campaigns/:campaignId/journal/:entryId/images/:imageId
  * Remove image from journal entry
- * Requires: Campaign membership, and authorship (or DM)
+ * Requires: Campaign membership, and authorship (or GM)
  */
 router.delete('/:campaignId/journal/:entryId/images/:imageId', campaignMember, requireWriter, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -473,10 +473,10 @@ router.delete('/:campaignId/journal/:entryId/images/:imageId', campaignMember, r
     }
 
     const isAuthor = entry.createdById === userId;
-    const isDM = userRole === 'DM';
+    const isGM = userRole === 'GM';
 
-    if (!isAuthor && !isDM) {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only the author or DM can remove images' });
+    if (!isAuthor && !isGM) {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only the author or GM can remove images' });
     }
 
     if (!await removeJournalImage(entryId, imageId)) {

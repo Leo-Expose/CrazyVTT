@@ -3,7 +3,7 @@
  * Calculates encumbrance status per game system (D&D 5e, PF2e, CoC, Shadowrun)
  */
 
-import { GameSystem } from '@prisma/client';
+import { GameSystem } from '../../game-systems';
 import { prisma } from '../../config/database';
 
 export interface EncumbranceStatus {
@@ -19,7 +19,7 @@ export interface EncumbranceStatus {
   maxBulk?: number;
   checkPenalty?: number;
   // System info
-  system: GameSystem;
+  system: string;
 }
 
 export interface WeightBreakdown {
@@ -49,7 +49,7 @@ interface CharacterEncumbranceData {
  * Encumbered: weight > Max → speed -10, disadvantage on Dex checks
  * Heavily Encumbered: weight > 2×Max → speed -20, disadvantage on Str/Dex checks
  */
-export function calculateDnD5eEncumbrance(
+export function calculateFifthEditionEncumbrance(
   totalWeight: number,
   strengthScore: number
 ): EncumbranceStatus {
@@ -82,7 +82,7 @@ export function calculateDnD5eEncumbrance(
     speedPenalty,
     dexCheckDisadvantage,
     strDexCheckPenalty,
-    system: GameSystem.DND_5E,
+    system: GameSystem.FIFTH_EDITION,
   };
 }
 
@@ -129,7 +129,7 @@ export function calculatePF2eEncumbrance(
     speedPenalty,
     dexCheckDisadvantage,
     strDexCheckPenalty,
-    system: GameSystem.PATHFINDER_2E,
+    system: GameSystem.FANTASY_D20,
     bulk: totalBulk,
     maxBulk,
     checkPenalty,
@@ -175,7 +175,7 @@ export function calculateCoCEncumbrance(
     speedPenalty,
     dexCheckDisadvantage,
     strDexCheckPenalty,
-    system: GameSystem.CALL_OF_CTHULHU_7E,
+    system: GameSystem.HORROR_D100,
   };
 }
 
@@ -217,7 +217,7 @@ export function calculateShadowrunEncumbrance(
     speedPenalty,
     dexCheckDisadvantage,
     strDexCheckPenalty,
-    system: GameSystem.SHADOWRUN_6E,
+    system: 'SHADOWRUN_6E',
   };
 }
 
@@ -234,7 +234,7 @@ export async function calculateEncumbrance(characterId: string): Promise<Encumbr
     throw new Error('Character not found');
   }
 
-  const gameSystem = character.gameSystem || GameSystem.DND_5E;
+  const gameSystem = character.gameSystem || GameSystem.FIFTH_EDITION;
   const data = character.data as unknown as CharacterEncumbranceData;
 
   // Get weight breakdown from container service
@@ -282,16 +282,16 @@ export async function calculateEncumbrance(characterId: string): Promise<Encumbr
   const totalWeight = weightBreakdown.total;
 
   switch (gameSystem) {
-    case GameSystem.DND_5E:
-      return calculateDnD5eEncumbrance(totalWeight, strengthScore);
-    case GameSystem.PATHFINDER_2E:
+    case GameSystem.FIFTH_EDITION:
+      return calculateFifthEditionEncumbrance(totalWeight, strengthScore);
+    case GameSystem.FANTASY_D20:
       return calculatePF2eEncumbrance(totalWeight / 10, strengthModifier); // Convert lbs to approximate bulk
-    case GameSystem.CALL_OF_CTHULHU_7E:
+    case GameSystem.HORROR_D100:
       return calculateCoCEncumbrance(totalWeight, strengthScore);
-    case GameSystem.SHADOWRUN_6E:
+    case 'SHADOWRUN_6E':
       return calculateShadowrunEncumbrance(totalWeight / 2.2, body, strengthScore); // Convert lbs to kg
     default:
-      return calculateDnD5eEncumbrance(totalWeight, strengthScore);
+      return calculateFifthEditionEncumbrance(totalWeight, strengthScore);
   }
 }
 
@@ -333,7 +333,7 @@ function getStatusColor(status: EncumbranceStatus['status']): string {
 }
 
 export default {
-  calculateDnD5eEncumbrance,
+  calculateFifthEditionEncumbrance,
   calculatePF2eEncumbrance,
   calculateCoCEncumbrance,
   calculateShadowrunEncumbrance,

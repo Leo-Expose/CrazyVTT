@@ -41,7 +41,7 @@ export const DMOverrideHistory: React.FC<DMOverrideHistoryProps> = ({
         <div className="px-6 py-4 border-b border-edge flex items-center justify-between bg-surface-light/40">
           <div className="flex items-center gap-2">
             <span className="text-xl">📜</span>
-            <h2 className="text-lg font-bold">DM Override Audit Trail</h2>
+            <h2 className="text-lg font-bold">GM Override Audit Trail</h2>
           </div>
           <button
             onClick={onClose}
@@ -72,7 +72,7 @@ export const DMOverrideHistory: React.FC<DMOverrideHistoryProps> = ({
         <div className="p-6 overflow-y-auto space-y-3 flex-1">
           {filtered.length === 0 ? (
             <p className="text-center text-xs text-ink-muted py-8">
-              No DM overrides recorded in this campaign.
+              No GM overrides recorded in this campaign.
             </p>
           ) : (
             filtered.map((o) => (

@@ -3,7 +3,7 @@
  * menu and the door menu, as each viewer is shown them: their items in order,
  * how each looks (the exact classes, named below), the rules, headings,
  * tooltips and waits, the Move to Map… submenu, and what each item does.
- * These pin the menus as they are, for the DM, a player and a spectator, on
+ * These pin the menus as they are, for the GM, a player and a spectator, on
  * every kind of token and door and in Player Preview, so a change to how
  * they are built shows as a change here.
  *
@@ -20,12 +20,14 @@ import { CampaignRole, TokenLayer, TokenType, type CampaignMap, type RosterMembe
 import type { WallSegment } from '@/types/walls';
 import { contact, mouse } from '@/test/pointer';
 import { openCharacterMenu } from '@/test/characterMenuRows';
+import { clearInstalledSystems, holdListedSystems } from '@/game-systems/installedSystems';
+import { EXAMPLE_CHECKSUM, EXAMPLE_ID, exampleRow } from '@/test/examplePackage';
 
 const h = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   let version = 0;
   const state = {
-    userRole: 'DM' as string,
+    userRole: 'GM' as string,
     currentMap: null as unknown,
     status: 'ACTIVE' as string,
     memberships: [] as Array<{ userId: string; role: string; user: { displayName: string } }>,
@@ -46,6 +48,8 @@ const h = vi.hoisted(() => {
     state,
     sent,
     raw,
+    refreshCurrentMap: vi.fn(),
+    refetchGameSystems: vi.fn(),
     api: {
       getCharacter: vi.fn(),
       updateToken: vi.fn(),
@@ -66,6 +70,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: () => undefined }) }));
+vi.mock('@/hooks/queries', async (original) => ({ ...(await original<typeof import('@/hooks/queries')>()), refetchGameSystems: h.refetchGameSystems }));
 vi.mock('@/contexts/CampaignContext', async () => {
   const { useSyncExternalStore } = await import('react');
   const mapActions = (await import('@/test/viewedMapContext')).mapActionsFor(() => h.state.currentMap, () => undefined);
@@ -89,13 +94,14 @@ vi.mock('@/contexts/CampaignContext', async () => {
         userRole: h.state.userRole,
         campaign,
         updateCampaignSpiritLayer: noop,
-        dmViewBothPlanes: false,
+        gmViewBothPlanes: false,
         playerSpiritVisible: false,
         setPlayerSpiritVisible: noop,
         activeVibeEffect: null,
         updateVibe: noop,
         activeAtmosphereEffect: null,
         characterHpCache: {},
+        refreshCurrentMap: h.refreshCurrentMap,
       };
     },
   };
@@ -145,6 +151,7 @@ vi.mock('@/services/api', () => {
 import MapCanvas from '../MapCanvas';
 import CampaignRoster from '../CampaignRoster';
 import { useGameStore } from '@/stores/gameStore';
+import { MAP_REFRESHED } from '../npc-stat-blocks/statBlockReload';
 
 function mapNamed(id: string, extra: Partial<CampaignMap> = {}): CampaignMap {
   return {
@@ -184,7 +191,7 @@ const CHARACTERS = {
   alices: { id: 'char-alice', userId: 'alice', name: 'Brannoc' },
 };
 
-const goblin = (extra: Partial<Token> = {}) => token('tok-goblin', 'Goblin Scout', 0, 19, extra);
+const goblin = (extra: Partial<Token> = {}) => token('tok-goblin', 'Goblin', 0, 19, extra);
 /** A player's character on the map. */
 const hero = (characterId: string, controlledBy: string, extra: Partial<Token> = {}) =>
   token('tok-hero', 'Hero', 2, 19, { type: TokenType.PLAYER, characterId, controlledBy, ...extra });
@@ -298,9 +305,9 @@ function rows(): string[] {
 
 const ROTATE = ['Rotate Left [Turn 45 degrees anticlockwise]', 'Rotate Right [Turn 45 degrees clockwise]'];
 const MOVEMENT_MODE = 'Movement Mode…';
-const DM_MOVEMENT_OVERRIDE = 'DM Movement Override…';
+const DM_MOVEMENT_OVERRIDE = 'GM Movement Override…';
 
-/** DM items for a movable creature (has Movement Mode… and DM Movement Override…) */
+/** GM items for a movable creature (has Movement Mode… and GM Movement Override…) */
 const DM_MOVABLE_ITEMS = [
   ...ROTATE,
   MOVEMENT_MODE,
@@ -319,7 +326,7 @@ const DM_MOVABLE_ITEMS = [
   'Remove from Map (danger)',
 ];
 
-/** DM items for a movable character token (has Movement Mode… and DM Movement Override…) */
+/** GM items for a movable character token (has Movement Mode… and GM Movement Override…) */
 const DM_MOVABLE_CHARACTER_ITEMS = [
   'View Character Sheet',
   'Roll...',
@@ -339,7 +346,7 @@ const DM_MOVABLE_CHARACTER_ITEMS = [
   'Remove from Map (danger)',
 ];
 
-/** DM items for a movable token with no character (has Movement Mode… and DM Movement Override…) */
+/** GM items for a movable token with no character (has Movement Mode… and GM Movement Override…) */
 const DM_MOVABLE_NO_CHAR_ITEMS = [
   ...ROTATE,
   MOVEMENT_MODE,
@@ -379,6 +386,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   h.sent.length = 0;
+  h.refreshCurrentMap.mockReset();
+  h.refetchGameSystems.mockReset().mockResolvedValue(undefined);
   // A sheet never arrives, so neither the viewer nor the roll picker gets past loading.
   h.api.getCharacter.mockReset().mockReturnValue(new Promise(() => undefined));
   for (const name of ['updateToken', 'saveTokenAsTemplate', 'moveTokens', 'deleteToken']) h.api[name].mockReset().mockResolvedValue({});
@@ -386,9 +395,9 @@ beforeEach(() => {
     Promise.resolve({ token: { ...goblin(), ...body, id: 'tok-copy' } }));
   act(() => { useGameStore.getState().clearGameState(); });
   h.set({
-    userRole: 'DM',
+    userRole: 'GM',
     status: 'ACTIVE',
-    memberships: [MEMBERS.me('DM'), MEMBERS.alice],
+    memberships: [MEMBERS.me('GM'), MEMBERS.alice],
     characters: [CHARACTERS.mine, CHARACTERS.alices],
     maps: [{ id: 'map-a', name: 'Map A' }, { id: 'map-b', name: 'Map B' }, { id: 'map-c', name: 'Map C' }],
     currentMap: mapNamed('map-a'),
@@ -396,8 +405,8 @@ beforeEach(() => {
   });
 });
 
-describe("the DM's token menu", () => {
-  it('on a creature: the turns, Movement Mode…, its Roll..., then every DM item', () => {
+describe("the GM's token menu", () => {
+  it('on a creature: the turns, Movement Mode…, its Roll..., then every GM item', () => {
     render(<MapCanvas />);
     show(goblin());
     rightClick(0, 19);
@@ -423,7 +432,7 @@ describe("the DM's token menu", () => {
     expect(rows()).toEqual(DM_MOVABLE_CHARACTER_ITEMS);
   });
 
-  it("on a character that has left the campaign: no sheet, and the DM's own Roll... only for a creature", () => {
+  it("on a character that has left the campaign: no sheet, and the GM's own Roll... only for a creature", () => {
     render(<MapCanvas />);
     show(hero('char-gone', 'alice'), goblin({ characterId: 'char-gone' }));
 
@@ -500,15 +509,15 @@ describe("the DM's token menu", () => {
 });
 
 /**
- * In Player Preview the DM still opens the DM's menu, on a token the preview
- * draws and on one it does not: the DM previewing is still the DM.
+ * In Player Preview the GM still opens the GM's menu, on a token the preview
+ * draws and on one it does not: the GM previewing is still the GM.
  */
 describe('the token menu in Player Preview', () => {
   beforeEach(() => {
     h.set({ currentMap: mapNamed('map-a', { lightingEnabled: true, globalIllumination: true }) });
   });
 
-  it("is the DM's, on a token the preview draws and on a hidden one", () => {
+  it("is the GM's, on a token the preview draws and on a hidden one", () => {
     render(<MapCanvas />);
     show(hero('char-alice', 'alice'), goblin({ visible: false, position: { x: 3, y: 10 } }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview Player View' }));
@@ -619,7 +628,7 @@ describe('Move to Map…', () => {
     expect(opener.innerHTML).toBe('<span>Move to Map…</span><span class="text-xs opacity-60">▶</span>');
 
     fireEvent.click(opener);
-    expect(rows().slice(-7)).toEqual(['---', 'Move to Map…▶ (accent, opens a submenu)', '› Map B', '› Map C', 'DM Movement Override…', '---', 'Remove from Map (danger)']);
+    expect(rows().slice(-7)).toEqual(['---', 'Move to Map…▶ (accent, opens a submenu)', '› Map B', '› Map C', 'GM Movement Override…', '---', 'Remove from Map (danger)']);
 
     fireEvent.click(opener);
     expect(rows()).toEqual(DM_MOVABLE_NO_CHAR_ITEMS);
@@ -663,7 +672,7 @@ describe('Move to Map…', () => {
     for (const x of [0, 4]) {
       rightClick(x, 19);
       fireEvent.click(screen.getByText('Move to Map…'));
-      expect(rows().slice(-7)).toEqual(['Send to Spirit Realm (spirit, dims)', '---', 'Move to Map…▶ (accent, opens a submenu)', '› (Moving…)', 'DM Movement Override…', '---', 'Remove from Map (danger)']);
+      expect(rows().slice(-7)).toEqual(['Send to Spirit Realm (spirit, dims)', '---', 'Move to Map…▶ (accent, opens a submenu)', '› (Moving…)', 'GM Movement Override…', '---', 'Remove from Map (danger)']);
       fireEvent.click(document.body);
     }
 
@@ -759,9 +768,27 @@ describe('what each item does', () => {
     expect(closed).toBe(true);
   });
 
+  it('Duplicate Token of a package creature names the definition the page lists its package by', async () => {
+    holdListedSystems([exampleRow()]);
+    const statBlock = { gameSystem: EXAMPLE_ID, ac: 0, speed: '', abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, values: { grit: 60 } };
+    await chooseOn(goblin({ statBlock }), 'Duplicate Token');
+    expect(h.api.addToken).toHaveBeenCalledWith('campaign-1', 'map-a', expect.objectContaining({ statBlock, systemChecksum: EXAMPLE_CHECKSUM }));
+  });
+
+  it('Duplicate Token of a stat block an update has written into reads the map and the game systems again, and says to duplicate it again', async () => {
+    h.api.addToken.mockRejectedValueOnce({ response: { status: 409, data: { error: 'Conflict', code: 'GAME_SYSTEM_CHANGED', message: 'This game system was updated while your change was being saved. Nothing was saved. Try again.' } } });
+    const statBlock = { gameSystem: EXAMPLE_ID, ac: 0, speed: '', abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, values: { grit: 60 } };
+    await chooseOn(goblin({ statBlock }), 'Duplicate Token');
+    // The canvas says it in its own toast.
+    expect(await screen.findByText(MAP_REFRESHED)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was saved/)).toBeNull();
+    expect(h.refreshCurrentMap).toHaveBeenCalled();
+    expect(h.refetchGameSystems).toHaveBeenCalledWith(expect.anything(), EXAMPLE_ID);
+  });
+
   it('Save as Template saves the token and closes the menu', async () => {
     const { closed } = await chooseOn(goblin(), 'Save as Template');
-    expect(h.api.saveTokenAsTemplate).toHaveBeenCalledWith('campaign-1', expect.objectContaining({ name: 'Goblin Scout', type: 'npc' }));
+    expect(h.api.saveTokenAsTemplate).toHaveBeenCalledWith('campaign-1', expect.objectContaining({ name: 'Goblin', type: 'npc' }));
     expect(closed).toBe(true);
   });
 
@@ -789,7 +816,7 @@ describe('what each item does', () => {
 
   it('Remove from Map asks first and closes the menu', async () => {
     const { closed } = await chooseOn(goblin(), 'Remove from Map');
-    expect(screen.getByText(/Remove "Goblin Scout" from this map\?/)).toBeInTheDocument();
+    expect(screen.getByText(/Remove "Goblin" from this map\?/)).toBeInTheDocument();
     expect(h.api.deleteToken).not.toHaveBeenCalled();
     expect(closed).toBe(true);
   });
@@ -819,6 +846,29 @@ describe('where a roll picker from the token menu opens', () => {
     await choose('Roll...');
 
     expect(placeOf(screen.getByPlaceholderText('e.g. 2d6+3').closest<HTMLElement>('div.fixed')!)).toEqual(['160px', '360px']);
+  });
+
+  // An unlabelled stat block is read as 5E's when the campaign's system gives
+  // no other rules: in a campaign with no system, one CrazyVTT no longer
+  // supports, or an installed package, where every creature made before the
+  // package had creatures is a 5E stat block with no label. Its roll modes
+  // are 5E's in each.
+  it.each([
+    ['no system', null],
+    ['a system CrazyVTT no longer supports', 'SOMETHING_ELSE'],
+    ['an installed package', EXAMPLE_ID],
+  ])("gives a creature's picker the 5E rolls in a campaign with %s", async (_case, gameSystem) => {
+    clearInstalledSystems();
+    holdListedSystems([exampleRow()]);
+    h.set({ gameSystem });
+    render(<MapCanvas />);
+    show(goblin({ statBlock: { ac: 15, speed: '30 ft.', abilities: { str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8 } } }));
+    rightClick(0, 19);
+    await choose('Roll...');
+
+    expect(screen.queryByText('Roll mode')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'DEX +2' })).toBeInTheDocument();
+    clearInstalledSystems();
   });
 
   it("opens a character's picker at the pointer", async () => {
@@ -889,7 +939,7 @@ describe('the door menu', () => {
   const rightClickDoor = () => fireEvent.contextMenu(surface(), { clientX: 150, clientY: 104 });
   const sentDoors = () => sentOf('wall:update').map((p) => (p as { segment: WallSegment }).segment.type);
 
-  it("shows the DM a closed door's state, Open Door and Lock Door, at the point", () => {
+  it("shows the GM a closed door's state, Open Door and Lock Door, at the point", () => {
     renderWithDoor('door-closed');
     rightClickDoor();
 
@@ -901,7 +951,7 @@ describe('the door menu', () => {
   it.each([
     ['door-open', ['# 🚪 Open Door', 'Close Door (brand)', 'Lock Door (danger)']],
     ['door-locked', ['# 🔒 Locked Door', 'Unlock Door (brand)']],
-  ] as const)("shows the DM a door that is %s its state and what it may become", (type, expected) => {
+  ] as const)("shows the GM a door that is %s its state and what it may become", (type, expected) => {
     renderWithDoor(type);
     rightClickDoor();
 
@@ -934,7 +984,7 @@ describe('the door menu', () => {
     ['door-closed', 'Lock Door', 'door-locked'],
     ['door-open', 'Lock Door', 'door-locked'],
     ['door-locked', 'Unlock Door', 'door-closed'],
-  ] as const)("on a door that is %s, the DM's %s sends the change and closes the menu", (type, label, sent) => {
+  ] as const)("on a door that is %s, the GM's %s sends the change and closes the menu", (type, label, sent) => {
     renderWithDoor(type);
     rightClickDoor();
     fireEvent.click(screen.getByText(label));
@@ -1099,7 +1149,7 @@ describe('when a menu opens beside the map', () => {
     const row = await screen.findByText('Brannoc');
     rightClick(0, 19);
     await choose('Roll...');
-    expect(screen.getByText('Roll for Goblin Scout')).toBeInTheDocument();
+    expect(screen.getByText('Roll for Goblin')).toBeInTheDocument();
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const finger = contact('touch', 1);
@@ -1108,7 +1158,7 @@ describe('when a menu opens beside the map', () => {
     finger.up(row, point);
 
     expect(openCharacterMenu()).not.toBeNull();
-    expect(screen.queryByText('Roll for Goblin Scout')).toBeNull();
+    expect(screen.queryByText('Roll for Goblin')).toBeNull();
   });
 
   // The other way round: a long-press on the map brings no mousedown, which
@@ -1159,7 +1209,7 @@ describe('when the map on screen changes', () => {
 
   // Its Roll Initiative would send the old map's token with the new map's id.
   it("closes a character's Roll... picker opened from the token menu, and nothing is sent", async () => {
-    h.api.getCharacter.mockReset().mockResolvedValue({ character: { id: 'char-alice', name: 'Brannoc', gameSystem: 'DND_5E', data: {} } });
+    h.api.getCharacter.mockReset().mockResolvedValue({ character: { id: 'char-alice', name: 'Brannoc', gameSystem: 'FIFTH_EDITION', data: {} } });
     render(<MapCanvas />);
     show(hero('char-alice', 'alice'));
     act(() => {
@@ -1186,14 +1236,14 @@ describe('when the map on screen changes', () => {
     show(goblin());
     rightClick(0, 19);
     await choose('Roll...');
-    expect(screen.getByText('Roll for Goblin Scout')).toBeInTheDocument();
+    expect(screen.getByText('Roll for Goblin')).toBeInTheDocument();
 
     act(() => { h.set({ currentMap: mapNamed('map-b') }); });
     show();
     act(() => { h.set({ currentMap: mapNamed('map-a') }); });
     show(goblin());
 
-    expect(screen.queryByText('Roll for Goblin Scout')).toBeNull();
+    expect(screen.queryByText('Roll for Goblin')).toBeNull();
   });
 });
 
@@ -1207,8 +1257,8 @@ describe('Temporary HP...', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Grant' })); });
   }
 
-  it("gives a creature the DM grants them to its token's hit points", async () => {
-    h.set({ gameSystem: 'DND_5E' });
+  it("gives a creature the GM grants them to its token's hit points", async () => {
+    h.set({ gameSystem: 'FIFTH_EDITION' });
     render(<MapCanvas />);
     show(goblin({ hp: { current: 7, max: 7, temp: 0 } }));
     rightClick(0, 19);
@@ -1220,7 +1270,7 @@ describe('Temporary HP...', () => {
   });
 
   it('asks a creature with some whether to keep them or take the new ones', async () => {
-    h.set({ gameSystem: 'PATHFINDER_2E' });
+    h.set({ gameSystem: 'FANTASY_D20' });
     render(<MapCanvas />);
     show(goblin({ hp: { current: 7, max: 7, temp: 4 } }));
     rightClick(0, 19);
@@ -1236,8 +1286,8 @@ describe('Temporary HP...', () => {
     h.set({
       userRole: 'PLAYER',
       memberships: [MEMBERS.me('PLAYER'), MEMBERS.alice],
-      characters: [{ ...CHARACTERS.mine, gameSystem: 'DND_5E' }, { ...CHARACTERS.alices, gameSystem: 'DND_5E' }],
-      gameSystem: 'DND_5E',
+      characters: [{ ...CHARACTERS.mine, gameSystem: 'FIFTH_EDITION' }, { ...CHARACTERS.alices, gameSystem: 'FIFTH_EDITION' }],
+      gameSystem: 'FIFTH_EDITION',
     });
     act(() => { useGameStore.getState().setCharacterHp('char-mine', { current: 12, max: 12, temp: 0 }); });
     render(<MapCanvas />);
@@ -1250,12 +1300,12 @@ describe('Temporary HP...', () => {
     expect(h.api.updateToken).not.toHaveBeenCalled();
   });
 
-  it("is not offered on another player's character, nor in Call of Cthulhu", async () => {
+  it("is not offered on another player's character, nor in Horror d100", async () => {
     h.set({
       userRole: 'PLAYER',
       memberships: [MEMBERS.me('PLAYER'), MEMBERS.alice],
-      characters: [{ ...CHARACTERS.alices, gameSystem: 'DND_5E' }],
-      gameSystem: 'DND_5E',
+      characters: [{ ...CHARACTERS.alices, gameSystem: 'FIFTH_EDITION' }],
+      gameSystem: 'FIFTH_EDITION',
     });
     act(() => { useGameStore.getState().setCharacterHp('char-alice', { current: 12, max: 12, temp: 0 }); });
     render(<MapCanvas />);
@@ -1264,7 +1314,7 @@ describe('Temporary HP...', () => {
     expect(screen.queryByText('Temporary HP...')).toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    h.set({ userRole: 'DM', memberships: [MEMBERS.me('DM')], gameSystem: 'CALL_OF_CTHULHU_7E' });
+    h.set({ userRole: 'GM', memberships: [MEMBERS.me('GM')], gameSystem: 'HORROR_D100' });
     show(goblin({ hp: { current: 7, max: 7, temp: 0 } }));
     rightClick(0, 19);
     expect(screen.queryByText('Temporary HP...')).toBeNull();

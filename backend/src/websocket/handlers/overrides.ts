@@ -1,5 +1,5 @@
 /**
- * WebSocket Handlers for Universal DM Overrides
+ * WebSocket Handlers for Universal GM Overrides
  */
 
 import { Server } from 'socket.io';
@@ -14,7 +14,7 @@ import { OverrideVisibility, type OverrideTargetType } from '@prisma/client';
 import logger from '../../utils/logger';
 
 export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket) {
-  // DM issues an override
+  // GM issues an override
   socket.on('override:issue', async (data: RecordOverrideInput) => {
     try {
       if (!socket.campaignId || !socket.userId) {
@@ -22,8 +22,8 @@ export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket
         return;
       }
       if (!withinCeiling(socket, 'override:issue')) return;
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only the DM can issue game mechanics overrides.' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only the GM can issue game mechanics overrides.' });
         return;
       }
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -45,7 +45,7 @@ export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket
       if (override.visibility === OverrideVisibility.TABLE || override.visibility === OverrideVisibility.DM_AND_PLAYERS) {
         io.to(socket.campaignId).emit('override:applied', override);
       } else {
-        // DM ONLY: emit to sender only
+        // GM ONLY: emit to sender only
         socket.emit('override:applied', override);
       }
 
@@ -59,7 +59,7 @@ export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket
     }
   });
 
-  // DM reverts an override
+  // GM reverts an override
   socket.on('override:revert', async (data: RevertOverrideInput) => {
     try {
       if (!socket.campaignId || !socket.userId) {
@@ -67,8 +67,8 @@ export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket
         return;
       }
       if (!withinCeiling(socket, 'override:revert')) return;
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only the DM can revert overrides.' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only the GM can revert overrides.' });
         return;
       }
       if (!data || typeof data !== 'object' || Array.isArray(data) || !data.overrideId) {
@@ -121,7 +121,7 @@ export function registerOverrideHandlers(io: Server, socket: AuthenticatedSocket
           data.targetType,
           data.targetId
         );
-        const history = socket.role === 'DM'
+        const history = socket.role === 'GM'
           ? rawHistory
           : rawHistory.filter((entry) => entry.visibility !== OverrideVisibility.DM_ONLY);
 

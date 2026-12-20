@@ -130,7 +130,7 @@ export default function DMReviewModal({
     <Modal
       open={isOpen}
       onClose={onClose}
-      title="DM Review"
+      title="GM Review"
       size="lg"
       icon={AlertTriangle}
       footer={
@@ -166,7 +166,7 @@ export default function DMReviewModal({
               <p className="text-sm text-ink-secondary">{resolutionData.actionName}</p>
             </div>
             <span className="ml-auto px-2 py-1 text-xs font-medium bg-warm-amber/15 text-warm-amber-ink border border-warm-amber/30 rounded">
-              DM Review Required
+              GM Review Required
             </span>
           </div>
         </div>
@@ -250,9 +250,9 @@ export default function DMReviewModal({
           )}
         </AnimatePresence>
 
-        {/* DM Notes */}
+        {/* GM Notes */}
         <div className="border-t border-ink-muted/10 pt-3">
-          <label className="block text-xs font-medium text-ink-secondary mb-1">DM Notes (logged in resolution)</label>
+          <label className="block text-xs font-medium text-ink-secondary mb-1">GM Notes (logged in resolution)</label>
           <textarea
             value={dmNotes}
             onChange={e => setDmNotes(e.target.value)}

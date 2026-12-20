@@ -21,7 +21,7 @@ function createMockSocket(overrides: Partial<AuthenticatedSocket> = {}) {
     id: 'sock-1',
     userId: 'user-1',
     campaignId: 'camp-1',
-    role: 'DM',
+    role: 'GM',
     handshake: { auth: {}, headers: {} },
     emit: (event: string, payload?: unknown) => {
       emitted.push({ event, payload });
@@ -156,7 +156,7 @@ describe('EGM Stress & Regression Tests (Backend)', () => {
   describe('WebSocket handler registration before campaign authentication', () => {
     it('registers drawing and layer handlers when socket.campaignId is initially undefined and enforces auth on invocation', async () => {
       const { io } = createMockIo();
-      const socket = createMockSocket({ campaignId: undefined, userId: 'user-1', role: 'DM' });
+      const socket = createMockSocket({ campaignId: undefined, userId: 'user-1', role: 'GM' });
 
       registerDrawingHandlers(io, socket);
       registerLayerHandlers(io, socket);
@@ -221,12 +221,12 @@ describe('EGM Stress & Regression Tests (Backend)', () => {
       );
       expect(
         playerSocket.emitted.filter((e) => e.event === 'error').map((e) => (e.payload as { message: string }).message)
-      ).toContain('Only the DM can resolve spell casts');
+      ).toContain('Only the GM can resolve spell casts');
     });
 
     it('emits spell:review directly to socket.campaignId room without campaign: prefix', () => {
       const { io, roomEmits } = createMockIo();
-      const dmSocket = createMockSocket({ id: 'dm-1', role: 'DM', campaignId: 'camp-42' });
+      const dmSocket = createMockSocket({ id: 'dm-1', role: 'GM', campaignId: 'camp-42' });
       registerSpellHandlers(io, dmSocket);
 
       dmSocket.listeners('spell:cast').forEach((fn) =>
@@ -245,7 +245,7 @@ describe('EGM Stress & Regression Tests (Backend)', () => {
       expect(roomEmits[0].event).toBe('spell:review');
     });
 
-    it('filters DM_ONLY overrides from non-DM override:history responses', async () => {
+    it('filters DM_ONLY overrides from non-GM override:history responses', async () => {
       const { io } = createMockIo();
       const playerSocket = createMockSocket({ id: 'play-2', role: 'PLAYER', campaignId: 'camp-1' });
       registerOverrideHandlers(io, playerSocket);

@@ -15,8 +15,8 @@ jest.mock('../../middleware/auth', () => ({
   requireAuth: (req: Request, _res: unknown, next: () => void) => { Object.assign(req, { session: { userId: 'user' } }); next(); },
 }));
 jest.mock('../../middleware/compose', () => ({
-  campaignMember: (req: Request, _res: unknown, next: () => void) => { Object.assign(req, { campaignMembership: { role: 'DM' } }); next(); },
-  campaignDM: (req: Request, _res: unknown, next: () => void) => { Object.assign(req, { campaignMembership: { role: 'DM' } }); next(); },
+  campaignMember: (req: Request, _res: unknown, next: () => void) => { Object.assign(req, { campaignMembership: { role: 'GM' } }); next(); },
+  campaignGM: (req: Request, _res: unknown, next: () => void) => { Object.assign(req, { campaignMembership: { role: 'GM' } }); next(); },
 }));
 jest.mock('../../websocket/utils', () => ({ broadcastToCampaign: jest.fn() }));
 jest.mock('../../services/inventory/partyPool', () => ({
@@ -54,7 +54,7 @@ describe('party pool campaign isolation', () => {
     expect(pools[service]).not.toHaveBeenCalled();
   });
 
-  it('allows the DM to update a pool in the requested campaign', async () => {
+  it('allows the GM to update a pool in the requested campaign', async () => {
     jest.mocked(prisma.partyResourcePool.findUnique).mockResolvedValue({ id: poolId, campaignId: 'mine' } as never);
     jest.mocked(pools.updatePool).mockResolvedValue({ id: poolId, name: 'Changed' } as never);
     const response = await request(app).patch(`/mine/pool/${poolId}`).send({ name: 'Changed' });
@@ -70,7 +70,7 @@ describe('party pool campaign isolation', () => {
     expect(pools.contributeToPool).not.toHaveBeenCalled();
   });
 
-  it('accepts signed DM adjustments without allowing signed transfers', async () => {
+  it('accepts signed GM adjustments without allowing signed transfers', async () => {
     jest.mocked(prisma.partyResourcePool.findUnique).mockResolvedValue({ id: poolId, campaignId: 'mine' } as never);
     jest.mocked(pools.adjustPool).mockResolvedValue({ id: poolId } as never);
     const change = { gp: -1, custom: { gems: -3 } };

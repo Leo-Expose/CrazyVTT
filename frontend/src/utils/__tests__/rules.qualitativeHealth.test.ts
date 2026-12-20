@@ -46,7 +46,7 @@ function hpWithDeathSaves(
 // Threshold boundaries
 // ---------------------------------------------------------------------------
 
-const SYSTEMS = ['DND_5E', 'PATHFINDER_2E', 'CALL_OF_CTHULHU_7E', 'SHADOWRUN_6E', 'FLEXIBLE'] as const;
+const SYSTEMS = ['FIFTH_EDITION', 'FANTASY_D20', 'HORROR_D100', 'SHADOWRUN_6E', 'FLEXIBLE'] as const;
 
 for (const system of SYSTEMS) {
   describe(`getQualitativeHealth — ${system}`, () => {
@@ -99,13 +99,13 @@ for (const system of SYSTEMS) {
 describe('getQualitativeHealth — Dead condition', () => {
   it('returns DEAD when "Dead" is in conditions, regardless of HP', () => {
     expect(
-      getQualitativeHealth(hpWithConditions(60, 60, ['Dead']), 'DND_5E'),
+      getQualitativeHealth(hpWithConditions(60, 60, ['Dead']), 'FIFTH_EDITION'),
     ).toBe(QualitativeHealth.DEAD);
   });
 
   it('returns DEAD when "Dead" is in conditions even at full HP (edge case)', () => {
     expect(
-      getQualitativeHealth(hpWithConditions(100, 100, ['Dead']), 'PATHFINDER_2E'),
+      getQualitativeHealth(hpWithConditions(100, 100, ['Dead']), 'FANTASY_D20'),
     ).toBe(QualitativeHealth.DEAD);
   });
 });
@@ -117,13 +117,13 @@ describe('getQualitativeHealth — Dead condition', () => {
 describe('getQualitativeHealth — condition-based Dying/Unconscious', () => {
   it('returns DYING when "Dying" is in conditions at 0 HP (non-5e)', () => {
     expect(
-      getQualitativeHealth(hpWithConditions(0, 60, ['Dying']), 'PATHFINDER_2E'),
+      getQualitativeHealth(hpWithConditions(0, 60, ['Dying']), 'FANTASY_D20'),
     ).toBe(QualitativeHealth.DYING);
   });
 
   it('returns UNCONSCIOUS when "Unconscious" is in conditions at 0 HP (non-5e)', () => {
     expect(
-      getQualitativeHealth(hpWithConditions(0, 60, ['Unconscious']), 'CALL_OF_CTHULHU_7E'),
+      getQualitativeHealth(hpWithConditions(0, 60, ['Unconscious']), 'HORROR_D100'),
     ).toBe(QualitativeHealth.UNCONSCIOUS);
   });
 
@@ -140,23 +140,23 @@ describe('getQualitativeHealth — condition-based Dying/Unconscious', () => {
 
 describe('getQualitativeHealth — D&D 5e death saves', () => {
   it('returns DYING when death saves are in progress (< 3 successes and < 3 failures)', () => {
-    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 1, 1), 'DND_5E')).toBe(QualitativeHealth.DYING);
+    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 1, 1), 'FIFTH_EDITION')).toBe(QualitativeHealth.DYING);
   });
 
   it('returns DYING at 0 successes, 0 failures', () => {
-    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 0, 0), 'DND_5E')).toBe(QualitativeHealth.DYING);
+    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 0, 0), 'FIFTH_EDITION')).toBe(QualitativeHealth.DYING);
   });
 
   it('returns UNCONSCIOUS at 3 successes (stable)', () => {
-    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 3, 0), 'DND_5E')).toBe(QualitativeHealth.UNCONSCIOUS);
+    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 3, 0), 'FIFTH_EDITION')).toBe(QualitativeHealth.UNCONSCIOUS);
   });
 
   it('returns DEAD at 3 failures', () => {
-    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 0, 3), 'DND_5E')).toBe(QualitativeHealth.DEAD);
+    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 0, 3), 'FIFTH_EDITION')).toBe(QualitativeHealth.DEAD);
   });
 
   it('returns DEAD at 3 failures even when successes are also 3 (failures checked first)', () => {
-    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 3, 3), 'DND_5E')).toBe(QualitativeHealth.DEAD);
+    expect(getQualitativeHealth(hpWithDeathSaves(0, 40, 3, 3), 'FIFTH_EDITION')).toBe(QualitativeHealth.DEAD);
   });
 });
 
@@ -166,19 +166,19 @@ describe('getQualitativeHealth — D&D 5e death saves', () => {
 
 describe('getQualitativeHealth — temporary HP', () => {
   it('adds temp HP to effective max so a topped-up creature looks Healthy', () => {
-    expect(getQualitativeHealth(hp(60, 60, 10), 'DND_5E')).toBe(QualitativeHealth.HEALTHY);
+    expect(getQualitativeHealth(hp(60, 60, 10), 'FIFTH_EDITION')).toBe(QualitativeHealth.HEALTHY);
   });
 
   it('a creature at full base HP with temp stays in the Healthy tier', () => {
-    expect(getQualitativeHealth(hp(40, 40, 20), 'DND_5E')).toBe(QualitativeHealth.HEALTHY);
+    expect(getQualitativeHealth(hp(40, 40, 20), 'FIFTH_EDITION')).toBe(QualitativeHealth.HEALTHY);
   });
 
   it('accounts for temp HP correctly in the Wounded tier', () => {
-    expect(getQualitativeHealth(hp(36, 60, 10), 'DND_5E')).toBe(QualitativeHealth.WOUNDED);
+    expect(getQualitativeHealth(hp(36, 60, 10), 'FIFTH_EDITION')).toBe(QualitativeHealth.WOUNDED);
   });
 
   it('negative temp HP is treated as zero', () => {
-    expect(getQualitativeHealth({ current: 30, max: 60, temp: -5 }, 'DND_5E')).toBe(QualitativeHealth.BLOODIED);
+    expect(getQualitativeHealth({ current: 30, max: 60, temp: -5 }, 'FIFTH_EDITION')).toBe(QualitativeHealth.BLOODIED);
   });
 });
 
@@ -188,10 +188,10 @@ describe('getQualitativeHealth — temporary HP', () => {
 
 describe('getQualitativeHealth — edge cases', () => {
   it('handles max = 0 without dividing by zero (returns UNCONSCIOUS)', () => {
-    expect(getQualitativeHealth(hp(0, 0), 'DND_5E')).toBe(QualitativeHealth.UNCONSCIOUS);
+    expect(getQualitativeHealth(hp(0, 0), 'FIFTH_EDITION')).toBe(QualitativeHealth.UNCONSCIOUS);
   });
 
-  it('handles an unknown game system by falling back to DND_5E thresholds', () => {
+  it('handles an unknown game system by falling back to FIFTH_EDITION thresholds', () => {
     expect(getQualitativeHealth(hp(45, 60), 'SOME_FUTURE_SYSTEM')).toBe(QualitativeHealth.WOUNDED);
   });
 });
@@ -222,13 +222,13 @@ describe('getHealthTooltip', () => {
     expect(getHealthTooltip(QualitativeHealth.BLOODIED, false)).toBe('Looks bloodied');
   });
 
-  it('returns exact HP for the DM', () => {
+  it('returns exact HP for the GM', () => {
     expect(
       getHealthTooltip(QualitativeHealth.BLOODIED, true, { current: 24, max: 60 }),
     ).toBe('Bloodied — 24/60 HP');
   });
 
-  it('omits HP numbers from the DM tooltip when no exactHP is provided', () => {
+  it('omits HP numbers from the GM tooltip when no exactHP is provided', () => {
     expect(getHealthTooltip(QualitativeHealth.WOUNDED, true)).toBe('Looks wounded');
   });
 });

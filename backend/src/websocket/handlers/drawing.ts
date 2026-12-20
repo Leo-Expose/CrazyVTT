@@ -79,7 +79,7 @@ const VALID_LAYER_TYPES = new Set<string>(Object.values(LayerType));
 export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket): void {
   /**
    * SHAPE.DRAW - Draw a shape on a layer
-   * DM only
+   * GM only
    */
   socket.on('shape:draw', async (data: {
     mapId: string;
@@ -93,8 +93,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'shape:draw')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can draw shapes' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can draw shapes' });
         return;
       }
 
@@ -148,7 +148,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * SHAPE.UPDATE - Update an existing shape
-   * DM only
+   * GM only
    */
   socket.on('shape:update', async (data: {
     mapId: string;
@@ -163,8 +163,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'shape:update')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can update shapes' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can update shapes' });
         return;
       }
 
@@ -216,7 +216,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * SHAPE.DELETE - Delete a shape
-   * DM only
+   * GM only
    */
   socket.on('shape:delete', async (data: { mapId: string; layerId: string; shapeId: string }) => {
     try {
@@ -226,8 +226,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'shape:delete')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can delete shapes' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can delete shapes' });
         return;
       }
 
@@ -279,7 +279,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * DRAWING.STROKE - Freehand stroke
-   * DM only (or players with draw permission)
+   * GM only (or players with draw permission)
    */
   socket.on('drawing:stroke', async (data: {
     mapId: string;
@@ -293,7 +293,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'drawing:stroke')) return;
 
-      const canDraw = socket.role === 'DM' || await checkDrawPermission(socket);
+      const canDraw = socket.role === 'GM' || await checkDrawPermission(socket);
       if (!canDraw) {
         socket.emit('error', { message: 'You do not have permission to draw' });
         return;
@@ -350,7 +350,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * TEXT.PLACE - Place text annotation
-   * DM only (or players with draw permission)
+   * GM only (or players with draw permission)
    */
   socket.on('text:place', async (data: {
     mapId: string;
@@ -364,7 +364,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'text:place')) return;
 
-      const canDraw = socket.role === 'DM' || await checkDrawPermission(socket);
+      const canDraw = socket.role === 'GM' || await checkDrawPermission(socket);
       if (!canDraw) {
         socket.emit('error', { message: 'You do not have permission to place text' });
         return;
@@ -421,7 +421,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * IMAGE.UPLOAD - Upload and place an image map
-   * DM only
+   * GM only
    */
   socket.on('image:upload', async (data: {
     mapId: string;
@@ -434,8 +434,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'image:upload')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can upload image maps' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can upload image maps' });
         return;
       }
 
@@ -508,7 +508,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * ERASE - Erase an element (tile, shape, stroke, text)
-   * DM only
+   * GM only
    */
   socket.on('erase', async (data: {
     mapId: string;
@@ -523,8 +523,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'erase')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can erase' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can erase' });
         return;
       }
 
@@ -592,7 +592,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * MAP.UNDO - Undo last action
-   * DM only
+   * GM only
    */
   socket.on('map:undo', async (data: { mapId: string; entryId: string }) => {
     try {
@@ -602,8 +602,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'map:undo')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can undo' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can undo' });
         return;
       }
 
@@ -634,7 +634,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * MAP.REDO - Redo last undone action
-   * DM only
+   * GM only
    */
   socket.on('map:redo', async (data: { mapId: string; entryId: string }) => {
     try {
@@ -644,8 +644,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'map:redo')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can redo' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can redo' });
         return;
       }
 
@@ -676,7 +676,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * LAYER.CREATE - Create a new layer
-   * DM only
+   * GM only
    */
   socket.on('layer:create', async (data: {
     mapId: string;
@@ -691,8 +691,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'layer:create')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can create layers' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can create layers' });
         return;
       }
 
@@ -748,7 +748,7 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
 
   /**
    * LAYER.MERGE_DOWN - Merge a layer into the one below it
-   * DM only
+   * GM only
    */
   socket.on('layer:merge-down', async (data: { mapId: string; layerId: string }) => {
     try {
@@ -758,8 +758,8 @@ export function registerDrawingHandlers(io: Server, socket: AuthenticatedSocket)
       }
       if (!withinCeiling(socket, 'layer:merge-down')) return;
 
-      if (socket.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can merge layers' });
+      if (socket.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can merge layers' });
         return;
       }
 

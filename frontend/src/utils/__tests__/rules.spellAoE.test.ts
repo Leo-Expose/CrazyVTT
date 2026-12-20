@@ -66,8 +66,8 @@ describe('spellAoE frontend utility tests', () => {
 
   describe('default templates', () => {
     it('provides standard spell lists', () => {
-      expect(DEFAULT_SPELL_TEMPLATES.DND_5E.length).toBeGreaterThanOrEqual(5);
-      expect(DEFAULT_SPELL_TEMPLATES.PATHFINDER_2E.length).toBeGreaterThanOrEqual(3);
+      expect(DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION.length).toBeGreaterThanOrEqual(5);
+      expect(DEFAULT_SPELL_TEMPLATES.FANTASY_D20.length).toBeGreaterThanOrEqual(3);
     });
   });
 });

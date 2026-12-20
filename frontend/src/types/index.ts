@@ -1,3 +1,6 @@
+// This file holds material under the ORC License, beside CrazyVTT's own code under the AGPL-3.0.
+// See GAME_CONTENT_NOTICES.md for the notice and credits.
+
 import type { CharacterHpInfo } from '@/utils/characterHp';
 // ============================================
 // CrazyVTT Frontend Type Definitions
@@ -9,8 +12,41 @@ import type { CharacterHpInfo } from '@/utils/characterHp';
 // ============================================
 
 import { GameSystem } from './gameSystem';
+import type { SystemPackage } from '@/utils/rules/packageDefinition';
 
 export { GameSystem };
+
+/**
+ * A game system as a campaign, character or template stores it: a built-in
+ * system's GameSystem value, or the id of a package an administrator
+ * installed. The registry (game-systems/registry.ts) answers for either.
+ */
+export type SystemId = string;
+
+/**
+ * A system as GET /api/game-systems lists it: the built-in systems first,
+ * then each enabled package. Everything but the id is null for a built-in
+ * system, which the page describes itself.
+ */
+export interface ListedGameSystem {
+  id: SystemId;
+  builtIn: boolean;
+  name: string | null;
+  version: string | null;
+  /** The package's checksum, which its definition is fetched and held by. */
+  checksum: string | null;
+  licence: { name: string; notice: string | null } | null;
+  description: string | null;
+  /** One of the tint names a package may choose; the page draws any other as no tint. */
+  tint: string | null;
+}
+
+/** What GET /api/game-systems/:id/definition answers. */
+export interface GameSystemDefinitionReply {
+  id: SystemId;
+  checksum: string;
+  definition: SystemPackage;
+}
 
 export enum PlatformRole {
   ADMIN = 'ADMIN',
@@ -18,10 +54,17 @@ export enum PlatformRole {
 }
 
 export enum CampaignRole {
-  DM = 'DM',
+  GM = 'GM',
   PLAYER = 'PLAYER',
   SPECTATOR = 'SPECTATOR',
 }
+
+/**
+ * The roles the GM may give a member (PUT .../members/:userId/role). The
+ * route refuses to make anyone the GM while the campaign has one, which it
+ * always has when its GM asks; the seat moves only by hand-over (transferGM).
+ */
+export type AssignableCampaignRole = Exclude<CampaignRole, CampaignRole.GM>;
 
 export enum CampaignStatus {
   PREPARATION = 'PREPARATION',
@@ -71,6 +114,14 @@ export enum LicenseType {
   UNKNOWN = 'UNKNOWN',
 }
 
+/** GET /api/campaigns/:campaignId/deletion-files */
+export interface CampaignDeletionFiles {
+  /** The files only the campaign uses that the caller may delete. */
+  files: Array<{ id: string; name: string; type: AssetType }>;
+  /** How many other files of the campaign move to their uploaders. */
+  kept: number;
+}
+
 export enum AssetScope {
   GLOBAL = 'GLOBAL',
   USER = 'USER',
@@ -79,7 +130,7 @@ export enum AssetScope {
 
 export enum MessageType {
   PLAYER = 'PLAYER',
-  DM = 'DM',
+  GM = 'GM',
   SYSTEM = 'SYSTEM',
   DICE_ROLL = 'DICE_ROLL',
   CHARACTER_ACTION = 'CHARACTER_ACTION',
@@ -599,9 +650,9 @@ export interface NpcStatBlock {
   languages?: string;
   /**
    * Attribute modifiers, used by systems that print modifiers rather than
-   * scores. Pathfinder 2e stat blocks give "Str +4" directly and have no
+   * scores. Fantasy d20 stat blocks give "Str +4" directly and have no
    * underlying score, so deriving one from `abilities` would be an invention.
-   * Absent for D&D 5e, where `abilities` holds scores and the modifier is
+   * Absent for 5E, where `abilities` holds scores and the modifier is
    * derived.
    */
   attributeModifiers?: {
@@ -616,7 +667,7 @@ export interface NpcStatBlock {
   challengeRating?: string;
   /**
    * Creature level, for systems that rate creatures by level rather than
-   * challenge rating (Pathfinder 2e). Kept separate from challengeRating so
+   * challenge rating (Fantasy d20). Kept separate from challengeRating so
    * neither system has to pretend to use the other's scale.
    */
   level?: number;
@@ -640,13 +691,20 @@ export interface NpcStatBlock {
   gameSystem?: string;
   /** Any extra freeform notes */
   notes?: string;
+  /**
+   * A creature of an installed game system package: its numbers and texts by
+   * the ids of the package's creature parts (utils/rules/packageCreatures.ts).
+   * The server keeps them only on a stat block labelled with a package it
+   * holds that describes creatures, and only the parts that package names.
+   */
+  values?: Record<string, unknown>;
 }
 
 /** Creature template from the library (DB model). */
 export interface CreatureTemplate {
   id: string;
   name: string;
-  gameSystem: GameSystem | null;
+  gameSystem: SystemId | null;
   source: string;
   challengeRating: string | null;
   creatureType: string | null;
@@ -700,6 +758,28 @@ export interface User {
   globalAssetManager: boolean;
   /** May edit or delete anyone's character template, not just their own. */
   templateEditor: boolean;
+  /** An administrator has given this account API keys. Administrators hold them regardless. */
+  apiKeysEnabled?: boolean;
+  /**
+   * Whether this account may make and use API keys now: the instance allows
+   * them, and it is an administrator or has been given them. Sent with the
+   * signed-in user only.
+   */
+  apiKeysAllowed?: boolean;
+  /**
+   * Whether this person may change their own email address: false while
+   * accounts are linked to the sign-in provider by email and they are not an
+   * administrator. Sent with the signed-in user only, and left out when the
+   * server could not read its sign-in settings.
+   */
+  emailChangeAllowed?: boolean;
+  /**
+   * False when the sign-in provider alone signs this account in. Sent with the
+   * signed-in user, and with each user of the Admin Panel's list.
+   */
+  hasPassword?: boolean;
+  /** Whether the sign-in provider signs the account in. */
+  providerConnected?: boolean;
   mfaEnabled: boolean;
   avatarUrl: string | null;
   bio: string | null;
@@ -717,6 +797,88 @@ export interface User {
   adminMfaDeadline?: string | null;
   /** How many MFA backup codes are left; null with MFA off. */
   mfaBackupCodesRemaining?: number | null;
+}
+
+/** What the sign-in page offers. */
+export interface SignInOptions {
+  passwordSignIn: boolean;
+  openid: { autoLaunch: boolean; buttonText: string } | null;
+}
+
+/** How people sign in, as an administrator sets it. */
+export interface SignInSettings {
+  passwordSignIn: boolean;
+  openidEnabled: boolean;
+  issuerUrl: string;
+  tokenIssuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  userinfoEndpoint: string;
+  jwksUri: string;
+  clientId: string;
+  groupsClaim: string;
+  adminGroup: string;
+  userGroup: string;
+  permissionsClaim: string;
+  matchBy: 'none' | 'email';
+  autoRegister: boolean;
+  autoLaunch: boolean;
+  skipTwoFactor: boolean;
+  buttonText: string;
+}
+
+export interface AdminSignIn {
+  settings: SignInSettings;
+  clientSecretSet: boolean;
+  openidReady: boolean;
+  /** Whether a password signs anyone in now: also while the provider is not ready. */
+  passwordSignIn: boolean;
+  /** Whether this administrator has signed in through the provider as it is now set up. */
+  canTurnOffPasswordSignIn: boolean;
+  redirectUri: string;
+  /** Fields an environment variable sets, which cannot be changed here. */
+  pinned: string[];
+}
+
+/** A key's level for one permission. "none" is never stored. */
+export type ApiKeyLevel = 'none' | 'read' | 'write';
+
+/** The sections of the API key editor, in order. */
+export type ApiKeyPermissionGroup = 'campaigns' | 'personal' | 'admin';
+
+/** A permission a key can be given, with the levels this account is offered. */
+export interface ApiKeyPermission {
+  id: string;
+  /** Its name in the editor, with the description in a line under it. */
+  name: string;
+  description: string;
+  group: ApiKeyPermissionGroup;
+  levels: ApiKeyLevel[];
+  /** Whether "Everything" raises this permission. */
+  inEverything: boolean;
+}
+
+/** A personal API key as listed: never the key itself. */
+export interface ApiKey {
+  id: string;
+  userId: string;
+  /** Whose key it is; only in an administrator's list of every key. */
+  owner?: { displayName: string; email: string };
+  name: string;
+  /** The key's first characters, to tell keys apart. */
+  prefix: string;
+  /** `{ permission or "*": "read" | "write" }`; a permission left out is no access. */
+  permissions: Record<string, 'read' | 'write'>;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  expired: boolean;
+}
+
+/** What making or replacing a key answers: the only time the key is shown. */
+export interface ApiKeyWithSecret {
+  apiKey: ApiKey;
+  key: string;
 }
 
 /** A campaign member's user, as the campaign routes send it. */
@@ -761,7 +923,7 @@ export interface CharacterTemplate {
   id: string;
   name: string;
   description: string | null;
-  gameSystem: GameSystem | null;
+  gameSystem: SystemId | null;
   /** Always a GLOBAL asset — a template is readable by everyone, so its image must be too. */
   tokenImageUrl: string | null;
   data: unknown;
@@ -823,9 +985,10 @@ export interface SystemStats {
 export interface AdminSystemSettings {
   id: string;
   instanceName: string;
-  timezone: string;
   allowRegistration: boolean;
   requireAdminApproval: boolean;
+  /** Personal API keys for the whole instance. */
+  apiKeysEnabled: boolean;
   themeId: string;
   customThemeColors: Record<string, string> | null;
   fontId: string;
@@ -1005,7 +1168,7 @@ export interface Campaign {
   name: string;
   description: string | null;
   ownerId: string;
-  gameSystem: GameSystem | null;
+  gameSystem: SystemId | null;
   status: CampaignStatus;
   currentMapId: string | null;
   vibeSettings: VibeSettings;
@@ -1018,7 +1181,7 @@ export interface Campaign {
   fogShareExploredWithParty?: boolean;
   /** Character IDs excluded from party vision merge (e.g., familiars, scouts). */
   fogShareExcludedCharacterIds?: string[];
-  /** Players may draw on the map and point the laser; the DM always may. */
+  /** Players may draw on the map and point the laser; the GM always may. */
   playersMayDraw: boolean;
   createdAt: string;
   updatedAt: string;
@@ -1083,19 +1246,19 @@ export interface CampaignInvitation {
     id: string;
     name: string;
     description: string | null;
-    gameSystem: GameSystem | null;
+    gameSystem: SystemId | null;
     status: CampaignStatus;
     owner?: {
       displayName: string;
     };
     /** The member who runs the game, which is not the owner once it is handed over. */
-    dm?: {
+    gm?: {
       displayName: string;
     } | null;
   };
 }
 
-/** An invitation as the campaign's DM lists them. */
+/** An invitation as the campaign's GM lists them. */
 export interface CampaignInvitationSummary {
   id: string;
   userId: string;
@@ -1136,7 +1299,7 @@ export interface PersonalNoteSummary {
  * A document as it appears in a campaign's shared list.
  *
  * `id` is the asset id, used with the document serving route. A document is
- * private to whoever uploaded it until a DM shares it with a campaign; this is
+ * private to whoever uploaded it until a GM shares it with a campaign; this is
  * the shape the list of shared documents comes back in.
  */
 export interface CampaignDocument {
@@ -1159,7 +1322,7 @@ export interface CampaignDocument {
    */
   linkedBy: { id: string; displayName: string } | null;
   /**
-   * True when shared into the campaign by link, which the DM can undo. False
+   * True when shared into the campaign by link, which the GM can undo. False
    * when it is the campaign's own document, created or uploaded at CAMPAIGN
    * scope, where there is no link to remove.
    */
@@ -1341,7 +1504,7 @@ export interface Character {
   id: string;
   userId: string;
   campaignId: string | null;
-  gameSystem: GameSystem | null;
+  gameSystem: SystemId | null;
   name: string;
   data: CharacterData;
   tokenImageUrl: string | null;
@@ -1367,10 +1530,9 @@ export type CharacterSummary = Omit<Character, 'data'> & {
  * Import specific types from './game-systems' for type-safe access
  */
 export type CharacterData =
-  | import('./game-systems').DnD5eCharacterData
-  | import('./game-systems').PF2eCharacterData
-  | import('./game-systems').SR6CharacterData
-  | import('./game-systems').CoC7eCharacterData
+  | import('./game-systems').FifthEditionCharacterData
+  | import('./game-systems').FantasyD20CharacterData
+  | import('./game-systems').HorrorD100Sheet
   // A character with no game system stores a flexible sheet here. The union
   // omitted it, so `Character.data` never admitted a shape it demonstrably
   // holds — invisible while the flexible editor's props were `any`.
@@ -1428,13 +1590,13 @@ export interface Token {
   disposition: TokenDisposition | null;
   hp:          TokenHp | null;
   showHpBar:   boolean;
-  /** The DM's notes. Never sent to players (tokenSentTo), so absent for them. */
+  /** The GM's notes. Never sent to players (tokenSentTo), so absent for them. */
   notes?:      string | null;
   initiative:  number | null;
   /**
    * Darkvision, in grid squares: how far the token makes things out with no
    * light (0 = none; 12 = 60 ft at 5 ft a square). It never limits how far a lit thing can be
-   * noticed. Decides what the server sends, so only the DM may change it.
+   * noticed. Decides what the server sends, so only the GM may change it.
    */
   sightRadius?: number;
   /** Display mode: pog (circular + border), top-down (circular, no border), full-art (rectangular, alpha). Default: pog */
@@ -1444,8 +1606,8 @@ export interface Token {
   /** ID of the creature template this token was created from (if any). */
   creatureTemplateId?: string | null;
   /**
-   * The DM has hidden what this token is. Players who do not control it are
-   * sent it with its identity masked (utils/tokenMask.ts); only the DM may set it.
+   * The GM has hidden what this token is. Players who do not control it are
+   * sent it with its identity masked (utils/tokenMask.ts); only the GM may set it.
    */
   obscured?: boolean;
   // Movement data (Phase 6)
@@ -1487,7 +1649,7 @@ export interface RosterMember {
     id: string;
     name: string;
     tokenImageUrl: string | null;
-    gameSystem: GameSystem | null;
+    gameSystem: SystemId | null;
     userId: string;
     hp: CharacterHpInfo | null;
   }[];
@@ -1498,8 +1660,8 @@ export interface RosterMember {
 // ============================================
 
 /**
- * A campaign that stops an account being deleted: its owner is its DM. An
- * admin clears it by handing the DM seat to one of `members`, or deleting it.
+ * A campaign that stops an account being deleted: its owner is its GM. An
+ * admin clears it by handing the GM seat to one of `members`, or deleting it.
  */
 export interface DeletionBlocker {
   id: string;
@@ -1739,13 +1901,13 @@ export interface ChangePasswordRequest {
 // Campaign
 export interface CreateCampaignRequest {
   name: string;
-  gameSystem?: GameSystem;
+  gameSystem?: SystemId;
   description?: string;
 }
 
 export interface UpdateCampaignRequest {
   name?: string;
-  gameSystem?: GameSystem | null;
+  gameSystem?: SystemId | null;
   /** null clears it. */
   description?: string | null;
   status?: CampaignStatus;
@@ -1762,8 +1924,10 @@ export interface CreateCharacterRequest {
   name: string;
   data?: CharacterData;
   tokenImageUrl?: string;
-  gameSystem?: GameSystem | null;
+  gameSystem?: SystemId | null;
   campaignId?: string;
+  /** The version of the package a character file names, which labels the values the installed version has no place for. */
+  packageVersion?: string;
 }
 
 export interface UpdateCharacterRequest {
@@ -1775,6 +1939,13 @@ export interface UpdateCharacterRequest {
    * save with 409 if the character has changed since.
    */
   updatedAt?: string;
+  /**
+   * The game system the sheet was drawn on, and for an installed package the
+   * checksum of the definition it was drawn with. The server refuses the save
+   * with 409 GAME_SYSTEM_CHANGED if the package was removed or updated since.
+   */
+  gameSystem?: SystemId | null;
+  systemChecksum?: string;
 }
 
 // Map
@@ -1826,7 +1997,7 @@ export interface CreateTokenRequest {
   showHpBar?: boolean;
   notes?: string | null;
   initiative?: number | null;
-  /** Darkvision in grid squares; 0 = none. DM only on update. */
+  /** Darkvision in grid squares; 0 = none. GM only on update. */
   sightRadius?: number | null;
   /** Display mode: pog, top-down or full-art. Default: pog */
   displayMode?: TokenDisplayMode;
@@ -1834,10 +2005,23 @@ export interface CreateTokenRequest {
   statBlock?: NpcStatBlock | null;
   /** The creature template this token came from, if any. */
   creatureTemplateId?: string | null;
-  /** DM only: hide what the token is from players who do not control it. */
+  /** GM only: hide what the token is from players who do not control it. */
   obscured?: boolean;
   // Movement data (Phase 6)
   movement?: TokenMovementData;
+  /**
+   * Added with no drop position: `position` is where to start looking. The
+   * server puts the token on the nearest square free of other tokens on its
+   * layer and numbers its name if the map has it ("Goblin 2").
+   */
+  autoPlace?: boolean;
+  /**
+   * With a stat block labelled with a game system package: the checksum of
+   * the definition the list it was placed from was drawn with
+   * (statBlockReload.tsx's placedDrawnOn). The server answers 409
+   * GAME_SYSTEM_CHANGED when the package has been updated since.
+   */
+  systemChecksum?: string;
 }
 
 export interface UpdateTokenRequest {
@@ -1858,15 +2042,29 @@ export interface UpdateTokenRequest {
   showHpBar?: boolean;
   notes?: string;
   initiative?: number | null;
-  /** Darkvision in grid squares; 0 = none. DM only on update. */
+  /** Darkvision in grid squares; 0 = none. GM only on update. */
   sightRadius?: number | null;
   displayMode?: TokenDisplayMode;
   statBlock?: NpcStatBlock | null;
   creatureTemplateId?: string | null;
-  /** DM only: hide what the token is from players who do not control it. */
+  /** GM only: hide what the token is from players who do not control it. */
   obscured?: boolean;
   // Movement data (Phase 6)
   movement?: Partial<TokenMovementData>;
+  /**
+   * With a stat block labelled with a game system package: the checksum of
+   * the definition it was drawn with. The server answers 409
+   * GAME_SYSTEM_CHANGED when the package has been updated since.
+   */
+  systemChecksum?: string;
+  /** The fingerprint of the stat block as the editor took it (statBlockReload.tsx's drawnFields). */
+  drawnFrom?: string;
+}
+
+/** What a save of a stat block names it was drawn on: its package's definition and the stat block as the editor took it (statBlockReload.tsx). */
+export interface StatBlockDrawnOn {
+  systemChecksum?: string;
+  drawnFrom?: string;
 }
 
 // ============================================
@@ -1905,7 +2103,7 @@ export interface MovementReachableRequest {
   mapId: string;
   speed?: number; // Override speed
   movementMode?: MovementMode;
-  ignoreTerrain?: boolean; // DM override
+  ignoreTerrain?: boolean; // GM override
 }
 
 export interface MovementReachableResponse {
@@ -2006,7 +2204,7 @@ export interface TokenMovedEvent {
   mapId: string;
   x: number;
   y: number;
-  /** Null for anyone but the DM and the mover while the token is obscured. */
+  /** Null for anyone but the GM and the mover while the token is obscured. */
   movedBy: string | null;
   /**
    * Set on a frame of a drag still in progress; absent on the drop. A frame is
@@ -2059,7 +2257,7 @@ export interface DiceRolledSecretEvent extends DiceRolledEvent {
 export interface ChatMessageEvent {
   content: string;
   /** The type asked for. The server decides the rest: a player's is PLAYER, and a whisper is WHISPER. */
-  type: MessageType.PLAYER | MessageType.DM;
+  type: MessageType.PLAYER | MessageType.GM;
   /**
    * The sender's own name for the message, 1 to 64 letters, digits, hyphens
    * or underscores. It comes back on the sender's copy of the broadcast, and
@@ -2135,7 +2333,7 @@ export interface VibeUpdatedBroadcast {
   audio?: string;
 }
 
-/** The DM saved the vibe periods: the periods as saved, and the vibe they leave in force. */
+/** The GM saved the vibe periods: the periods as saved, and the vibe they leave in force. */
 export interface VibeSettingsUpdatedBroadcast {
   campaignId: string;
   vibeSettings: VibeSettings;
@@ -2144,15 +2342,32 @@ export interface VibeSettingsUpdatedBroadcast {
   timestamp: string;
 }
 
-/** The DM saved Campaign Settings (`campaign.settings.updated`): the fields every member's page shows. */
+/** The GM saved Campaign Settings (`campaign.settings.updated`): the fields every member's page shows. */
 export interface CampaignSettingsUpdatedBroadcast {
   campaignId: string;
   name: string;
   description: string | null;
-  gameSystem: GameSystem | null;
+  /** The id of the campaign's game system: one CrazyVTT ships or an installed package. Null for none. */
+  gameSystem: string | null;
   chatCooldownEnabled: boolean;
   chatCooldownSeconds: number;
   playersMayDraw: boolean;
+}
+
+/** What happened to a game system package, as `gameSystem.changed` says. */
+export type GameSystemChange = 'removed' | 'updated' | 'restored';
+
+/**
+ * An administrator changed the game system package a campaign is on, or
+ * was on until it was removed (`gameSystem.changed`): the page reads again
+ * what the package decides. The server declares the same fields
+ * (backend/src/routes/adminGameSystems.ts; keepInStep.test.ts).
+ */
+export interface GameSystemChangedBroadcast {
+  campaignId: string;
+  /** The package's id. */
+  gameSystem: string;
+  change: GameSystemChange;
 }
 
 // Atmosphere Events
@@ -2196,7 +2411,7 @@ export interface SpiritLayerTokenToggledBroadcast {
   mapId: string;
   tokenId: string;
   visible: boolean;
-  token?: Token; // Present when visible=true or for DM; minimal data when hidden
+  token?: Token; // Present when visible=true or for GM; minimal data when hidden
   toggledBy: string;
   timestamp: string;
 }
@@ -2241,7 +2456,7 @@ export interface CharacterHpUpdatedBroadcast {
 }
 
 /** Why a connection lost its campaign, as `campaign.access.revoked` says. */
-export type AccessRevokedReason = 'removed' | 'left' | 'campaign-deleted' | 'signed-out';
+export type AccessRevokedReason = 'removed' | 'left' | 'campaign-deleted' | 'signed-out' | 'not-member';
 
 /**
  * `campaign.access.revoked`: this connection may no longer use its campaign.
@@ -2249,7 +2464,10 @@ export type AccessRevokedReason = 'removed' | 'left' | 'campaign-deleted' | 'sig
  * fails if the two differ.
  */
 export interface AccessRevoked {
-  /** The campaign the connection was in, or null when it had not joined one. */
+  /**
+   * The campaign the notice is about: the one the connection was in, or the
+   * one it asked to join; null when it had not joined one.
+   */
   campaignId: string | null;
   reason: AccessRevokedReason;
   /** A sentence for the person, shown as it is. */
@@ -2264,14 +2482,14 @@ export interface MemberRoleChangedBroadcast {
 }
 
 /**
- * The DM seat moved to another member. Campaign ownership is a separate thing
+ * The GM seat moved to another member. Campaign ownership is a separate thing
  * and does not move with it.
  */
-export interface DmTransferredBroadcast {
+export interface GmTransferredBroadcast {
   campaignId: string;
-  /** Null only if the campaign somehow had no DM to demote. */
-  previousDmId: string | null;
-  newDmId: string;
+  /** Null only if the campaign somehow had no GM to demote. */
+  previousGmId: string | null;
+  newGmId: string;
 }
 
 // ============================================
@@ -2305,7 +2523,7 @@ export interface InitiativeSetEvent    { tokenId: string; mapId: string; value: 
 /**
  * `expression` is only a fallback. The server derives initiative from the
  * token's character sheet or stat block, because it is the only side holding
- * either and because some systems (Call of Cthulhu) do not roll for initiative
+ * either and because some systems (Horror d100) do not roll for initiative
  * at all. Send one only for a combatant nothing can be derived for.
  */
 export interface InitiativeRollEvent   { tokenId: string; mapId: string; expression?: string; characterName?: string; }
@@ -2722,7 +2940,7 @@ export interface SpellCastResolutionData {
 }
 
 // ============================================
-// Universal DM Override Types (Phase 11)
+// Universal GM Override Types (Phase 11)
 // ============================================
 
 export enum OverrideTargetType {

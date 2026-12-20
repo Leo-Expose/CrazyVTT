@@ -24,8 +24,8 @@ const UPLOAD_DIR = path.join(SCRATCH, 'uploads');
 process.env.UPLOAD_DIR = UPLOAD_DIR;
 
 import request from 'supertest';
-import unzipper from 'unzipper';
 import { createTestApp } from '../../__tests__/helpers/test-app';
+import { readZip } from '../../__tests__/helpers/zipFixtures';
 import { prisma, createTestUser, createTestCampaign, cleanupUsers, TEST_PASSWORD } from '../../__tests__/helpers/db';
 import { prisma as appPrisma } from '../../config/database';
 import logger from '../../utils/logger';
@@ -34,7 +34,7 @@ const MB = 1024 * 1024;
 const app = createTestApp();
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 
-let dmId: string;
+let gmId: string;
 let campaignId: string;
 let cookie: string;
 let agent: ReturnType<typeof request.agent>;
@@ -54,7 +54,7 @@ async function mapWithPicture(name: string, bytes: number, recordedBytes = bytes
   await new Promise<void>((resolve) => out.end(() => resolve()));
   const asset = await prisma.asset.create({
     data: {
-      type, scope: 'CAMPAIGN', campaignId, uploadedById: dmId, filename: `${name}.png`, originalName: `${name}.png`,
+      type, scope: 'CAMPAIGN', campaignId, uploadedById: gmId, filename: `${name}.png`, originalName: `${name}.png`,
       mimeType: 'image/png', fileSize: recordedBytes, filePath: file, name,
     },
   });
@@ -65,12 +65,12 @@ async function mapWithPicture(name: string, bytes: number, recordedBytes = bytes
 }
 
 beforeAll(async () => {
-  const dm = await createTestUser({ displayName: 'Export Stream DM' });
-  dmId = dm.id;
-  campaignId = (await createTestCampaign(dmId, { name: 'Big Maps' })).id;
-  await prisma.campaignMembership.create({ data: { userId: dmId, campaignId, role: 'DM', characterIds: [] } });
+  const gm = await createTestUser({ displayName: 'Export Stream GM' });
+  gmId = gm.id;
+  campaignId = (await createTestCampaign(gmId, { name: 'Big Maps' })).id;
+  await prisma.campaignMembership.create({ data: { userId: gmId, campaignId, role: 'GM', characterIds: [] } });
   agent = request.agent(app);
-  const login = await agent.post('/api/auth/login').send({ email: dm.email, password: TEST_PASSWORD });
+  const login = await agent.post('/api/auth/login').send({ email: gm.email, password: TEST_PASSWORD });
   expect(login.status).toBe(200);
   cookie = (login.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
   server = app.listen(0, '127.0.0.1');
@@ -87,8 +87,8 @@ afterEach(async () => {
 afterAll(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  await prisma.campaign.deleteMany({ where: { ownerId: dmId } });
-  await cleanupUsers([dmId]);
+  await prisma.campaign.deleteMany({ where: { ownerId: gmId } });
+  await cleanupUsers([gmId]);
   await prisma.$disconnect();
   fs.rmSync(SCRATCH, { recursive: true, force: true });
 });
@@ -132,7 +132,7 @@ describe('a campaign export', () => {
     expect(finishedAtFirstChunk).toBe(false);
     expect(finished()).toBe(true);
     // And it is a whole archive, picture included.
-    const entries = (await unzipper.Open.buffer(res.body)).files;
+    const entries = await readZip(res.body as Buffer);
     expect(entries.map((e) => e.path)).toEqual(expect.arrayContaining(['manifest.json', 'campaign.json', 'maps/map-0.json']));
     const picture = entries.find((e) => e.path.startsWith('assets/') && e.path.endsWith('.png'));
     expect(picture?.uncompressedSize).toBe(40 * MB);

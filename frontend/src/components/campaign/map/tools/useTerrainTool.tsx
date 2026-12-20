@@ -10,7 +10,7 @@ import type { MapLayer } from '../useRenderLoop';
 import type { TerrainLayerData } from '@/types';
 
 interface UseTerrainToolArgs {
-  isDM: boolean;
+  isGM: boolean;
   currentMap: CampaignMap | null;
   terrainLayer: TerrainLayerData | null;
   setTerrainLayer: (data: TerrainLayerData) => void;
@@ -23,7 +23,7 @@ interface UseTerrainToolArgs {
 }
 
 export function useTerrainTool({
-  isDM,
+  isGM,
   currentMap,
   terrainLayer,
   setTerrainLayer: _setTerrainLayer,
@@ -173,7 +173,7 @@ export function useTerrainTool({
 
   // Keyboard shortcuts
   useEffect(() => {
-    if (!isDM) return;
+    if (!isGM) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
 
@@ -197,18 +197,18 @@ export function useTerrainTool({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isDM, terrainMode, fillMode]);
+  }, [isGM, terrainMode, fillMode]);
 
   // Clean up on map change
   useEffect(() => {
-    if (!isDM) return;
+    if (!isGM) return;
     setTerrainPaintActive(false);
     setTerrainEraseActive(false);
     setFillMode(false);
     paintCellsRef.current.clear();
-  }, [isDM, currentMap?.id]);
+  }, [isGM, currentMap?.id]);
 
-  if (!isDM) {
+  if (!isGM) {
     return { tool: {} as MapTool, panel: null };
   }
 
@@ -232,7 +232,7 @@ export function useTerrainTool({
 
   const tool: MapTool = {
     down({ e, mapPx }: PointerAt) {
-      if (!isDM || !currentMap) return false;
+      if (!isGM || !currentMap) return false;
 
       const gridPos = snapToGrid(mapPx);
       const { x, y } = gridPos;
@@ -278,7 +278,7 @@ export function useTerrainTool({
     },
 
     move({ e, mapPx }: PointerAt) {
-      if (!isDM || !currentMap) return false;
+      if (!isGM || !currentMap) return false;
 
       const gridPos = snapToGrid(mapPx);
       const { x, y } = gridPos;

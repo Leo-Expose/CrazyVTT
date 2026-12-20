@@ -43,8 +43,8 @@ export default function JournalPanel() {
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [showCreateEntry, setShowCreateEntry] = useState(false);
   const [folderForm, setFolderForm] = useState({ name: '', parentId: '', color: '#8FBC8F' });
-  const isDM = userRole === 'DM';
-  const canWrite = isDM || userRole === 'PLAYER';
+  const isGM = userRole === 'GM';
+  const canWrite = isGM || userRole === 'PLAYER';
 
   const campaignId = campaign?.id;
 
@@ -108,7 +108,7 @@ export default function JournalPanel() {
   if (!campaignId) return null;
 
   const isOwner = user?.id === selectedEntry?.createdById;
-  const canEdit = canWrite && (isDM || isOwner);
+  const canEdit = canWrite && (isGM || isOwner);
 
   const visibilityIcon = (vis: JournalVisibility) => {
     switch (vis) {
@@ -121,7 +121,7 @@ export default function JournalPanel() {
   const visibilityLabel = (vis: JournalVisibility) => {
     switch (vis) {
       case 'PUBLIC': return 'Public';
-      case 'DM_ONLY': return 'DM Only';
+      case 'DM_ONLY': return 'GM Only';
       case 'PLAYER_SPECIFIC': return 'Specific Players';
     }
   };
@@ -246,7 +246,7 @@ export default function JournalPanel() {
             <BookOpen className="w-4 h-4" />
             Journal
           </h3>
-          {isDM && (
+          {isGM && (
             <Button onClick={() => setShowCreateFolder(true)} variant="ghost" size="sm" className="p-1">
               <FolderPlus className="w-3.5 h-3.5" />
             </Button>
@@ -263,16 +263,16 @@ export default function JournalPanel() {
               folder={folder}
               selectedFolderId={selectedFolderId}
               onSelect={setSelectedFolderId}
-              onEdit={isDM ? handleUpdateFolder : undefined}
-              onDelete={isDM ? handleDeleteFolder : undefined}
+              onEdit={isGM ? handleUpdateFolder : undefined}
+              onDelete={isGM ? handleDeleteFolder : undefined}
             />
           ))}
-          {folders.length === 0 && !isDM && (
-            <p className="text-xs text-warm-gray text-center py-4">No folders yet. Ask your DM to create some.</p>
+          {folders.length === 0 && !isGM && (
+            <p className="text-xs text-warm-gray text-center py-4">No folders yet. Ask your GM to create some.</p>
           )}
         </div>
 
-        {isDM && (
+        {isGM && (
           <div className="p-3 border-t border-warm-amber/20">
             <Button onClick={() => setShowCreateFolder(true)} variant="secondary" className="w-full gap-1">
               <FolderPlus className="w-3.5 h-3.5" />
@@ -304,7 +304,7 @@ export default function JournalPanel() {
           {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
           {entries.length === 0 ? (
             <p className="text-xs text-warm-gray text-center py-8">
-              No entries in this folder. {isDM || folders.length === 0 ? 'Create one!' : 'Select a folder or ask your DM.'}
+              No entries in this folder. {isGM || folders.length === 0 ? 'Create one!' : 'Select a folder or ask your GM.'}
             </p>
           ) : (
             entries.map(entry => (

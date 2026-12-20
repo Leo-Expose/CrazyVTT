@@ -3,10 +3,15 @@ import { handleUnauthorized } from '@/services/unsavedWork';
 import { loadPage } from '@/services/pageLoad';
 import { rememberSignInNotice } from '@/services/signInNotice';
 import { signInPath } from '@/utils/returnTo';
-import type { WallSegment } from '@/types/walls';
+import type { WallSegment, WallsAdded } from '@/types/walls';
 import type {
   User,
+  GameSystemDefinitionReply,
+  ListedGameSystem,
   AdminListedUser,
+  ApiKey,
+  ApiKeyPermission,
+  ApiKeyWithSecret,
   InvitableUserSearch,
   AuthResponse,
   MFARequiredResponse,
@@ -27,6 +32,7 @@ import type {
   CharacterSummary,
   CreateCharacterRequest,
   UpdateCharacterRequest,
+  SystemId,
   Asset,
   AssetListResponse,
   CampaignMap,
@@ -63,6 +69,9 @@ import type {
   SystemStats,
   AdminHealth,
   AdminSystemSettings,
+  AdminSignIn,
+  SignInOptions,
+  SignInSettings,
   AdminActivityData,
   AdminServerConfig,
   AdminBackup,
@@ -76,7 +85,11 @@ import type {
   ServerConfig,
   RosterMember,
   CampaignMembership,
+  AssignableCampaignRole,
+  CampaignDeletionFiles,
+  StatBlockDrawnOn,
 } from '@/types';
+import type { AdminGameSystem, ArchivePackageFile, PackagePreview, PackageRemoved, PackageSummary, PackageUpdated, RemovalPreview } from '@/types/adminGameSystems';
 import { withKnownCreatureChoices, withKnownTemplateChoices } from '@/utils/knownChoices';
 import { saveBlob } from '@/utils/download';
 
@@ -108,6 +121,8 @@ const CREDENTIAL_CHECK = { skipAuthRedirect: true } as const;
 export interface RestoreReply {
   message: string;
   safetyBackup: string;
+  /** That the backup's API keys came back as they were, and to review them. */
+  apiKeys: string;
 }
 
 class ApiClient {
@@ -261,6 +276,17 @@ class ApiClient {
     return response.data;
   }
 
+  async getSignInOptions(): Promise<SignInOptions> {
+    const response = await this.client.get<SignInOptions>('/api/auth/openid');
+    return response.data;
+  }
+
+  /** Where to sign in at the provider, to connect that account there to this one. */
+  async connectProvider(currentPassword: string): Promise<string> {
+    const response = await this.client.post<{ url: string }>('/api/auth/openid/connect', { currentPassword }, CREDENTIAL_CHECK);
+    return response.data.url;
+  }
+
   async getAppearance(): Promise<AppearanceSettings> {
     const response = await this.client.get<AppearanceSettings>('/api/auth/appearance');
     return response.data;
@@ -272,6 +298,26 @@ class ApiClient {
    */
   async getServerConfig(): Promise<ServerConfig> {
     const response = await this.client.get<ServerConfig>('/api/config');
+    return response.data;
+  }
+
+  // ============================================
+  // Game systems
+  // ============================================
+
+  /** The systems a new campaign or character may choose: the built-in ones, then each enabled installed package. */
+  async listGameSystems(): Promise<ListedGameSystem[]> {
+    const response = await this.client.get<{ systems: ListedGameSystem[] }>('/api/game-systems');
+    return response.data.systems;
+  }
+
+  /**
+   * An installed package's definition. No If-None-Match is sent here: the
+   * server answers with the checksum as its ETag and `no-cache`, so the
+   * browser revalidates by itself, and a 304 handed to axios would be thrown.
+   */
+  async getGameSystemDefinition(id: string): Promise<GameSystemDefinitionReply> {
+    const response = await this.client.get<GameSystemDefinitionReply>(`/api/game-systems/${encodeURIComponent(id)}/definition`);
     return response.data;
   }
 
@@ -392,6 +438,63 @@ class ApiClient {
   }
 
   // ============================================
+  // Personal API keys
+  // ============================================
+
+  /** Your own keys, or with `all` (administrators) every account's. Never the keys themselves. */
+  async listApiKeys(all = false): Promise<{ apiKeys: ApiKey[] }> {
+    const response = await this.client.get<{ apiKeys: ApiKey[] }>('/api/api-keys', all ? { params: { all: 'true' } } : undefined);
+    return response.data;
+  }
+
+  /** The permissions your keys can be given, with the levels your account is offered. */
+  async listApiKeyPermissions(): Promise<{ permissions: ApiKeyPermission[] }> {
+    const response = await this.client.get<{ permissions: ApiKeyPermission[] }>('/api/api-keys/permissions');
+    return response.data;
+  }
+
+  /** Asks for the account's current password; a wrong one answers 401, which the caller shows. */
+  async createApiKey(data: {
+    name: string;
+    permissions: Record<string, string>;
+    expiresAt: string | null;
+    currentPassword: string;
+  }): Promise<ApiKeyWithSecret> {
+    const response = await this.client.post<ApiKeyWithSecret>('/api/api-keys', data, CREDENTIAL_CHECK);
+    return response.data;
+  }
+
+  /**
+   * Leave `expiresAt` out to keep it; null makes the key never expire. A
+   * change that gives the key more access or a later expiry needs
+   * `currentPassword`.
+   */
+  async updateApiKey(
+    id: string,
+    data: { name?: string; permissions?: Record<string, string>; expiresAt?: string | null; currentPassword?: string }
+  ): Promise<{ apiKey: ApiKey }> {
+    const response = await this.client.patch<{ apiKey: ApiKey }>(
+      `/api/api-keys/${encodeURIComponent(id)}`,
+      data,
+      data.currentPassword !== undefined ? CREDENTIAL_CHECK : undefined
+    );
+    return response.data;
+  }
+
+  async regenerateApiKey(id: string, currentPassword: string): Promise<ApiKeyWithSecret> {
+    const response = await this.client.post<ApiKeyWithSecret>(
+      `/api/api-keys/${encodeURIComponent(id)}/regenerate`,
+      { currentPassword },
+      CREDENTIAL_CHECK
+    );
+    return response.data;
+  }
+
+  async deleteApiKey(id: string): Promise<void> {
+    await this.client.delete(`/api/api-keys/${encodeURIComponent(id)}`);
+  }
+
+  // ============================================
   // User Preferences (per-user theme/font/dice/etc.)
   // ============================================
 
@@ -438,6 +541,23 @@ class ApiClient {
       data
     );
     return response.data.settings;
+  }
+
+  async getAdminSignIn(): Promise<AdminSignIn> {
+    const response = await this.client.get<AdminSignIn>('/api/admin/sign-in');
+    return response.data;
+  }
+
+  /** Sends only what changed, with the current password. */
+  async updateAdminSignIn(data: Partial<SignInSettings> & { clientSecret?: string; currentPassword?: string }): Promise<AdminSignIn> {
+    const response = await this.client.put<AdminSignIn>('/api/admin/sign-in', data, CREDENTIAL_CHECK);
+    return response.data;
+  }
+
+  /** The endpoints a provider's discovery document names. */
+  async discoverSignInProvider(issuerUrl: string): Promise<Partial<SignInSettings>> {
+    const response = await this.client.post<Partial<SignInSettings>>('/api/admin/sign-in/discover', { issuerUrl });
+    return response.data;
   }
 
   async getAdminActivity(): Promise<AdminActivityData> {
@@ -551,6 +671,96 @@ class ApiClient {
   }
 
   // ============================================
+  // Admin: game systems
+  // ============================================
+
+  /** Every system this instance holds: the three CrazyVTT ships, then each package, with what is on each. */
+  async listAdminGameSystems(): Promise<AdminGameSystem[]> {
+    const response = await this.client.get<{ systems: AdminGameSystem[] }>('/api/admin/game-systems');
+    return response.data.systems;
+  }
+
+  /** A package file in the form the server takes it: one part, named `file`. */
+  private packageForm(file: File): FormData {
+    const formData = new FormData();
+    formData.append('file', file);
+    return formData;
+  }
+
+  /** Reads a package file and installs nothing: the issues of a file it refuses, or what the file holds. */
+  async previewGameSystemPackage(file: File): Promise<PackagePreview> {
+    // Left to the proxy, as an update is: the server works out what the file does to every sheet on the package.
+    const response = await this.client.post<PackagePreview>('/api/admin/game-systems/preview', this.packageForm(file), {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 0,
+    });
+    return response.data;
+  }
+
+  /**
+   * Sends a campaign archive, up to 500 MB, and is answered with the package
+   * file it carries. Under the campaign import's address, which a proxy lets
+   * take an archive's size; no limit of the page's own, as the import has none.
+   */
+  async packageFromCampaignArchive(archive: File): Promise<ArchivePackageFile> {
+    const formData = new FormData();
+    formData.append('file', archive);
+    const response = await this.client.post<ArchivePackageFile>('/api/campaigns/import/game-system', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 0,
+    });
+    return response.data;
+  }
+
+  async importGameSystemPackage(file: File): Promise<{ message: string; system: AdminGameSystem }> {
+    const response = await this.client.post<{ message: string; system: AdminGameSystem }>('/api/admin/game-systems', this.packageForm(file), {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data;
+  }
+
+  async updateGameSystemPackage(id: string, file: File): Promise<PackageUpdated> {
+    // Left to the proxy: the server brings every sheet on the package to the new version, for up to 45 seconds.
+    const response = await this.client.put<PackageUpdated>(`/api/admin/game-systems/${encodeURIComponent(id)}`, this.packageForm(file), {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 0,
+    });
+    return response.data;
+  }
+
+  async previewGameSystemRestore(id: string): Promise<PackageSummary> {
+    const response = await this.client.get<{ summary: PackageSummary }>(`/api/admin/game-systems/${encodeURIComponent(id)}/restore`, { timeout: 0 });
+    return response.data.summary;
+  }
+
+  async restoreGameSystem(id: string): Promise<PackageUpdated> {
+    // Left to the proxy, as an update is.
+    const response = await this.client.post<PackageUpdated>(`/api/admin/game-systems/${encodeURIComponent(id)}/restore`, undefined, { timeout: 0 });
+    return response.data;
+  }
+
+  async setGameSystemEnabled(id: string, enabled: boolean): Promise<{ message: string; system: AdminGameSystem }> {
+    const response = await this.client.patch<{ message: string; system: AdminGameSystem }>(`/api/admin/game-systems/${encodeURIComponent(id)}`, { enabled });
+    return response.data;
+  }
+
+  /** What is on a package, and what removing it would do with it. Writes nothing. */
+  async gameSystemRemoval(id: string): Promise<RemovalPreview> {
+    const response = await this.client.get<RemovalPreview>(`/api/admin/game-systems/${encodeURIComponent(id)}/removal`, { timeout: 0 });
+    return response.data;
+  }
+
+  /**
+   * Removes a package. `confirmId`, the package's id, converts what is on
+   * it first; a package nothing is on needs none. Answers what was
+   * converted, or null when nothing was on it.
+   */
+  async removeGameSystem(id: string, confirmId?: string): Promise<PackageRemoved | null> {
+    const response = await this.client.delete<PackageRemoved | ''>(`/api/admin/game-systems/${encodeURIComponent(id)}`, {
+      ...(confirmId === undefined ? {} : { data: { confirmId } }),
+      timeout: 0,
+    });
+    return response.status === 200 && typeof response.data === 'object' ? response.data : null;
+  }
+
+  // ============================================
   // Campaigns
   // ============================================
 
@@ -579,8 +789,19 @@ class ApiClient {
     return response.data;
   }
 
-  async deleteCampaign(id: string): Promise<{ message: string }> {
-    const response = await this.client.delete(`/api/campaigns/${id}`);
+  /**
+   * Delete a campaign. The files named in `deleteFiles`, from
+   * getCampaignDeletionFiles, go with it where only it uses them; every
+   * other file moves to its uploader's personal library.
+   */
+  async deleteCampaign(id: string, deleteFiles: readonly string[] = []): Promise<{ message: string; deletedFiles: number }> {
+    const response = await this.client.delete(`/api/campaigns/${id}`, deleteFiles.length > 0 ? { data: { deleteFiles } } : undefined);
+    return response.data;
+  }
+
+  /** The campaign's files that could be deleted with it, for its owner or an admin. */
+  async getCampaignDeletionFiles(id: string): Promise<CampaignDeletionFiles> {
+    const response = await this.client.get(`/api/campaigns/${id}/deletion-files`);
     return response.data;
   }
 
@@ -603,7 +824,7 @@ class ApiClient {
    * Invite a user to a campaign.
    *
    * `sendEmail` is opt-in and defaults to false: the invitation always appears
-   * on the invitee's dashboard, and an email only goes out if the DM asked for
+   * on the invitee's dashboard, and an email only goes out if the GM asked for
    * one. `emailSent` reports what actually happened, since a server with no
    * SMTP configured will decline to send even when asked.
    */
@@ -617,13 +838,13 @@ class ApiClient {
     return response.data;
   }
 
-  /** The campaign's invitations that still stand (DM only). */
+  /** The campaign's invitations that still stand (GM only). */
   async listCampaignInvitations(campaignId: string): Promise<{ invitations: CampaignInvitationSummary[] }> {
     const response = await this.client.get(`/api/campaigns/${campaignId}/invitations`);
     return response.data;
   }
 
-  /** Withdraw a pending invitation (DM only); the player no longer has it. */
+  /** Withdraw a pending invitation (GM only); the player no longer has it. */
   async withdrawCampaignInvitation(campaignId: string, invitationId: string): Promise<{ message: string }> {
     const response = await this.client.delete(`/api/campaigns/${campaignId}/invitations/${invitationId}`);
     return response.data;
@@ -636,27 +857,36 @@ class ApiClient {
 
   /**
    * Leave a campaign as a player or a spectator. Refused (409) for its owner
-   * and its DM; `message` is the sentence the leaver's socket is told too.
+   * and its GM; `message` is the sentence the leaver's socket is told too.
    */
   async leaveCampaign(campaignId: string): Promise<{ message: string }> {
     const response = await this.client.post(`/api/campaigns/${campaignId}/leave`);
     return response.data;
   }
 
-  async changeCampaignMemberRole(campaignId: string, userId: string, role: string): Promise<{ message: string }> {
+  /**
+   * Make a member a player or a spectator (GM only). Refused for the GM and
+   * for someone no longer in the campaign, with a message that says which.
+   * Every open page of the campaign hears `campaign.role.changed`.
+   */
+  async changeCampaignMemberRole(
+    campaignId: string,
+    userId: string,
+    role: AssignableCampaignRole,
+  ): Promise<{ message: string; membership: CampaignMembership }> {
     const response = await this.client.put(`/api/campaigns/${campaignId}/members/${userId}/role`, { role });
     return response.data;
   }
 
   /**
-   * Hand the DM role to another member. The outgoing DM becomes a player in the
+   * Hand the GM role to another member. The outgoing GM becomes a player in the
    * same action, and campaign ownership does not move.
    */
-  async transferDM(
+  async transferGM(
     campaignId: string,
     userId: string,
   ): Promise<{ message: string; memberships: import('@/types').CampaignMembership[] }> {
-    const response = await this.client.put(`/api/campaigns/${campaignId}/dm`, { userId });
+    const response = await this.client.put(`/api/campaigns/${campaignId}/gm`, { userId });
     return response.data;
   }
 
@@ -933,12 +1163,12 @@ class ApiClient {
   // ============================================
   // Documents
   //
-  // Shared, not private: a campaign's members read what its DM shares. The
+  // Shared, not private: a campaign's members read what its GM shares. The
   // server decides who may read, edit or share each one; these calls only ask.
   // ============================================
 
   /**
-   * The documents a campaign's members may read: shared in by the DM, or
+   * The documents a campaign's members may read: shared in by the GM, or
    * created for the campaign. Any member can list.
    */
   async listCampaignDocuments(
@@ -948,7 +1178,7 @@ class ApiClient {
     return response.data;
   }
 
-  /** Share a document with a campaign. DM only; the DM must already be able to read it. */
+  /** Share a document with a campaign. GM only; the GM must already be able to read it. */
   async linkCampaignDocument(campaignId: string, assetId: string): Promise<{ link: { id: string } }> {
     const response = await this.client.post(`/api/campaigns/${campaignId}/documents`, { assetId });
     return response.data;
@@ -1103,7 +1333,7 @@ class ApiClient {
     return response.data;
   }
 
-  /** Rewrite a past session's recap. An empty string clears it. DM only. */
+  /** Rewrite a past session's recap. An empty string clears it. GM only. */
   async updateSessionNotes(
     campaignId: string,
     sessionId: string,
@@ -1171,6 +1401,12 @@ class ApiClient {
 
   async deleteCharacter(id: string): Promise<{ message: string }> {
     const response = await this.client.delete(`/api/characters/${id}`);
+    return response.data;
+  }
+
+  /** Discards for good what a package character keeps under a part id no longer on its sheet; answers the character as this reader reads it. */
+  async discardCharacterRetired(id: string, partId: string): Promise<{ message: string; character: Character }> {
+    const response = await this.client.delete(`/api/characters/${id}/retired/${encodeURIComponent(partId)}`);
     return response.data;
   }
 
@@ -1391,9 +1627,13 @@ class ApiClient {
     return response.data;
   }
 
-  /** Add one wall segment to a map (DM only); the server gives it its id. */
-  async addWall(campaignId: string, mapId: string, segment: Omit<WallSegment, 'id'>): Promise<{ segment: WallSegment; total: number }> {
-    const response = await this.client.post(`/api/campaigns/${campaignId}/maps/${mapId}/walls`, segment);
+  /**
+   * Add many wall segments to a map in one request (GM only); the server
+   * gives each its id. Those the map refuses are skipped and listed, each
+   * with its place in the list and why.
+   */
+  async addWalls(campaignId: string, mapId: string, segments: Array<Omit<WallSegment, 'id'>>): Promise<WallsAdded> {
+    const response = await this.client.post<WallsAdded>(`/api/campaigns/${campaignId}/maps/${mapId}/walls/batch`, { segments });
     return response.data;
   }
 
@@ -1418,7 +1658,7 @@ class ApiClient {
    * Import a Universal VTT file as a new map.
    *
    * Answers 409 with `UVTT_IMPORT_NEEDS_CONFIRMATION` when the file needs the
-   * DM's answer first, having created nothing: its walls reach outside its
+   * GM's answer first, having created nothing: its walls reach outside its
    * picture, or it carries walls for its furniture. Send the answer back in
    * `options`. See MapManager, which is where it is asked.
    */
@@ -1436,7 +1676,7 @@ class ApiClient {
     if (options?.confirm) formData.append('confirm', 'true');
     if (options?.includeObjectWalls) formData.append('includeObjectWalls', 'true');
     // Once the upload has arrived, the server answers within 50 seconds: an
-    // import waits up to 20 for its turn behind other DMs' imports and runs
+    // import waits up to 20 for its turn behind other GMs' imports and runs
     // for up to 30, and reaching either limit answers 503 saying which. A
     // limit of the page's own would count the upload too and give up before
     // that answer, so there is none; the bundled nginx allows the answer 60
@@ -1464,7 +1704,7 @@ class ApiClient {
     return response.data;
   }
 
-  /** `token` is null when the caller is not sent the token, e.g. a player's own token the DM has hidden. */
+  /** `token` is null when the caller is not sent the token, e.g. a player's own token the GM has hidden. */
   async updateToken(campaignId: string, mapId: string, tokenId: string, data: UpdateTokenRequest): Promise<{ message: string; token: Token | null }> {
     const response = await this.client.put(`/api/campaigns/${campaignId}/maps/${mapId}/tokens/${tokenId}`, data);
     return response.data;
@@ -1510,7 +1750,7 @@ class ApiClient {
     templateName: string
   ): Promise<{ name: string; description: string; gameSystem: string | null; data: Record<string, unknown> }> {
     const response = await this.client.get(
-      `/api/characters/templates/${gameSystem}/${templateName}`
+      `/api/characters/templates/${encodeURIComponent(gameSystem)}/${encodeURIComponent(templateName)}`
     );
     return response.data;
   }
@@ -1539,6 +1779,7 @@ class ApiClient {
     gameSystem?: string | null;
     tokenImageUrl?: string | null;
     data?: unknown;
+    packageVersion?: string;
   }): Promise<CharacterTemplate> {
     const response = await this.client.post('/api/character-templates', data);
     return response.data;
@@ -1553,9 +1794,18 @@ class ApiClient {
       data?: unknown;
       /** The version this save was made from; the server answers 409 if the template has changed since. */
       updatedAt?: string;
+      /** What the sheet was drawn on, as UpdateCharacterRequest's. */
+      gameSystem?: SystemId | null;
+      systemChecksum?: string;
     }
   ): Promise<CharacterTemplate> {
     const response = await this.client.put(`/api/character-templates/${id}`, data);
+    return response.data;
+  }
+
+  /** Discards for good what a package template keeps under a part id no longer on its sheet; answers the template. */
+  async discardCharacterTemplateRetired(id: string, partId: string): Promise<CharacterTemplate> {
+    const response = await this.client.delete(`/api/character-templates/${id}/retired/${encodeURIComponent(partId)}`);
     return response.data;
   }
 
@@ -1577,13 +1827,15 @@ class ApiClient {
     return withKnownCreatureChoices(response.data);
   }
 
-  async createCreature(campaignId: string, data: Partial<CreatureTemplate>): Promise<CreatureTemplate> {
-    const response = await this.client.post(`/api/campaigns/${campaignId}/creatures`, data);
+  /** `drawn`: the package definition its stat block was drawn with (components/campaign/npc-stat-blocks/statBlockReload.tsx). */
+  async createCreature(campaignId: string, data: Partial<CreatureTemplate>, drawn: StatBlockDrawnOn = {}): Promise<CreatureTemplate> {
+    const response = await this.client.post(`/api/campaigns/${campaignId}/creatures`, { ...data, ...drawn });
     return withKnownCreatureChoices(response.data);
   }
 
-  async updateCreature(campaignId: string, creatureId: string, data: Partial<CreatureTemplate>): Promise<CreatureTemplate> {
-    const response = await this.client.put(`/api/campaigns/${campaignId}/creatures/${creatureId}`, data);
+  /** `drawn`: what its stat block was drawn on, the package's definition and the stat block as the editor took it (components/campaign/npc-stat-blocks/statBlockReload.tsx). */
+  async updateCreature(campaignId: string, creatureId: string, data: Partial<CreatureTemplate>, drawn: StatBlockDrawnOn = {}): Promise<CreatureTemplate> {
+    const response = await this.client.put(`/api/campaigns/${campaignId}/creatures/${creatureId}`, { ...data, ...drawn });
     return withKnownCreatureChoices(response.data);
   }
 
@@ -1640,8 +1892,9 @@ class ApiClient {
     return withKnownTemplateChoices(response.data);
   }
 
-  async updateTokenTemplate(campaignId: string, id: string, data: Partial<TokenTemplate>): Promise<TokenTemplate> {
-    const response = await this.client.put(`/api/campaigns/${campaignId}/token-templates/${id}`, data);
+  /** `drawn`: what its stat block was drawn on, the package's definition and the stat block as the editor took it (components/campaign/npc-stat-blocks/statBlockReload.tsx). */
+  async updateTokenTemplate(campaignId: string, id: string, data: Partial<TokenTemplate>, drawn: StatBlockDrawnOn = {}): Promise<TokenTemplate> {
+    const response = await this.client.put(`/api/campaigns/${campaignId}/token-templates/${id}`, { ...data, ...drawn });
     return withKnownTemplateChoices(response.data);
   }
 
@@ -1666,7 +1919,7 @@ class ApiClient {
 
   /**
    * Upload a rulebook PDF/EPUB file.
-   * DM only in the target campaign.
+   * GM only in the target campaign.
    */
   async uploadRulebook(
     file: File,
@@ -1731,7 +1984,7 @@ class ApiClient {
 
   /**
    * Start processing a rulebook (extract text, chunk, LLM extraction).
-   * DM only.
+   * GM only.
    */
   async processRulebook(rulebookId: string): Promise<{ message: string; rulebookId: string }> {
     const response = await this.client.post(`/api/rulebooks/${rulebookId}/process`);
@@ -1748,7 +2001,7 @@ class ApiClient {
 
   /**
    * Activate rulebook content for a campaign.
-   * DM only.
+   * GM only.
    */
   async activateRulebook(data: CreateRulebookActivationInput): Promise<RulebookActivation> {
     const response = await this.client.post(`/api/rulebooks/${data.rulebookId}/activate`, data);
@@ -1765,7 +2018,7 @@ class ApiClient {
 
   /**
    * Deactivate rulebook content.
-   * DM only.
+   * GM only.
    */
   async deactivateRulebook(rulebookId: string, activationId: string): Promise<{ message: string }> {
     const response = await this.client.delete(`/api/rulebooks/${rulebookId}/activations/${activationId}`);
@@ -1773,7 +2026,7 @@ class ApiClient {
   }
 
   /**
-   * Delete a rulebook (DM only).
+   * Delete a rulebook (GM only).
    */
   async deleteRulebook(rulebookId: string): Promise<{ message: string }> {
     const response = await this.client.delete(`/api/rulebooks/${rulebookId}`);
@@ -1850,6 +2103,20 @@ class ApiClient {
     return response.data.preview;
   }
 
+  /**
+   * The message importing a campaign on `gameSystem` (the archive manifest's)
+   * would be refused with, for the version of the package file the archive
+   * carries, or null where the import would not refuse for its game system.
+   * Reads no archive.
+   */
+  async checkCampaignImportSystem(gameSystem: string, packageVersion: string | null): Promise<string | null> {
+    const response = await this.client.post('/api/campaigns/import/system-check', {
+      gameSystem,
+      ...(packageVersion === null ? {} : { packageVersion }),
+    });
+    return response.data.message;
+  }
+
   async importCampaign(formData: FormData): Promise<CampaignImportResult> {
     const response = await this.client.post('/api/campaigns/import', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -1875,7 +2142,7 @@ class ApiClient {
 
   /**
    * Remove the legacy "X has joined / has left" system messages from a
-   * campaign's chat. DM only. These are no longer written; this clears what
+   * campaign's chat. GM only. These are no longer written; this clears what
    * earlier versions left behind.
    */
   async clearJoinLeaveMessages(campaignId: string): Promise<{ message: string; deleted: number }> {

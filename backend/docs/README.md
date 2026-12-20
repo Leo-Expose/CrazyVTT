@@ -7,11 +7,11 @@ itself.
 > own web client calls. They are not versioned, carry no compatibility promise,
 > and may change shape or disappear in a point release.
 >
-> A program *can* use them: there are no API keys or service accounts, but
-> signing in with a user's own credentials returns a session cookie that works
-> for both REST and Socket.io. It simply comes with no stability promise, and
-> acts only with that user's permissions. Treat these files as a map of the
-> current code.
+> A program *can* use them, with a personal API key (REST only) or by signing
+> in with a user's own credentials, which returns a session cookie that works
+> for both REST and Socket.io. There are no service accounts. Either way it
+> comes with no stability promise, and acts only with that user's permissions.
+> Treat these files as a map of the current code.
 
 ## Files
 
@@ -32,7 +32,7 @@ Two checks, run from the repository root:
 ```bash
 python3 scripts/spec-coverage.py       # HTTP routes
 python3 scripts/websocket-events.py --check   # Socket.io events
-python3 -m unittest discover -s scripts/tests # their tests, the nginx and coverage scripts', and no other company's product named in a tracked file
+python3 -m unittest discover -s scripts/tests # their tests, the nginx and coverage scripts', no other company's product named in a tracked file, every game system under its CrazyVTT name, every guide calling the game master the GM, every guide describing CrazyVTT as self-hosted, and every Markdown link finding its file and heading
 ```
 
 The first covers `API_DOCUMENTATION.yaml`, which must be complete in both
@@ -50,7 +50,14 @@ cannot read: a path held in a variable or worked out in a template,
 would leave a route out of both counts while the check passed. It also checks
 every request the frontend's API client (`frontend/src/services/api.ts`)
 sends against the catalogue, so a route renamed in the routers and the YAML
-fails here before the page's request answers 404.
+fails here before the page's request answers 404. And it holds the operations
+the YAML marks for personal API keys (`apiKeyAuth` in `security`, with
+`x-api-key-permission` and `x-api-key-level`) to `ROUTE_RULES` in
+`backend/src/services/apiKeyPermissions.ts`, read as `routeAccess()` reads it:
+the first rule that matches wins, a route no rule names is refused, `GET`
+needs Read, and so does a rule marked `readOnly`. A route the table places and
+the YAML leaves unmarked fails, and so does the reverse, or a different
+permission or level; so does an entry of the table this cannot read.
 
 The second regenerates the event inventory from the handlers and fails on any
 difference from the one in the doc: a new or removed event, a handler that
@@ -79,17 +86,17 @@ body. The first row that matches decides the cell:
 
 | The handler, or a function it calls | Reads |
 |---|---|
-| Turns every non-DM away: an `if` among its own statements (inside a `try` counts; a nested block, an `else` or a callback does not) whose branch ends in a bare `return;`, and whose condition is `socket.role !== 'DM'` alone or as one side of an *or*, or whose refusal says "Only the DM" | DM only |
-| Calls `canToggleDoor` | DM; a player may toggle an unlocked door (adding which ones: "on a lit map, one their tokens see" when it also calls `.seesPoint(`, "under manual fog, one beside a square revealed to them" when it also calls `doorBesideRevealedFog`) |
-| Calls `canControlToken` | DM, or the token's player (adding "while the session is live" when it also calls `canMoveTokensNow`, and "once the DM has put it in the order", "before the fight starts" and "once each time it joins the order" when it tests `existingIndex === -1`, reads `state.active` and calls `playerHasRolled`) |
-| Calls `canDraw` | DM, or a player while **Players may draw** is on and the session is live |
-| Calls `canEraseDrawing` | DM, or the drawing's player |
-| Tests `character.userId !== socket.userId` | DM, or the character's owner (adding "never a spectator" when it also tests `socket.role === 'SPECTATOR'`) |
-| Calls `canRollDice` | DM and players |
+| Turns every non-GM away: an `if` among its own statements (inside a `try` counts; a nested block, an `else` or a callback does not) whose branch ends in a bare `return;`, and whose condition is `socket.role !== 'GM'` alone or as one side of an *or*, or whose refusal says "Only the GM" | GM only |
+| Calls `canToggleDoor` | GM; a player may toggle an unlocked door (adding which ones: "on a lit map, one their tokens see" when it also calls `.seesPoint(`, "under manual fog, one beside a square revealed to them" when it also calls `doorBesideRevealedFog`) |
+| Calls `canControlToken` | GM, or the token's player (adding "while the session is live" when it also calls `canMoveTokensNow`, and "once the GM has put it in the order", "before the fight starts" and "once each time it joins the order" when it tests `existingIndex === -1`, reads `state.active` and calls `playerHasRolled`) |
+| Calls `canDraw` | GM, or a player while **Players may draw** is on and the session is live |
+| Calls `canEraseDrawing` | GM, or the drawing's player |
+| Tests `character.userId !== socket.userId` | GM, or the character's owner (adding "never a spectator" when it also tests `socket.role === 'SPECTATOR'`) |
+| Calls `canRollDice` | GM and players |
 | None of these | Any member |
 
-`socket.role !== 'DM' && …` refuses only some non-DMs, as the character-owner
-test does, so it does not read as DM only. A rule written inline instead of
+`socket.role !== 'GM' && …` refuses only some non-GMs, as the character-owner
+test does, so it does not read as GM only. A rule written inline instead of
 through the shared predicates in `services/permissions.ts` is not seen, which
 is one more reason to use them; the line above the table says the handler is
 authoritative.
@@ -97,8 +104,9 @@ Comments are blanked before any of this is read, so a gate that is commented
 out changes the row just as deleting it would, and a handler or an emit that
 is commented out is not listed.
 
-The **Sent to** column of the server's events is read from each place the
-event is sent: the helper it goes through (`broadcastToCampaign` the campaign,
+The **Emitted from** column names every file an event is sent from, in
+alphabetical order. The **Sent to** column of the server's events is read
+from each place the event is sent: the helper it goes through (`broadcastToCampaign` the campaign,
 `broadcastToUser` one user's sockets, `emitToMapReaders` and `tellMapReaders`
 map readers, their `As` forms map readers as their role sees it,
 `emitMoveToVisibleSockets` map readers sent the token), or what `.emit(` is
@@ -122,20 +130,27 @@ backend test suite rather than by these scripts:
 states for an event differs from the one the server applies (`SOCKET_CEILINGS`
 in `backend/src/websocket/shared.ts`). Change the two together.
 
-The events the table marks **DM only** are tested from it, too:
-`backend/src/websocket/__tests__/dmOnlyEvents.integration.test.ts` sends each
+The events the table marks **GM only** are tested from it, too:
+`backend/src/websocket/__tests__/gmOnlyEvents.integration.test.ts` sends each
 of them as a player and as a spectator and expects a refusal, no broadcast
-and nothing stored. It then sends each payload as the DM and expects the
+and nothing stored. It then sends each payload as the GM and expects the
 table to hear it, so a refusal cannot be a payload the server would turn
-down from anyone. It fails when the table has a DM-only event it has no
-payload for, so an event the handlers make the DM's alone needs two lines
-there: its payload, and the event a player hears when the DM sends it.
+down from anyone. It fails when the table has a GM-only event it has no
+payload for, so an event the handlers make the GM's alone needs two lines
+there: its payload, and the event a player hears when the GM sends it.
 
 `backend/src/__tests__/documentedFacts.test.ts` reads these files too: every
 route the YAML's prose names in backticks, such as `` `GET /api/campaigns` ``,
 must be one of its documented paths, and the header of `redocly.yaml` must say
 how many lint rules it turns off. `keepInStep.test.ts` checks the YAML's list
 of the kinds of thing that can use an asset against the code.
+
+Two more tests hold a document to the code. `backend/src/validators/systemPackage/__tests__/guide.test.ts`
+holds the package authors' guide (`docs/GAME_SYSTEM_PACKAGES.md`) to the
+reader: its limits, keys, examples and rules. `defences.test.ts`, beside it,
+holds the index of defences against a hostile package file in
+`docs/ARCHITECTURE.md`: every file it names exists, each defence names a
+test file, and every test file of the reader is named.
 
 ### Validate
 
@@ -144,9 +159,10 @@ cd backend
 npx @redocly/cli lint docs/API_DOCUMENTATION.yaml --config docs/redocly.yaml
 ```
 
-Reports `Your API description is valid` plus a handful of long-standing
-warnings — 6 at the time of writing, all pre-existing and none of them
-structural. Errors are worth acting on; that warning count is the baseline.
+Reports `Your API description is valid` plus a handful of warnings, none of
+them structural: 5 with release 2.84.0, two for answers whose `oneOf` shapes
+overlap and three for the sign-in provider routes that only redirect (`302`,
+so no `2XX`). Errors are worth acting on; that warning count is the baseline.
 The count can move between Redocly releases, so to compare two versions of
 the spec, run the same release on both (`npx @redocly/cli@<version> lint …`).
 Lint is not one of the gates.

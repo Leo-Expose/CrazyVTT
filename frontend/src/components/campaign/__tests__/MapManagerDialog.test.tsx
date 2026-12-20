@@ -13,7 +13,7 @@ import { api } from '@/services/api';
 
 vi.mock('@/contexts/CampaignContext', () => ({
   useCampaign: () => ({
-    campaign: { id: 'campaign-1', name: 'Lost Mine', currentMapId: null },
+    campaign: { id: 'campaign-1', name: 'The Hollow Crown', currentMapId: null },
     currentMap: null,
     viewedMap: null,
     setCurrentMap: () => {},
@@ -94,4 +94,17 @@ it('puts one map card to a row on a phone, so every button of a card is on it', 
   const grid = screen.getByTitle('Delete map').closest('.grid');
   expect(grid?.className.split(/\s+/)).toEqual(expect.arrayContaining(['grid-cols-1', 'sm:grid-cols-2']));
   expect(grid?.className.split(/\s+/)).not.toContain('grid-cols-2');
+});
+
+// The empty table's Create Map button opens the Library with Create Map on top.
+it('opens Create Map over itself when asked to on opening', async () => {
+  render(<MapManager isOpen createOnOpen onClose={() => {}} />);
+  expect(await screen.findByRole('dialog', { name: 'Create Map' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Map Library' })).toBeInTheDocument();
+});
+
+it('opens no Create Map of its own accord otherwise', async () => {
+  render(<MapManager isOpen onClose={() => {}} />);
+  await screen.findByText('Cave');
+  expect(screen.queryByRole('dialog', { name: 'Create Map' })).toBeNull();
 });

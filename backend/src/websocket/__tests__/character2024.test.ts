@@ -11,6 +11,7 @@ jest.mock('../shared', () => ({ withinCeiling: jest.fn().mockReturnValue(true) }
 jest.mock('../utils', () => ({ emitCharacterUpdated: jest.fn().mockResolvedValue(undefined) }));
 
 describe('D&D 2024 character events', () => {
+  let rulesetVersion: '2014' | '2024' | undefined;
   const sheet = {
     hp: { current: 5, maximum: 20, temporary: 3 },
     spellcasting: { slots: { '1': { total: 3, expended: 2 } } },
@@ -22,6 +23,7 @@ describe('D&D 2024 character events', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    rulesetVersion = '2024';
     handlers = {};
     socket = {
       campaignId: 'campaign', userId: 'owner', role: 'PLAYER',
@@ -30,12 +32,12 @@ describe('D&D 2024 character events', () => {
     } as unknown as AuthenticatedSocket;
     const io = { to: () => ({ emit: jest.fn() }) } as unknown as Server;
     jest.mocked(prisma.character.findUnique).mockResolvedValue({
-      id: 'character', userId: 'owner', campaignId: 'campaign', gameSystem: 'DND_5E_2024',
+      id: 'character', userId: 'owner', campaignId: 'campaign', gameSystem: 'FIFTH_EDITION',
     } as never);
     update = jest.fn().mockImplementation(async ({ data }) => ({ id: 'character', data: data.data }));
     jest.mocked(prisma.$transaction).mockImplementation(async (work) => work({
       $queryRaw: jest.fn().mockResolvedValue([]),
-      character: { findUnique: jest.fn().mockResolvedValue({ data: sheet }), update },
+      character: { findUnique: jest.fn().mockResolvedValue({ gameSystem: 'FIFTH_EDITION', data: { ...sheet, rulesetVersion } }), update },
     } as never) as never);
     registerCharacterHandlers(io, socket);
   });
@@ -48,6 +50,12 @@ describe('D&D 2024 character events', () => {
       hitDice: [expect.objectContaining({ remaining: 4 })],
     }) } }));
     expect(socket.emit).not.toHaveBeenCalledWith('error', expect.anything());
+  });
+
+  it.each(['2014', undefined] as const)('restores half the hit dice on a legacy sheet (%s)', async version => {
+    rulesetVersion = version;
+    await handlers['character.rest']({ characterId: 'character', restType: 'long' });
+    expect(update.mock.calls[0][0].data.data.hitDice[0].remaining).toBe(3);
   });
 
   it('expends a spell slot', async () => {

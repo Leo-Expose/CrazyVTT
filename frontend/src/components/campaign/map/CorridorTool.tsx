@@ -13,7 +13,7 @@ import Button from '@/components/ui/Button';
 
 interface CorridorToolProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
   mapWidth: number;
@@ -53,7 +53,7 @@ interface CorridorTile {
 
 export default function CorridorTool({
   mapId,
-  isDM,
+  isGM,
   active,
   onDeactivate,
   mapWidth,
@@ -299,7 +299,7 @@ export default function CorridorTool({
 
   // Handle click to place points
   const handleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDM || !active) return;
+    if (!isGM || !active) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -328,7 +328,7 @@ export default function CorridorTool({
       setCurrentPoint(snapped);
     }
     e.preventDefault();
-  }, [isDM, active, placing, pathPoints, screenToGrid, snapPoint, generatePath]);
+  }, [isGM, active, placing, pathPoints, screenToGrid, snapPoint, generatePath]);
 
   // Handle right click to finish
   const handleContextMenu = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {

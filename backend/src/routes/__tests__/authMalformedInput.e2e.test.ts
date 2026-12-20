@@ -27,7 +27,6 @@ jest.mock('../../services/systemSettings', () => ({
     id: 'test-settings',
     setupCompleted: true,
     instanceName: 'CrazyVTT Test',
-    timezone: 'UTC',
     allowRegistration: true,
     requireAdminApproval: false,
   }),

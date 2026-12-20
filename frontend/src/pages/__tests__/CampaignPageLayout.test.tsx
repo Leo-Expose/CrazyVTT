@@ -90,14 +90,14 @@ const standIn = vi.hoisted(() => (name: string) => async () => {
 // What the contexts give is the same from one render to the next, as in the
 // app, so an effect keyed on it runs again only when something remounts.
 const page = vi.hoisted(() => ({
-  user: { id: 'dm', displayName: 'DM' },
+  user: { id: 'dm', displayName: 'GM' },
   campaign: {
     campaign: { id: 'campaign-1', name: 'Test', status: 'ACTIVE', ownerId: 'dm', memberships: [], characters: [] },
     currentMap: { id: 'map-1', name: 'Map', tokens: [] },
     viewedMap: { id: 'map-1', name: 'Map', tokens: [] },
     loading: false,
     error: null,
-    userRole: 'DM',
+    userRole: 'GM',
     updateCampaignStatus: () => undefined,
     setActiveSession: () => undefined,
     refreshCurrentMap: () => undefined,
@@ -126,6 +126,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
 vi.mock('@/hooks/useInitiativeSync', () => ({ useInitiativeSync: () => undefined }));
 vi.mock('@/hooks/usePresenceSync', () => ({ usePresenceSync: () => undefined }));
 vi.mock('@/hooks/useOnRejoin', () => ({ useOnRejoin: () => undefined }));
+vi.mock('@/hooks/useCampaignSystem', () => ({ useCampaignSystem: () => undefined }));
 vi.mock('@/hooks/useAccessRevoked', () => ({ useAccessRevoked: () => undefined }));
 
 vi.mock('@/components/campaign/MapCanvas', standIn('Map'));
@@ -278,6 +279,24 @@ describe('the desktop arrangement, from 1,024 px wide', () => {
     expect(page.className.split(/\s+/)).toContain('h-dvh');
     expect(page.className.split(/\s+/)).not.toContain('h-screen');
   });
+
+  // The header's tools are the GM's. The page decides by the stored role,
+  // whatever the label says.
+  it.each([
+    ['GM', 1],
+    ['PLAYER', 0],
+    ['SPECTATOR', 0],
+  ] as const)('shows the GM tools in the header to the stored role %s %d times', async (role, count) => {
+    const before = page.campaign.userRole;
+    page.campaign.userRole = role;
+    try {
+      await openPage();
+      expect(screen.queryAllByRole('toolbar', { name: 'GM tools' })).toHaveLength(count);
+      expect(screen.queryAllByRole('button', { name: 'Map Library' })).toHaveLength(count);
+    } finally {
+      page.campaign.userRole = before;
+    }
+  });
 });
 
 describe('the compact arrangement, below 1,024 px', () => {
@@ -310,12 +329,41 @@ describe('the compact arrangement, below 1,024 px', () => {
     read.mockRestore();
   });
 
-  it("opens the DM's windows from More", async () => {
+  it("opens the GM's windows from More", async () => {
     screenWidth.state.compact = true;
     await openPage();
     press('More');
     fireEvent.click(screen.getByText('Map Library').closest('button')!);
     expect(screen.getByRole('dialog', { name: 'Map Library' })).toBeTruthy();
+  });
+});
+
+// The phone's Party sheet used to open on Campaign Info and Leave Campaign,
+// with the characters a screen further down.
+describe('the order of the Party content', () => {
+  const follows = (earlier: Element, later: Element) => Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('has the roster first and Campaign Info after it, and the Token Roster between, on a phone', async () => {
+    screenWidth.state.compact = true;
+    await openPage();
+    const tokens = screen.getByText('Edit Goblin');
+    expect(follows(part('Roster'), tokens)).toBe(true);
+    expect(follows(tokens, part('Info'))).toBe(true);
+  });
+
+  it('has Campaign Info first on the desktop, as it was', async () => {
+    await openPage();
+    expect(follows(part('Info'), part('Roster'))).toBe(true);
+  });
+
+  it('puts them in order as the arrangement changes, mounting neither again', async () => {
+    await openPage();
+    arrange(true);
+    expect(follows(part('Roster'), part('Info'))).toBe(true);
+    arrange(false);
+    expect(follows(part('Info'), part('Roster'))).toBe(true);
+    expect(life.mounts.Info).toBe(1);
+    expect(life.mounts.Roster).toBe(1);
   });
 });
 

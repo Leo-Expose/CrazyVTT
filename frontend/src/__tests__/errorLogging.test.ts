@@ -35,7 +35,7 @@ const LOGGED_WHOLE: Record<string, string[]> = {
   // DMReviewPanel: API calls for loading review data and history - no request
   // body with secrets in these GET calls; the error context is what matters.
   'components/character/DMReviewPanel.tsx': [
-    "console.error('Failed to load DM review data:', error);",
+    "console.error('Failed to load GM review data:', error);",
     "console.error('Failed to load more history:', error);",
   ],
 };

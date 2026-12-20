@@ -21,7 +21,7 @@ const summary = {
   id: 'tpl-1',
   name: 'Level 1 Fighter',
   description: null,
-  gameSystem: 'DND_5E',
+  gameSystem: 'FIFTH_EDITION',
   tokenImageUrl: null,
   createdById: 'someone',
   createdBy: { id: 'someone', displayName: 'Someone' },
@@ -39,8 +39,9 @@ const getCharacterTemplate = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'u1', platformRole: 'USER' } }),
 }));
+const showToast = vi.fn();
 vi.mock('@/contexts/ToastContext', () => ({
-  useToast: () => ({ showToast: vi.fn() }),
+  useToast: () => ({ showToast }),
 }));
 vi.mock('@/services/api', () => {
   const api = {
@@ -52,6 +53,7 @@ vi.mock('@/services/api', () => {
 });
 
 beforeEach(() => {
+  showToast.mockReset();
   createCharacter.mockReset().mockResolvedValue({ character: created });
   getCharacterTemplate.mockReset().mockResolvedValue(template);
 });
@@ -94,5 +96,52 @@ describe('using a template', () => {
     expect(createCharacter).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Level 1 Fighter', data: { characterName: 'Level 1 Fighter' } })
     );
+  });
+
+  // A template an older version stored carries the record of its own
+  // conversion; those are the template's old values, not the new character's.
+  it('leaves a Horror d100 template\'s conversion record out of the character', async () => {
+    const record = { from: 1, at: '2026-11-12T08:00:00.000Z', characteristics: { STR: 60 }, skills: [], kept: [] };
+    getCharacterTemplate.mockResolvedValue({
+      ...summary,
+      gameSystem: 'HORROR_D100',
+      data: { characterName: 'Old template', converted: record },
+    });
+    renderPage(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Use$/ }));
+    await screen.findByText('Editor');
+
+    expect(createCharacter).toHaveBeenCalledWith(expect.objectContaining({ data: { characterName: 'Old template' } }));
+  });
+
+  it('copies a key named converted from a template of another system', async () => {
+    getCharacterTemplate.mockResolvedValue({ ...summary, gameSystem: null, data: { converted: 'kept' } });
+    renderPage(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Use$/ }));
+    await screen.findByText('Editor');
+
+    expect(createCharacter).toHaveBeenCalledWith(expect.objectContaining({ data: { converted: 'kept' } }));
+  });
+});
+
+// An administrator updated the template's package while the character was
+// being made from it: nothing was saved, and the server says so.
+describe('using a template whose game system was updated meanwhile', () => {
+  it('shows the server\'s message as sent and fetches the systems again', async () => {
+    const message = 'This game system was updated while your change was being saved. Nothing was saved. Try again.';
+    createCharacter.mockRejectedValue({ response: { status: 409, data: { error: 'Conflict', code: 'GAME_SYSTEM_CHANGED', message } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const fetchQuery = vi.spyOn(client, 'fetchQuery');
+    renderPage(client);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Use$/ }));
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(message, 'error'));
+    expect(fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['gameSystems'] }));
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(screen.queryByText('Editor')).toBeNull();
   });
 });

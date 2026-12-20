@@ -18,7 +18,7 @@ export interface SpellTemplatePlacerProps {
 }
 
 export const SpellTemplatePlacer: React.FC<SpellTemplatePlacerProps> = ({
-  gameSystem = 'DND_5E',
+  gameSystem = 'FIFTH_EDITION',
   active,
   selectedTemplate,
   onSelectTemplate,
@@ -32,7 +32,7 @@ export const SpellTemplatePlacer: React.FC<SpellTemplatePlacerProps> = ({
   if (!active) return null;
 
   const standardTemplates =
-    DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.DND_5E;
+    DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION;
   const allTemplates = [...standardTemplates, ...customTemplates];
 
   const affectedCount = affectedTokens.filter((t) => t.isAffected).length;

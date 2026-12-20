@@ -23,5 +23,5 @@ export type {
   ClassSpellcasting,
 } from './classes';
 
-export type { ClassData as DnD5eClassData, SubclassData as DnD5eSubclassData } from './classes';
-export type { RaceData as DnD5eRaceData } from './races';
+export type { ClassData as FifthEditionClassData, SubclassData as FifthEditionSubclassData } from './classes';
+export type { RaceData as FifthEditionRaceData } from './races';

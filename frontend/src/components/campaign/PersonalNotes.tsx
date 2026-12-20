@@ -5,7 +5,7 @@
  *
  * Private: the server scopes every request by the signed-in user, so there is
  * nothing here that could show someone else's notes even if it tried. Nobody
- * else reads these — the DM included.
+ * else reads these — the GM included.
  *
  * Markdown is rendered through the app's one Markdown component
  * (`components/common/Markdown`), which keeps raw HTML off, so a note containing
@@ -23,9 +23,10 @@ import { NotebookPen, Plus, Trash2, Eye, Pencil, Loader2 } from 'lucide-react';
 import { useCampaign } from '@/contexts/CampaignContext';
 import { useCompactLayout } from '@/contexts/LayoutContext';
 import api from '@/services/api';
+import socketClient from '@/services/socket';
 import { apiErrorMessage } from '@/utils/errors';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
-import type { PersonalNoteSummary } from '@/types';
+import type { GameSystemChangedBroadcast, PersonalNoteSummary } from '@/types';
 import '@/styles/note-markdown.css';
 
 /** Matches the server's cap; the counter turns amber as it is approached. */
@@ -97,6 +98,18 @@ export default function PersonalNotes() {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  // Removing the campaign's game system package writes what only the GM
+  // saw on its sheets into notes of the GM's: the list is read again.
+  useEffect(() => {
+    const handleSystemChanged = (data: GameSystemChangedBroadcast) => {
+      if (data?.campaignId === campaignId && data.change === 'removed') void loadList();
+    };
+    socketClient.on('gameSystem.changed', handleSystemChanged);
+    return () => {
+      socketClient.off('gameSystem.changed', handleSystemChanged);
+    };
+  }, [campaignId, loadList]);
 
   /**
    * Write one note's text to the server.

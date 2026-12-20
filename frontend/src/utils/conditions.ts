@@ -1,3 +1,6 @@
+// This file holds material under the ORC License, beside CrazyVTT's own code under the AGPL-3.0.
+// See GAME_CONTENT_NOTICES.md for the notice and credits.
+
 /**
  * Condition abbreviations for token badges.
  *
@@ -14,107 +17,37 @@
  * reminder: hovering a token names its conditions in full.
  */
 
-import { GameSystem } from '@/types/gameSystem';
-import type { CoC7eConditions } from '@/types/game-systems/callOfCthulhu7e';
+import type { SystemId } from '@/types';
+import type { SystemPackage } from '@/utils/rules/packageDefinition';
+import { systemEntry, type SystemEntry } from '@/game-systems/registry';
+import { conditionKey } from './rules/conditionNames';
+
+// The lists themselves are in game-systems/conditionLists.ts, which the
+// registry's entries read; every sheet and editor takes them from here.
+export { FIFTH_EDITION_CONDITIONS, FIFTH_EDITION_EFFECTS, HORROR_D100_CONDITIONS } from '@/game-systems/conditionLists';
 
 /**
- * The fifteen conditions of D&D 5e, in the order the rules list them.
- *
- * This is the only place the set is written down. It used to be declared twice
- * — the character sheet offered all fifteen, the token editor a hand-picked
- * twelve — and the two drifted: a DM could not mark an NPC Deafened, Grappled
- * or Petrified, though a player character could be. Grappled in particular is
- * one of the most frequently applied conditions in play.
- *
- * Both editors import this list, so the two cannot disagree again. Anything
- * added here needs an entry in CONDITION_ABBREVIATIONS below; a test checks the
- * two match exactly, in both directions.
- *
- * Rules reference: the Basic Rules, Appendix A "Conditions".
+ * The conditions the token editor lists for a campaign's game system, as its
+ * entry in the registry gives them: 5E's and Horror d100's lists, an
+ * installed package's names once the page holds its definition, and none
+ * for any other system or none. In every system the GM can also type a
+ * condition of their own.
  */
-export const DND5E_CONDITIONS: readonly string[] = [
-  'Blinded',
-  'Charmed',
-  'Deafened',
-  'Exhausted',
-  'Frightened',
-  'Grappled',
-  'Incapacitated',
-  'Invisible',
-  'Paralyzed',
-  'Petrified',
-  'Poisoned',
-  'Prone',
-  'Restrained',
-  'Stunned',
-  'Unconscious',
-];
-
-/**
- * Effects a D&D 5e table marks on a token beside its conditions: the state a
- * spell, a class feature or an action leaves a creature in, named as the
- * creature is (Hexed, from the Hex spell). None is a condition in the rules,
- * so they are a list of their own and DND5E_CONDITIONS stays the rules'
- * fifteen. The token editor offers them in a group under the conditions, and
- * a token carries them in its conditions as it carries a typed one. Each
- * needs an entry in CONDITION_ABBREVIATIONS below, as a condition does.
- *
- * Rules reference: the spells Bane, Bless, Haste, Hex, Hunter's Mark and
- * Slow; the Barbarian's Rage; the Dodge action; concentration on a spell.
- */
-export const DND5E_EFFECTS: readonly string[] = [
-  'Baned',
-  'Blessed',
-  'Concentrating',
-  'Dodging',
-  'Hasted',
-  'Hexed',
-  "Hunter's Mark",
-  'Raging',
-  'Slowed',
-];
-
-/**
- * The five conditions a Call of Cthulhu 7e sheet tracks, in the order the
- * rulebook introduces them: the three that follow from hit points, then the
- * two from Sanity. The investigator sheet ticks them by `key`; the token
- * editor offers them by `label`.
- */
-export const COC7E_CONDITIONS: readonly { key: keyof CoC7eConditions; label: string }[] = [
-  { key: 'majorWound', label: 'Major Wound' },
-  { key: 'dying', label: 'Dying' },
-  { key: 'unconscious', label: 'Unconscious' },
-  { key: 'temporaryInsanity', label: 'Temporary Insanity' },
-  { key: 'indefiniteInsanity', label: 'Indefinite Insanity' },
-];
-
-/**
- * The conditions the token editor lists for a campaign's game system. Only
- * D&D 5e and Call of Cthulhu have a list here; in every system the DM can
- * also type a condition of their own.
- */
-export function conditionsOffered(gameSystem: GameSystem | null): readonly string[] {
-  switch (gameSystem) {
-    case GameSystem.DND_5E:
-      return DND5E_CONDITIONS;
-    case GameSystem.CALL_OF_CTHULHU_7E:
-      return COC7E_CONDITIONS.map((condition) => condition.label);
-    default:
-      return [];
-  }
+export function conditionsOffered(gameSystem: SystemId | null | undefined): readonly string[] {
+  return systemEntry(gameSystem).conditions;
 }
 
 /**
  * The effects the token editor lists, under the conditions, for a campaign's
- * game system: D&D 5e's, and none in any other.
+ * game system: 5E's, and none in any other.
  */
-export function effectsOffered(gameSystem: GameSystem | null): readonly string[] {
-  return gameSystem === GameSystem.DND_5E ? DND5E_EFFECTS : [];
+export function effectsOffered(gameSystem: SystemId | null | undefined): readonly string[] {
+  return systemEntry(gameSystem).effects;
 }
 
 /**
- * Two-letter codes, one per listed condition and effect (D&D 5e and Call of
- * Cthulhu, which share Unconscious). Every value here is unique; a test
+ * Two-letter codes, one per listed condition and effect (5E and Horror
+ * d100, which share Unconscious). Every value here is unique; a test
  * enforces that, since a collision would quietly bring back the original bug.
  *
  * A Map, so a name finds only an entry of its own: a condition typed as
@@ -140,13 +73,11 @@ export const CONDITION_ABBREVIATIONS: ReadonlyMap<string, string> = new Map(Obje
   'major wound': 'MW',
   dying: 'DY',
   'temporary insanity': 'TI',
-  'indefinite insanity': 'II',
   baned: 'BA',
   blessed: 'BS',
   concentrating: 'CO',
   dodging: 'DO',
   hasted: 'HA',
-  hexed: 'HX',
   "hunter's mark": 'HM',
   raging: 'RG',
   slowed: 'SL',
@@ -154,26 +85,63 @@ export const CONDITION_ABBREVIATIONS: ReadonlyMap<string, string> = new Map(Obje
 
 /**
  * The name a condition or an effect is known by, however it was typed or
- * stored: trimmed, in lower case, with a curly or a modifier-letter
- * apostrophe (’ ‘ ʼ, as iOS and iPadOS type one) made straight. The badge
- * table is keyed by it, and the token editor matches a typed or stored name
- * to its listed spelling with it, so "Hunter’s Mark" and "hunter's mark" are
- * the listed Hunter's Mark.
+ * stored (utils/rules/conditionNames.ts, which the server's package reader
+ * compares a package's conditions by too). The badge table is keyed by it,
+ * and the token editor matches a typed or stored name to its listed
+ * spelling with it, so "Hunter’s Mark" and "hunter's mark" are the listed
+ * Hunter's Mark.
  */
-export function conditionKey(name: string): string {
-  return name.trim().toLowerCase().replace(/[\u2018\u2019\u02BC]/g, "'");
+export { conditionKey };
+
+/** Each held package definition's badge codes, by condition key, worked out once. */
+const packageCodes = new WeakMap<SystemPackage, ReadonlyMap<string, string>>();
+
+/**
+ * The codes of a package's conditions, keyed by conditionKey: the
+ * abbreviation the package gives each, trimmed. Where two names share a key,
+ * the first listed keeps it.
+ */
+function codesOfPackage(definition: SystemPackage): ReadonlyMap<string, string> {
+  const held = packageCodes.get(definition);
+  if (held) return held;
+  const codes = new Map<string, string>();
+  for (const { name, abbreviation } of definition.table?.conditions ?? []) {
+    if (typeof name !== 'string' || typeof abbreviation !== 'string') continue;
+    const key = conditionKey(name);
+    const code = abbreviation.trim();
+    if (code !== '' && !codes.has(key)) codes.set(key, code);
+  }
+  packageCodes.set(definition, codes);
+  return codes;
 }
 
 /**
- * The badge text for a condition.
- *
- * Falls back to the first two letters for anything not in the table — homebrew
- * conditions and whatever a future rules module adds — so an unrecognised name
- * still shows something meaningful rather than being dropped.
+ * The codes a campaign's badges are drawn from: an installed package's own
+ * once the page holds its definition, and the table above for every other
+ * system and none, as for a package whose definition is not held. A
+ * function such as Array.map passes may hand anything in the entry's place,
+ * which is answered as no system.
  */
-export function conditionAbbreviation(condition: string): string {
+function badgeCodes(system: SystemEntry | undefined): ReadonlyMap<string, string> {
+  if (typeof system !== 'object' || system === null) return CONDITION_ABBREVIATIONS;
+  return system.kind === 'package' && system.definition !== null ? codesOfPackage(system.definition) : CONDITION_ABBREVIATIONS;
+}
+
+/**
+ * The badge text for a condition, in a campaign of the system whose entry is
+ * given (the built-in systems' codes where none is).
+ *
+ * Falls back to the first two letters for anything without a code: homebrew
+ * conditions, and a condition an installed package does not list, whatever
+ * another system calls it, so an unrecognised name still shows something
+ * meaningful and is never dropped. A package's code is up to four
+ * characters, drawn as text.
+ */
+export function conditionAbbreviation(condition: string): string;
+export function conditionAbbreviation(condition: string, system: SystemEntry): string;
+export function conditionAbbreviation(condition: string, system?: SystemEntry): string {
   if (!condition) return '?';
-  const known = CONDITION_ABBREVIATIONS.get(conditionKey(condition));
+  const known = badgeCodes(system).get(conditionKey(condition));
   if (known) return known;
   return condition.trim().slice(0, 2).toUpperCase();
 }

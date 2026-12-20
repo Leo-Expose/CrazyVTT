@@ -44,7 +44,7 @@ export const DMOverrideMenu: React.FC<DMOverrideMenuProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
-      setError('A reason is required to issue a DM override.');
+      setError('A reason is required to issue a GM override.');
       return;
     }
 
@@ -91,12 +91,12 @@ export const DMOverrideMenu: React.FC<DMOverrideMenuProps> = ({
         <div className="flex items-center justify-between border-b border-edge pb-2 mb-3">
           <div className="flex items-center gap-1.5 font-bold text-xs uppercase tracking-wider text-brand-ink">
             <span>⚡</span>
-            <span>DM Override</span>
+            <span>GM Override</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close DM override menu"
+            aria-label="Close GM override menu"
             className="text-xs text-ink-muted hover:text-ink px-1 rounded hover:bg-surface-light"
           >
             ✕
@@ -147,7 +147,7 @@ export const DMOverrideMenu: React.FC<DMOverrideMenuProps> = ({
                 setReason(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="e.g. DM fiat, rule of cool, table agreement"
+              placeholder="e.g. GM fiat, rule of cool, table agreement"
               className="w-full bg-surface-light border border-edge rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand resize-none"
               required
             />
@@ -164,8 +164,8 @@ export const DMOverrideMenu: React.FC<DMOverrideMenuProps> = ({
               onChange={(e) => setVisibility(e.target.value as OverrideVisibility)}
               className="w-full bg-surface-light border border-edge rounded-lg px-2 py-1.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand"
             >
-              <option value={OverrideVisibility.DM_ONLY}>DM Only (Secret)</option>
-              <option value={OverrideVisibility.DM_AND_PLAYERS}>DM & Players</option>
+              <option value={OverrideVisibility.DM_ONLY}>GM Only (Secret)</option>
+              <option value={OverrideVisibility.DM_AND_PLAYERS}>GM & Players</option>
               <option value={OverrideVisibility.TABLE}>Whole Table (Public)</option>
             </select>
           </div>

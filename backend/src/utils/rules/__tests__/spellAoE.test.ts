@@ -142,7 +142,7 @@ describe('spellAoE rule utility', () => {
 
   describe('default templates', () => {
     it('contains D&D 5e standard spells', () => {
-      const dnd = DEFAULT_SPELL_TEMPLATES.DND_5E;
+      const dnd = DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION;
       expect(dnd.find((t) => t.name === 'Fireball')).toBeDefined();
       expect(dnd.find((t) => t.name === 'Burning Hands')).toBeDefined();
       expect(dnd.find((t) => t.name === 'Lightning Bolt')).toBeDefined();
@@ -151,7 +151,7 @@ describe('spellAoE rule utility', () => {
     });
 
     it('contains Pathfinder 2e standard spells', () => {
-      const pf2e = DEFAULT_SPELL_TEMPLATES.PATHFINDER_2E;
+      const pf2e = DEFAULT_SPELL_TEMPLATES.FANTASY_D20;
       expect(pf2e.find((t) => t.name === 'Fireball')).toBeDefined();
       expect(pf2e.find((t) => t.name === 'Cone of Cold')).toBeDefined();
     });

@@ -6,7 +6,6 @@
 
 import { Prisma, ChangeType, ConflictType, ConflictSeverity } from '@prisma/client';
 import { prisma } from '../config/database';
-import { GameSystem } from '../game-systems';
 import { validateCharacterData } from '../validators/game-systems';
 import { applyPatch, type JsonPatch } from '../utils/jsonPatch';
 import { deepClone } from '../utils/objectUtils';
@@ -228,7 +227,7 @@ export async function applyPatchToDraft(
       return false;
     });
     if (blockingLock) {
-      throw new Error(`Field "${blockingLock.fieldPath}" is locked by ${blockingLock.lockedBy?.displayName ?? 'DM'}`);
+      throw new Error(`Field "${blockingLock.fieldPath}" is locked by ${blockingLock.lockedBy?.displayName ?? 'GM'}`);
     }
 
     // Apply patches to a copy of the data
@@ -332,7 +331,7 @@ export async function applyPatchToDraft(
 }
 
 /**
- * Lock a field (DM only)
+ * Lock a field (GM only)
  */
 export async function lockField(
   characterId: string,
@@ -394,7 +393,7 @@ export async function lockField(
 }
 
 /**
- * Unlock a field (DM only)
+ * Unlock a field (GM only)
  */
 export async function unlockField(
   characterId: string,
@@ -410,7 +409,7 @@ export async function unlockField(
       throw new Error(`Field ${fieldPath} is not locked`);
     }
 
-    // Only the locker or a DM can unlock (permission checked at handler level)
+    // Only the locker or a GM can unlock (permission checked at handler level)
     await tx.characterLock.delete({
       where: { characterId_fieldPath: { characterId, fieldPath } },
     });
@@ -436,7 +435,7 @@ export async function unlockField(
 }
 
 /**
- * DM suggests a change
+ * GM suggests a change
  */
 export async function suggestChange(
   characterId: string,
@@ -498,7 +497,7 @@ export async function suggestChange(
 }
 
 /**
- * DM overrides a field value
+ * GM overrides a field value
  */
 export async function overrideField(
   characterId: string,
@@ -894,19 +893,19 @@ async function detectConflicts(
 async function detectSystemSpecificConflicts(
   tx: Prisma.TransactionClient,
   characterId: string,
-  gameSystem: GameSystem,
+  gameSystem: string,
   _oldData: object,
   newData: object
 ): Promise<CharacterConflictRecord[]> {
   const conflicts: CharacterConflictRecord[] = [];
 
   // D&D 5e specific checks
-  if (gameSystem === 'DND_5E') {
-    conflicts.push(...await detectDnD5eConflicts(tx, characterId, newData));
+  if (gameSystem === 'FIFTH_EDITION') {
+    conflicts.push(...await detectFifthEditionConflicts(tx, characterId, newData));
   }
 
   // Pathfinder 2e specific checks
-  if (gameSystem === 'PATHFINDER_2E') {
+  if (gameSystem === 'FANTASY_D20') {
     conflicts.push(...await detectPf2eConflicts(tx, characterId, newData));
   }
 
@@ -916,7 +915,7 @@ async function detectSystemSpecificConflicts(
 /**
  * D&D 5e conflict detection
  */
-async function detectDnD5eConflicts(
+async function detectFifthEditionConflicts(
   tx: Prisma.TransactionClient,
   characterId: string,
   data: object

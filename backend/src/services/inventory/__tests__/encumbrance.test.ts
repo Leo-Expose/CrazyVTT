@@ -2,8 +2,8 @@
  * Tests for Encumbrance Calculator
  */
 
-import { 
-  calculateDnD5eEncumbrance, 
+import {
+  calculateFifthEditionEncumbrance,
   calculatePF2eEncumbrance,
   calculateCoCEncumbrance,
   calculateShadowrunEncumbrance,
@@ -12,7 +12,7 @@ import {
 describe('Encumbrance Calculator', () => {
   describe('D&D 5e', () => {
     it('should calculate normal encumbrance for Str 10, weight 100 lbs', () => {
-      const result = calculateDnD5eEncumbrance(100, 10);
+      const result = calculateFifthEditionEncumbrance(100, 10);
       expect(result.maxWeight).toBe(150); // 10 * 15
       expect(result.pushDragLift).toBe(300); // 10 * 30
       expect(result.status).toBe('NORMAL');
@@ -21,14 +21,14 @@ describe('Encumbrance Calculator', () => {
     });
 
     it('should calculate encumbered for Str 10, weight 160 lbs', () => {
-      const result = calculateDnD5eEncumbrance(160, 10);
+      const result = calculateFifthEditionEncumbrance(160, 10);
       expect(result.status).toBe('ENCUMBERED');
       expect(result.speedPenalty).toBe(10);
       expect(result.dexCheckDisadvantage).toBe(true);
     });
 
     it('should calculate heavily encumbered for Str 10, weight 310 lbs', () => {
-      const result = calculateDnD5eEncumbrance(310, 10);
+      const result = calculateFifthEditionEncumbrance(310, 10);
       expect(result.status).toBe('HEAVILY_ENCUMBERED');
       expect(result.speedPenalty).toBe(20);
       expect(result.dexCheckDisadvantage).toBe(true);
@@ -36,23 +36,23 @@ describe('Encumbrance Calculator', () => {
     });
 
     it('should handle high strength correctly', () => {
-      const result = calculateDnD5eEncumbrance(300, 20);
+      const result = calculateFifthEditionEncumbrance(300, 20);
       expect(result.maxWeight).toBe(300); // 20 * 15
       expect(result.status).toBe('NORMAL');
     });
 
     it('should handle edge case at exactly max weight', () => {
-      const result = calculateDnD5eEncumbrance(150, 10);
+      const result = calculateFifthEditionEncumbrance(150, 10);
       expect(result.status).toBe('NORMAL');
     });
 
     it('should handle edge case at exactly 2x max weight', () => {
-      const result = calculateDnD5eEncumbrance(300, 10);
+      const result = calculateFifthEditionEncumbrance(300, 10);
       expect(result.status).toBe('ENCUMBERED'); // At exactly 2x, not heavily yet
     });
 
     it('should handle edge case just over 2x max weight', () => {
-      const result = calculateDnD5eEncumbrance(301, 10);
+      const result = calculateFifthEditionEncumbrance(301, 10);
       expect(result.status).toBe('HEAVILY_ENCUMBERED');
     });
   });
@@ -134,9 +134,9 @@ describe('Encumbrance Calculator', () => {
 describe('Encumbrance Status Colors', () => {
   it('should have correct color mapping', () => {
     // This is more of a frontend test, but we can verify the logic
-    const normal = calculateDnD5eEncumbrance(100, 10);
-    const encumbered = calculateDnD5eEncumbrance(160, 10);
-    const heavily = calculateDnD5eEncumbrance(310, 10);
+    const normal = calculateFifthEditionEncumbrance(100, 10);
+    const encumbered = calculateFifthEditionEncumbrance(160, 10);
+    const heavily = calculateFifthEditionEncumbrance(310, 10);
 
     expect(normal.status).toBe('NORMAL');
     expect(encumbered.status).toBe('ENCUMBERED');

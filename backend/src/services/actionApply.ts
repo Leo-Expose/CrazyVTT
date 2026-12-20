@@ -793,7 +793,7 @@ async function getSaveBonus(targetId: string, ability: string): Promise<number> 
     select: { data: true, gameSystem: true },
   });
 
-  if (character && character.gameSystem === 'DND_5E') {
+  if (character && character.gameSystem === 'FIFTH_EDITION') {
     const data = character.data as unknown as CharacterActionData;
     const profBonus = data.proficiencyBonus ?? 2;
     const abilityMod = data.stats?.[ability.toLowerCase()]?.modifier ?? 0;

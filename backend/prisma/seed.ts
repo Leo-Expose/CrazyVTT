@@ -7,11 +7,11 @@ const prisma = createPrismaClient();
 async function main() {
   console.log('🌱 Seeding database...');
 
-  // Seed default spell templates for DND_5E and PF_2E
+  // Seed default spell templates for FIFTH_EDITION and FANTASY_D20
   try {
     const { seedDefaultSpellTemplates } = await import('../src/services/spellTemplates');
-    const dndTemplates = await seedDefaultSpellTemplates('DND_5E');
-    const pfTemplates = await seedDefaultSpellTemplates('PF_2E');
+    const dndTemplates = await seedDefaultSpellTemplates('FIFTH_EDITION');
+    const pfTemplates = await seedDefaultSpellTemplates('FANTASY_D20');
     console.log(`✨ Seeded ${dndTemplates.length + pfTemplates.length} default spell templates`);
   } catch (err) {
     console.warn('⚠️ Spell templates seeding skipped or deferred:', err);

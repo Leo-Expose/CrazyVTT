@@ -4,25 +4,22 @@
  */
 
 import { z } from 'zod';
-import { GameSystem } from '../../game-systems/index';
+import { type SupportedGameSystem } from '../../game-systems';
+import { NO_SYSTEM, systemEntry, type SystemSheet } from '../../game-systems/registry';
 import { withUnionChecks } from './unionIssues';
 import { getBlankTemplate } from '../../utils/character-templates';
 import {
-  dnd5eCharacterDataSchema,
-  type DnD5eCharacterData,
-} from './dnd5e.schema';
+  fifthEditionCharacterDataSchema,
+  type FifthEditionCharacterData,
+} from './fifthEdition.schema';
 import {
-  pathfinder2eCharacterDataSchema,
-  type PF2eCharacterData,
-} from './pathfinder2e.schema';
+  fantasyD20CharacterDataSchema,
+  type FantasyD20CharacterData,
+} from './fantasyD20.schema';
 import {
-  shadowrun6eCharacterDataSchema,
-  type SR6CharacterData,
-} from './shadowrun6e.schema';
-import {
-  callOfCthulhu7eCharacterDataSchema,
-  type CoC7eCharacterData,
-} from './callOfCthulhu7e.schema';
+  HorrorD100SheetSchema,
+  type HorrorD100Sheet,
+} from './horrorD100Sheet.schema';
 import {
   flexibleCharacterDataSchema,
   type FlexibleCharacterData,
@@ -30,19 +27,17 @@ import {
 
 // Re-export schemas
 export {
-  dnd5eCharacterDataSchema,
-  pathfinder2eCharacterDataSchema,
-  shadowrun6eCharacterDataSchema,
-  callOfCthulhu7eCharacterDataSchema,
+  fifthEditionCharacterDataSchema,
+  fantasyD20CharacterDataSchema,
+  HorrorD100SheetSchema,
   flexibleCharacterDataSchema,
 };
 
 // Re-export types
 export type {
-  DnD5eCharacterData,
-  PF2eCharacterData,
-  SR6CharacterData,
-  CoC7eCharacterData,
+  FifthEditionCharacterData,
+  FantasyD20CharacterData,
+  HorrorD100Sheet,
   FlexibleCharacterData,
 };
 
@@ -53,57 +48,54 @@ export type ValidationResult<T> =
   | { success: true; data: T }
   | { success: false; errors: z.ZodError };
 
+/** A sheet as `schema` parses it, or the problems it finds. */
+function parseSheet<T>(schema: z.ZodType<T>, data: unknown): ValidationResult<T> {
+  const result = schema.safeParse(data);
+  return result.success ? { success: true, data: result.data } : { success: false, errors: withUnionChecks(result.error) };
+}
+
+/** A sheet of a game system package, as its schema parses it: one object keyed by the ids of the package's parts. */
+export type PackageSheetData = Record<string, unknown>;
+
+/** A sheet of a package as its schema parses it, which is built from the package (game-systems/packageSchema.ts). */
+function parsePackageSheet(schema: z.ZodType, data: unknown): ValidationResult<PackageSheetData> {
+  const result = schema.safeParse(data);
+  if (!result.success) return { success: false, errors: withUnionChecks(result.error) };
+  const sheet: unknown = result.data;
+  if (typeof sheet !== 'object' || sheet === null || Array.isArray(sheet)) {
+    return { success: false, errors: new z.ZodError([{ code: 'custom', message: 'A sheet is an object', path: [] }]) };
+  }
+  return { success: true, data: { ...sheet } };
+}
+
 /**
- * Validate character data for a specific game system
+ * Validate character data for a specific game system: one CrazyVTT ships, or
+ * a package the registry holds, whose schema is built from the package.
  * @param gameSystem - The game system to validate against
  * @param data - The character data to validate
  * @returns Validation result with typed data or errors
  */
 export function validateCharacterData(
-  gameSystem: GameSystem,
+  gameSystem: string,
   data: unknown
-): ValidationResult<
-  | DnD5eCharacterData
-  | PF2eCharacterData
-  | SR6CharacterData
-  | CoC7eCharacterData
-> {
-  try {
-    switch (gameSystem) {
-      case GameSystem.DND_5E: {
-        const validated = dnd5eCharacterDataSchema.parse(data);
-        return { success: true, data: validated };
-      }
-      case GameSystem.PATHFINDER_2E: {
-        const validated = pathfinder2eCharacterDataSchema.parse(data);
-        return { success: true, data: validated };
-      }
-      case GameSystem.SHADOWRUN_6E: {
-        const validated = shadowrun6eCharacterDataSchema.parse(data);
-        return { success: true, data: validated };
-      }
-      case GameSystem.CALL_OF_CTHULHU_7E: {
-        const validated = callOfCthulhu7eCharacterDataSchema.parse(data);
-        return { success: true, data: validated };
-      }
-      default: {
-        // TypeScript should prevent this, but handle it anyway
-        const error = new z.ZodError([
-          {
-            code: 'custom',
-            message: `Unknown game system: ${gameSystem}`,
-            path: ['gameSystem'],
-          },
-        ]);
-        return { success: false, errors: error };
-      }
+): ValidationResult<SystemSheet | PackageSheetData> {
+  const entry = systemEntry(gameSystem);
+  switch (entry.kind) {
+    case 'builtIn':
+      return parseSheet(entry.sheetSchema, data);
+    case 'package':
+      return parsePackageSheet(entry.sheetSchema, data);
+    case 'none': {
+      // A request's system is checked before it gets here; a stored row's is text.
+      const error = new z.ZodError([
+        {
+          code: 'custom',
+          message: `Unknown game system: ${gameSystem}`,
+          path: ['gameSystem'],
+        },
+      ]);
+      return { success: false, errors: error };
     }
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, errors: withUnionChecks(error) };
-    }
-    // Re-throw unexpected errors
-    throw error;
   }
 }
 
@@ -112,8 +104,27 @@ export function validateCharacterData(
  * game system. Anything that is not an object, null included, is refused.
  */
 export function validateFlexibleSheet(data: unknown): ValidationResult<FlexibleCharacterData> {
-  const result = flexibleCharacterDataSchema.safeParse(data);
-  return result.success ? { success: true, data: result.data } : { success: false, errors: withUnionChecks(result.error) };
+  return parseSheet(NO_SYSTEM.sheetSchema, data);
+}
+
+/**
+ * Validate a stored character's or template's sheet against the schema of
+ * its system, the Flexible layout when it has none. The caller has asked
+ * that the registry holds the system (`sheetUnavailable`).
+ */
+export function validateStoredSheet(
+  gameSystem: string | null,
+  data: unknown
+): ValidationResult<SystemSheet | FlexibleCharacterData | PackageSheetData> {
+  const entry = systemEntry(gameSystem);
+  switch (entry.kind) {
+    case 'builtIn':
+      return parseSheet<SystemSheet | FlexibleCharacterData>(entry.sheetSchema, data);
+    case 'none':
+      return parseSheet<SystemSheet | FlexibleCharacterData>(entry.sheetSchema, data);
+    case 'package':
+      return parsePackageSheet(entry.sheetSchema, data);
+  }
 }
 
 /** One problem with a sheet, as a refused save lists it. */
@@ -137,14 +148,11 @@ export function sheetIssues(errors: z.ZodError): SheetIssue[] {
  * parsed as a save parses it. Tests build their sheets on it, so they test the
  * sheet players actually get.
  */
-export function getBlankCharacterTemplate(
-  gameSystem: GameSystem
-):
-  | DnD5eCharacterData
-  | PF2eCharacterData
-  | SR6CharacterData
-  | CoC7eCharacterData {
-  const result = validateCharacterData(gameSystem, structuredClone(getBlankTemplate(gameSystem).data));
+export function getBlankCharacterTemplate(gameSystem: SupportedGameSystem): SystemSheet {
+  const blank = getBlankTemplate(gameSystem);
+  const entry = systemEntry(gameSystem);
+  if (entry.kind !== 'builtIn') throw new Error(`Unsupported game system: ${gameSystem}`);
+  const result = parseSheet(entry.sheetSchema, structuredClone(blank.data));
   if (!result.success) throw new Error(`The ${gameSystem} blank template does not pass its own schema`);
   return result.data;
 }
@@ -156,17 +164,16 @@ export function getBlankCharacterTemplate(
  * and nothing used to reconcile them: a character created as "Aldra" opened its
  * sheet showing the factory placeholder, because only the column was set.
  *
- * Call of Cthulhu calls its people investigators, so the field differs; keeping
- * that difference in one table rather than scattering conditionals means a new
- * system only has to be added here.
+ * Every system keeps it in `characterName` today; each says so in its rules
+ * (utils/rules/systemRules.ts), so a system whose sheet names the field
+ * otherwise only has to say that there.
+ *
+ * The name field of a stored row's system; none for a row with no system, or
+ * with a value CrazyVTT does not know.
  */
-const SHEET_NAME_FIELD: Record<GameSystem, string> = {
-  [GameSystem.DND_5E]: 'characterName',
-  [GameSystem.DND_5E_2024]: 'characterName',
-  [GameSystem.PATHFINDER_2E]: 'characterName',
-  [GameSystem.SHADOWRUN_6E]: 'characterName',
-  [GameSystem.CALL_OF_CTHULHU_7E]: 'investigatorName',
-};
+function sheetNameField(gameSystem: string | null | undefined): string | undefined {
+  return systemEntry(gameSystem).rules.nameField ?? undefined;
+}
 
 /** The sheet field holding the owner's display name, the same in every system. */
 const PLAYER_NAME_FIELD = 'playerName';
@@ -178,13 +185,14 @@ const PLAYER_NAME_FIELD = 'playerName';
  * existing one alone rather than blanking it.
  */
 export function sheetNameFor(
-  gameSystem: GameSystem | null | undefined,
+  gameSystem: string | null | undefined,
   data: Record<string, unknown> | null | undefined
 ): string | undefined {
-  if (!gameSystem || !data) return undefined;
-  const field = SHEET_NAME_FIELD[gameSystem];
+  if (!data) return undefined;
+  const field = sheetNameField(gameSystem);
   if (!field) return undefined;
-  const value = data[field];
+  // The sheet's own key: a field may be named as a member every object has.
+  const value = Object.hasOwn(data, field) ? data[field] : undefined;
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
@@ -196,7 +204,7 @@ export function sheetNameFor(
  *
  * It used to overwrite only a blank field or one of four known factory
  * placeholders, which meant a character started from an *example* template kept
- * the template's name: type "Grimtooth Ashfang", pick the Level 1 Fighter, and
+ * the template's name: type "Gorrun Ashfield", pick the Level 1 Fighter, and
  * get a sheet headed "Brave Fighter". Worse, `PUT /characters/:id` takes the
  * sheet as authoritative for the name, so the first save copied that back over
  * the character record and renamed the character permanently.
@@ -204,7 +212,7 @@ export function sheetNameFor(
  * Returns a new object; the input is not mutated.
  */
 export function applyIdentityToSheet(
-  gameSystem: GameSystem | null | undefined,
+  gameSystem: string | null | undefined,
   data: Record<string, unknown> | null | undefined,
   characterName: string,
   playerDisplayName: string
@@ -212,7 +220,7 @@ export function applyIdentityToSheet(
   const sheet = { ...(data ?? {}) };
   if (!gameSystem) return sheet;
 
-  const nameField = SHEET_NAME_FIELD[gameSystem];
+  const nameField = sheetNameField(gameSystem);
   if (nameField) {
     // Only when one was actually supplied: an empty name would blank the sheet
     // rather than leave it as it is.
@@ -242,7 +250,7 @@ export function applyIdentityToSheet(
  * owned the character it was saved from, and a character made from the
  * template is given its own owner's. Any other sheet is returned as it is.
  */
-export function sheetWithoutPlayerName<T>(gameSystem: GameSystem | null | undefined, data: T): T {
+export function sheetWithoutPlayerName<T>(gameSystem: string | null | undefined, data: T): T {
   if (!gameSystem || typeof data !== 'object' || data === null || Array.isArray(data)) return data;
   if (!(PLAYER_NAME_FIELD in data)) return data;
   const { [PLAYER_NAME_FIELD]: _dropped, ...rest } = data as Record<string, unknown>;

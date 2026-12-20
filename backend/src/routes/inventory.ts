@@ -7,8 +7,9 @@ import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { CurrencyError } from '../services/inventory/currency';
 import { patchSchema } from '../validators/patchSchema';
-import { GameSystem, ContainerType, LootStatus, Prisma } from '@prisma/client';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { GameSystem } from '../game-systems';
+import { ContainerType, LootStatus, Prisma } from '@prisma/client';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
 import { 
@@ -23,7 +24,7 @@ import {
 } from '../services/inventory/containers';
 import { 
   getEncumbranceStatus,
-  calculateDnD5eEncumbrance,
+  calculateFifthEditionEncumbrance,
   calculatePF2eEncumbrance,
 } from '../services/inventory/encumbrance';
 import { 
@@ -65,7 +66,7 @@ const router = Router();
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
 // All character resources in these routes are scoped to the campaign in the
-// URL. Mutations belong to the character owner or a campaign DM.
+// URL. Mutations belong to the character owner or a campaign GM.
 router.use('/:campaignId/characters/:characterId', campaignMember, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const parts = req.path.split('/').filter(Boolean).map(decodeURIComponent);
@@ -75,7 +76,7 @@ router.use('/:campaignId/characters/:characterId', campaignMember, async (req: A
     const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
     if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-      (req.campaignMembership?.role === 'SPECTATOR' || (req.campaignMembership?.role !== 'DM' && character.userId !== req.session.userId))) {
+      (req.campaignMembership?.role === 'SPECTATOR' || (req.campaignMembership?.role !== 'GM' && character.userId !== req.session.userId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You cannot modify this character' });
     }
 
@@ -123,7 +124,7 @@ router.use('/:campaignId/loot/assignments/:assignmentId', campaignMember, async 
     });
     if (!assignment) return res.status(404).json({ error: 'Loot assignment not found' });
     const role = req.campaignMembership?.role;
-    if (role === 'SPECTATOR' || (role !== 'DM' && assignment.character.userId !== req.session.userId)) {
+    if (role === 'SPECTATOR' || (role !== 'GM' && assignment.character.userId !== req.session.userId)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     return next();
@@ -146,7 +147,7 @@ async function requireDistribution(req: AuthenticatedRequest, res: Response, nex
       if (typeof characterId === 'string') {
         const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
         if (!character || character.campaignId !== req.params.campaignId) return res.status(404).json({ error: 'Character not found' });
-        if (role !== 'DM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
+        if (role !== 'GM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
       }
     }
     return next();
@@ -380,7 +381,7 @@ router.post('/:campaignId/characters/:characterId/inventory', campaignMember, as
     if (!character || character.campaignId !== req.params.campaignId) {
       return res.status(404).json({ error: 'Character not found' });
     }
-    if (role !== 'DM' && character.userId !== userId) {
+    if (role !== 'GM' && character.userId !== userId) {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only modify your own character inventory' });
     }
 
@@ -428,7 +429,7 @@ router.patch('/:campaignId/characters/:characterId/inventory/:itemId', campaignM
     if (!character || character.campaignId !== req.params.campaignId) {
       return res.status(404).json({ error: 'Character not found' });
     }
-    if (role !== 'DM' && character.userId !== userId) {
+    if (role !== 'GM' && character.userId !== userId) {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only modify your own character inventory' });
     }
 
@@ -470,7 +471,7 @@ router.delete('/:campaignId/characters/:characterId/inventory/:itemId', campaign
     if (!character || character.campaignId !== req.params.campaignId) {
       return res.status(404).json({ error: 'Character not found' });
     }
-    if (role !== 'DM' && character.userId !== userId) {
+    if (role !== 'GM' && character.userId !== userId) {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only modify your own character inventory' });
     }
 
@@ -601,7 +602,7 @@ router.post('/:campaignId/characters/:characterId/containers/defaults', campaign
       return res.status(404).json({ error: 'Character not found' });
     }
 
-    const containers = await createDefaultContainers(req.params.characterId!, character.gameSystem || 'DND_5E');
+    const containers = await createDefaultContainers(req.params.characterId!, character.gameSystem || 'FIFTH_EDITION');
     return res.status(201).json(containers);
   } catch (error) {
     console.error('Create default containers error:', error);
@@ -631,18 +632,18 @@ router.post('/:campaignId/characters/:characterId/encumbrance/preview', campaign
     const system = gameSystem || (await prisma.character.findUnique({
       where: { id: req.params.characterId! },
       select: { gameSystem: true },
-    }))?.gameSystem || GameSystem.DND_5E;
+    }))?.gameSystem || GameSystem.FIFTH_EDITION;
 
     let status;
     switch (system) {
-      case GameSystem.DND_5E:
-        status = calculateDnD5eEncumbrance(totalWeight, strengthScore);
+      case GameSystem.FIFTH_EDITION:
+        status = calculateFifthEditionEncumbrance(totalWeight, strengthScore);
         break;
-      case GameSystem.PATHFINDER_2E:
+      case GameSystem.FANTASY_D20:
         status = calculatePF2eEncumbrance(totalWeight, strengthModifier);
         break;
       default:
-        status = calculateDnD5eEncumbrance(totalWeight, strengthScore);
+        status = calculateFifthEditionEncumbrance(totalWeight, strengthScore);
     }
     return res.json(status);
   } catch (error) {
@@ -674,7 +675,7 @@ router.get('/:campaignId/characters/:characterId/currency/total', campaignMember
       where: { id: req.params.characterId! },
       select: { gameSystem: true },
     });
-    const formatted = formatCurrency(total, character?.gameSystem || GameSystem.DND_5E);
+    const formatted = formatCurrency(total, character?.gameSystem || GameSystem.FIFTH_EDITION);
     return res.json({ ...total, formatted: formatted.display, shortDisplay: formatted.shortDisplay });
   } catch (error) {
     console.error('Get total currency error:', error);
@@ -916,7 +917,7 @@ router.get('/:campaignId/loot', campaignMember, async (req: AuthenticatedRequest
 });
 
 // Create loot distribution
-router.post('/:campaignId/loot', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = createLootSchema.parse(req.body);
     const distribution = await createLootDistribution({
@@ -1002,7 +1003,7 @@ router.post('/:campaignId/loot/:distributionId/suggest', campaignMember, require
 });
 
 // Complete distribution
-router.post('/:campaignId/loot/:distributionId/complete', campaignDM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/complete', campaignGM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const distribution = await completeDistribution({
       distributionId: req.params.distributionId!,
@@ -1016,7 +1017,7 @@ router.post('/:campaignId/loot/:distributionId/complete', campaignDM, requireDis
 });
 
 // Cancel distribution
-router.post('/:campaignId/loot/:distributionId/cancel', campaignDM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/:distributionId/cancel', campaignGM, requireDistribution, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const distribution = await cancelDistribution(req.params.distributionId!, req.session.userId!);
     return res.json(distribution);

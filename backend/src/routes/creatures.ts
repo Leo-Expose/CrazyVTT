@@ -7,20 +7,26 @@
 import { Router, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import { AuthenticatedRequest } from '../middleware/rbac';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { requireAuth } from '../middleware/auth';
 import { prisma } from '../config/database';
 import type { Prisma } from '@prisma/client';
 import { seedSrdCreatures, getSrdSeedStatus, SeedSourceError } from '../services/creatureSeed';
 import { normalizeAssetUrl } from '../utils/asset-urls';
 import { canReferenceAsset, isTokenPicture } from '../services/permissions';
-import { CreateCreatureSchema, UpdateCreatureSchema } from '../validators/creatures';
+import { createCreatureSchema, updateCreatureSchema } from '../validators/creatures';
 import { TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE } from '../validators/tokens';
 import { issueMessages } from '../validators/issueMessages';
+import {
+  campaignSystemOf, drawnOnRefused, labelledFor, packageHold, refuseDrawnEarlier, refuseLosing, statBlockConflict, statBlockCopyIn, statBlockRequest, writeHolding,
+} from '../services/statBlockInCampaign';
 import { toJson } from '../utils/prisma-json';
 import { readEnumQuery, readStringQueries } from '../utils/queryEnum';
-import { GameSystem } from '../game-systems';
+import { normaliseGameSystem } from '../legacy/gameSystemAliases';
+import { GAME_SYSTEM_NOT_SUPPORTED, SUPPORTED_GAME_SYSTEMS, isSupportedGameSystem } from '../game-systems';
 import logger from '../utils/logger';
+import { unknownGameSystemRefusal } from '../game-systems/unknownSystem';
+import { heldPackage } from '../game-systems/registry';
 import { escapeLikePattern } from '../utils/likePattern';
 
 const router = Router({ mergeParams: true });
@@ -66,8 +72,8 @@ export const SEED_ADMIN_ONLY =
 
 /**
  * The import writes creatures every campaign shares and fetches from Open5e
- * each time, so it is the instance's administrators' to run, not any DM's:
- * any user can be the DM of a campaign of their own. The campaign in the
+ * each time, so it is the instance's administrators' to run, not any GM's:
+ * any user can be the GM of a campaign of their own. The campaign in the
  * address plays no part.
  */
 function adminToSeed(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -111,10 +117,10 @@ router.post('/seed', requireAuth, adminToSeed, async (_req: AuthenticatedRequest
 // ============================================
 // LIST — GET /
 // Returns SRD + campaign-specific templates, with search/filter support.
-// DM only: a template carries the DM's notes, stat block and hit points.
+// GM only: a template carries the GM's notes, stat block and hit points.
 // ============================================
 
-router.get('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const text = readStringQueries(req.query, ['search', 'source', 'cr', 'limit', 'offset'] as const);
@@ -122,9 +128,13 @@ router.get('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => 
       return res.status(400).json({ error: 'Validation Error', message: text.message });
     }
     const { search, source, cr, limit = '50', offset = '0' } = text.values;
-    const system = readEnumQuery(req.query.gameSystem, 'gameSystem', Object.values(GameSystem));
+    // A system's value from an older version is read as its new one. A
+    // package is taken only when it is the campaign's own and the server
+    // holds it, enabled or not: the only package a creature here may name.
+    const asked = normaliseGameSystem(req.query.gameSystem) ?? req.query.gameSystem;
+    const system = readEnumQuery(asked, 'gameSystem', [...SUPPORTED_GAME_SYSTEMS, ...(await campaignsOwnPackage(campaignId, asked))]);
     if (!system.ok) {
-      return res.status(400).json({ error: 'Validation Error', message: system.message });
+      return res.status(400).json({ error: 'Validation Error', message: GAME_SYSTEM_NOT_SUPPORTED });
     }
     const gameSystem = system.value;
 
@@ -197,11 +207,22 @@ function isVisibleFromCampaign(
   return template.campaignId === null || template.campaignId === campaignId;
 }
 
+/**
+ * The campaign's own package, as a list of one, when `asked` names it and
+ * the server holds it, enabled or not; empty for anything else. The
+ * campaign is read only for a package the server holds.
+ */
+async function campaignsOwnPackage(campaignId: string, asked: unknown): Promise<string[]> {
+  if (heldPackage(asked) === undefined) return [];
+  const campaign = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { gameSystem: true } });
+  return typeof asked === 'string' && campaign?.gameSystem === asked ? [asked] : [];
+}
+
 // ============================================
 // GET ONE — GET /:creatureId
 // ============================================
 
-router.get('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:creatureId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, creatureId } = req.params;
 
@@ -224,15 +245,25 @@ router.get('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
 
 // ============================================
 // CREATE — POST /
-// DM only. Creates a campaign-specific custom creature.
+// GM only. Creates a campaign-specific custom creature.
 // ============================================
 
-router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const userId = req.session.userId!;
 
-    const parsed = CreateCreatureSchema.safeParse(req.body);
+    // A stat block names the campaign's own package or none (statBlockInCampaign).
+    const campaignSystem = await campaignSystemOf(campaignId);
+    // The package it holds to, as the registry holds it before the stat block is checked by it.
+    const hold = packageHold(campaignSystem);
+    // Its game system is one CrazyVTT ships, the campaign's own package or none (createCreatureSchema).
+    const sent = statBlockRequest(req.body, campaignSystem);
+    const refusedField = drawnOnRefused(sent, hold);
+    if (refusedField !== null) return res.status(400).json(refusedField);
+    const sentBlock = (sent.body as { statBlock?: unknown }).statBlock;
+    refuseDrawnEarlier(hold, sentBlock, sent.drawn);
+    const parsed = createCreatureSchema(campaignSystem).safeParse(sent.body);
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Validation Error',
@@ -240,8 +271,7 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
       });
     }
     const data = parsed.data;
-
-    // A picture the DM may read: a creature's picture counts as the campaign using it.
+    // A picture the GM may read: a creature's picture counts as the campaign using it.
     const imageUrl = normalizeAssetUrl(data.imageUrl || null, 'tokens');
     if (!(await canReferenceAsset(imageUrl, req.session.userId!, undefined, campaignId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You do not have access to that image' });
@@ -251,8 +281,8 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
 
-    const template = await prisma.creatureTemplate.create({
-      data: {
+    const template = await writeHolding(hold, labelledFor(hold, sentBlock), async (db) => {
+      return db.creatureTemplate.create({ data: {
         id: randomUUID(),
         name: data.name,
         gameSystem: data.gameSystem || null,
@@ -263,17 +293,21 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
         // Stored as the canonical /api/assets/tokens/{uuid}, matching characters
         // and maps. Clients may send either a bare asset id or a full path.
         imageUrl,
-        statBlock: toJson(data.statBlock),
+        statBlock: toJson(sent.stored(data.statBlock)),
         size: data.size || { width: 1, height: 1 },
         disposition: data.disposition || 'hostile',
         displayMode: data.displayMode || 'pog',
         createdById: userId,
         campaignId,
-      },
+      } });
     });
 
     return res.status(201).json(template);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
+    const unknownSystem = unknownGameSystemRefusal(error);
+    if (unknownSystem) return res.status(400).json(unknownSystem);
     logger.error('Error creating creature template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to create creature template' });
   }
@@ -281,21 +315,12 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
 
 // ============================================
 // UPDATE — PUT /:creatureId
-// DM only. Can only update campaign-specific creatures (not SRD).
+// GM only. Can only update campaign-specific creatures (not SRD).
 // ============================================
 
-router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.put('/:creatureId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, creatureId } = req.params;
-
-    const parsed = UpdateCreatureSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Validation Error',
-        message: issueMessages(parsed.error),
-      });
-    }
-    const data = parsed.data;
 
     const existing = await prisma.creatureTemplate.findUnique({
       where: { id: creatureId },
@@ -306,6 +331,23 @@ router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
     if (!existing || !isVisibleFromCampaign(existing, campaignId)) {
       return res.status(404).json({ error: 'Not Found', message: 'Creature template not found' });
     }
+
+    // Read against the stat block stored, which may name another package from before the rule (statBlockInCampaign).
+    const campaignSystem = await campaignSystemOf(campaignId);
+    const hold = packageHold(campaignSystem);
+    const sent = statBlockRequest(req.body, campaignSystem, existing.statBlock);
+    const refusedField = drawnOnRefused(sent, hold);
+    if (refusedField !== null) return res.status(400).json(refusedField);
+    const sentBlock = (sent.body as { statBlock?: unknown }).statBlock;
+    refuseDrawnEarlier(hold, sentBlock, sent.drawn);
+    const parsed = updateCreatureSchema(campaignSystem).safeParse(sent.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Validation Error',
+        message: issueMessages(parsed.error),
+      });
+    }
+    const data = parsed.data;
 
     // Prevent editing SRD creatures
     if (existing.source === 'srd') {
@@ -320,7 +362,7 @@ router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
       return res.status(403).json({ error: 'Forbidden', message: 'Cannot edit creatures from another campaign' });
     }
 
-    // A new picture the DM may read; the one already stored may stay.
+    // A new picture the GM may read; the one already stored may stay.
     const nextImageUrl = data.imageUrl === undefined ? undefined : data.imageUrl ? normalizeAssetUrl(data.imageUrl, 'tokens') : null;
     if (nextImageUrl !== undefined && !(await canReferenceAsset(nextImageUrl, req.session.userId!, existing.imageUrl, campaignId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You do not have access to that image' });
@@ -329,9 +371,13 @@ router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
 
-    const updated = await prisma.creatureTemplate.update({
-      where: { id: creatureId },
-      data: {
+    const updated = await writeHolding(hold, labelledFor(hold, sentBlock) || labelledFor(hold, existing.statBlock), async (db) => {
+      if (labelledFor(hold, sentBlock)) {
+        // What it would lose, of the stat block as it is now that nothing can change it but this save.
+        const now = await db.creatureTemplate.findUnique({ where: { id: creatureId }, select: { statBlock: true } });
+        refuseLosing(hold, sentBlock, sent.drawn, now?.statBlock);
+      }
+      return db.creatureTemplate.update({ where: { id: creatureId }, data: {
         ...(data.name !== undefined && { name: data.name }),
         ...(data.gameSystem !== undefined && { gameSystem: data.gameSystem }),
         ...(data.challengeRating !== undefined && { challengeRating: data.challengeRating }),
@@ -339,15 +385,19 @@ router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
         ...(data.alignment !== undefined && { alignment: data.alignment }),
         // Empty string clears the image; anything else normalises to a full path.
         ...(nextImageUrl !== undefined && { imageUrl: nextImageUrl }),
-        ...(data.statBlock !== undefined && { statBlock: toJson(data.statBlock) }),
+        ...(data.statBlock !== undefined && { statBlock: toJson(sent.stored(data.statBlock)) }),
         ...(data.size !== undefined && { size: data.size }),
         ...(data.disposition !== undefined && { disposition: data.disposition }),
         ...(data.displayMode !== undefined && { displayMode: data.displayMode }),
-      },
+      } });
     });
 
     return res.json(updated);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
+    const unknownSystem = unknownGameSystemRefusal(error);
+    if (unknownSystem) return res.status(400).json(unknownSystem);
     logger.error('Error updating creature template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to update creature template' });
   }
@@ -355,10 +405,10 @@ router.put('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Re
 
 // ============================================
 // DELETE — DELETE /:creatureId
-// DM only. Cannot delete SRD creatures.
+// GM only. Cannot delete SRD creatures.
 // ============================================
 
-router.delete('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:creatureId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, creatureId } = req.params;
 
@@ -389,10 +439,10 @@ router.delete('/:creatureId', campaignDM, async (req: AuthenticatedRequest, res:
 
 // ============================================
 // DUPLICATE — POST /:creatureId/duplicate
-// DM only. Copies any creature (including SRD) into a campaign-specific custom creature.
+// GM only. Copies any creature (including SRD) into a campaign-specific custom creature.
 // ============================================
 
-router.post('/:creatureId/duplicate', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:creatureId/duplicate', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, creatureId } = req.params;
     const userId = req.session.userId!;
@@ -414,27 +464,42 @@ router.post('/:creatureId/duplicate', campaignDM, async (req: AuthenticatedReque
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
 
-    const duplicate = await prisma.creatureTemplate.create({
-      data: {
+    // Checked as a stat block a request sends; one stored before a check existed is copied without its values,
+    // and one naming another package names none (statBlockInCampaign).
+    const campaignSystem = await campaignSystemOf(campaignId);
+    const hold = packageHold(campaignSystem);
+    // The copy names a system CrazyVTT ships, the campaign's own package, or none.
+    const gameSystem = source.gameSystem === null || isSupportedGameSystem(source.gameSystem) || source.gameSystem === campaignSystem ? source.gameSystem : null;
+
+    const sourceLabelled = labelledFor(hold, source.statBlock);
+    const duplicate = await writeHolding(hold, sourceLabelled, async (db) => {
+      // Read again holding the package, so what is copied is the stat block as its last change of the package left it.
+      const fresh = sourceLabelled ? await db.creatureTemplate.findUnique({ where: { id: creatureId }, select: { statBlock: true } }) : null;
+      const statBlock = statBlockCopyIn((fresh ?? source).statBlock, campaignSystem);
+      return db.creatureTemplate.create({ data: {
         id: randomUUID(),
         name: `${source.name} (Custom)`,
-        gameSystem: source.gameSystem,
+        gameSystem,
         source: 'custom',
         challengeRating: source.challengeRating,
         creatureType: source.creatureType,
         alignment: source.alignment,
         imageUrl,
-        statBlock: source.statBlock as object,
+        statBlock: toJson(statBlock),
         size: source.size as object,
         disposition: source.disposition,
         displayMode: source.displayMode,
         createdById: userId,
         campaignId,
-      },
+      } });
     });
 
     return res.status(201).json(duplicate);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
+    const unknownSystem = unknownGameSystemRefusal(error);
+    if (unknownSystem) return res.status(400).json(unknownSystem);
     logger.error('Error duplicating creature template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to duplicate creature template' });
   }
@@ -445,7 +510,7 @@ router.post('/:creatureId/duplicate', campaignDM, async (req: AuthenticatedReque
 // Returns creature IDs that the current user has favorited in this campaign.
 // ============================================
 
-router.get('/favorites/list', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/favorites/list', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const userId = req.session.userId!;
@@ -473,7 +538,7 @@ router.get('/favorites/list', campaignDM, async (req: AuthenticatedRequest, res:
 // Toggle favorite for the current user in this campaign.
 // ============================================
 
-router.post('/:creatureId/favorite', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:creatureId/favorite', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, creatureId } = req.params;
     const userId = req.session.userId!;

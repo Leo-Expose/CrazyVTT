@@ -1,14 +1,15 @@
 // ============================================
 // EditMapModal Component
-// Modal for DMs to edit an existing campaign map
+// Modal for GMs to edit an existing campaign map
 // ============================================
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { MapPin, Loader2, ZoomIn, ZoomOut, Sparkles } from 'lucide-react';
 import { api } from '@/services/api';
 import mapService from '@/services/map.service';
 import type { Asset, CampaignMap, UpdateMapRequest } from '@/types';
 import { AssetType } from '@/types';
+import { diagonalRuleNote } from '@/constants/game-systems';
 import AssetPicker from '@/components/assets/AssetPicker';
 import { detectMapGrid, type GridDetectionResult } from '@/utils/detectMapGrid';
 import { MAP_LIMITS } from '@/constants/mapLimits';
@@ -46,6 +47,10 @@ interface OpenedValues {
   explorationEnabled: boolean;
 }
 
+/** The line under each diagonal rule: the game systems whose default it is. */
+const FLAT_RULE_NOTE = diagonalRuleNote('flat');
+const ALTERNATING_RULE_NOTE = diagonalRuleNote('alternating');
+
 /** The form's values for a map, with the same defaults the form fills in. */
 function openedValues(map: CampaignMap): OpenedValues {
   return {
@@ -81,6 +86,7 @@ export default function EditMapModal({
 }: EditMapModalProps) {
   const [mapAssetId, setMapAssetId] = useState<string | null>(null);
   const [spiritAssetId, setSpiritAssetId] = useState<string | null>(null);
+  const nameId = useId();
   const [name, setName] = useState('');
   const [width, setWidth] = useState(20);
   const [height, setHeight] = useState(20);
@@ -98,17 +104,17 @@ export default function EditMapModal({
   // Preview zoom (1 = fit-to-preview, higher zooms in)
   const [previewZoom, setPreviewZoom] = useState(1);
 
-  // Auto-detected grid suggestion (only offered when the DM switches to a different image)
+  // Auto-detected grid suggestion (only offered when the GM switches to a different image)
   const [detectedGrid, setDetectedGrid] = useState<GridDetectionResult | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
 
   const feetPerSquare = feetPreset === 'custom' ? feetCustom : parseInt(feetPreset);
 
-  // What the form opened with, so a save sends only what the DM changed: a
+  // What the form opened with, so a save sends only what the GM changed: a
   // field sent unchanged from a list entry that lacks it, or from an older
   // copy of the map, would overwrite the stored value.
   const opened = useRef<OpenedValues | null>(null);
-  // The spirit layer picture is sent only once the DM has touched its picker.
+  // The spirit layer picture is sent only once the GM has touched its picker.
   const spiritTouched = useRef(false);
 
   // Pre-fill fields from map prop whenever the modal opens
@@ -279,10 +285,11 @@ export default function EditMapModal({
               />
 
               <div>
-                <label className="block text-sm font-medium text-stone-gray mb-1">
+                <label htmlFor={nameId} className="block text-sm font-medium text-stone-gray mb-1">
                   Map Name <span className="text-danger-ink">*</span>
                 </label>
                 <input
+                  id={nameId}
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -396,7 +403,7 @@ export default function EditMapModal({
                             <span className="text-sm text-stone-gray group-hover:text-brand-ink transition-colors">
                               Flat — every square costs the same
                             </span>
-                            <p className="text-xs text-stone-gray/50">D&D 5e default</p>
+                            {FLAT_RULE_NOTE && <p className="text-xs text-stone-gray/50">{FLAT_RULE_NOTE}</p>}
                           </div>
                         </label>
                         <label className="flex items-start gap-3 cursor-pointer group">
@@ -413,7 +420,7 @@ export default function EditMapModal({
                             <span className="text-sm text-stone-gray group-hover:text-brand-ink transition-colors">
                               Alternating — {diagonalStepCosts(feetPerSquare, 'alternating').join('/')} ft diagonals
                             </span>
-                            <p className="text-xs text-stone-gray/50">Pathfinder 2e default</p>
+                            {ALTERNATING_RULE_NOTE && <p className="text-xs text-stone-gray/50">{ALTERNATING_RULE_NOTE}</p>}
                           </div>
                         </label>
                       </div>

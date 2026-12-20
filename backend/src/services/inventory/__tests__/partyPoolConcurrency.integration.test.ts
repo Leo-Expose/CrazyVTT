@@ -6,6 +6,7 @@ import { transferCurrency } from '../currency';
 import { getJournalEntries, updateJournalEntry } from '../../journal';
 import { getAdvancement, awardXp, awardMilestone, confirmLevelUp, getLevelUpPreview } from '../../characterAdvancement';
 import { prisma } from '../../../config/database';
+import { buildActionRegistry } from '../../actionRegistry';
 import { adjustPool, contributeToPool, depositLootToPool, updatePool, withdrawFromPool } from '../partyPool';
 
 const amount = { cp: 8, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0, custom: { gems: 4 } };
@@ -167,19 +168,32 @@ describe('Campaign transactions', () => {
     expect(await prisma.currencyContainer.findUniqueOrThrow({ where: { id: purseId } })).toMatchObject({ gp: 4 });
   });
 
-  it('keeps DM-only entries private after a rename and an explicit visibility filter', async () => {
+  it('keeps GM-only entries private after a rename and an explicit visibility filter', async () => {
     const entry = await prisma.journalEntry.create({ data: {
       campaignId, createdById: userId, title: 'Secret', content: '<p>Hidden</p>',
       visibility: 'DM_ONLY', tags: ['clue'], allowedPlayerIds: [],
     } });
-    expect(await updateJournalEntry(entry.id, { title: 'New' }, userId, 'DM')).toMatchObject({
+    expect(await updateJournalEntry(entry.id, { title: 'New' }, userId, 'GM')).toMatchObject({
       title: 'New', content: '<p>Hidden</p>', tags: ['clue'], visibility: 'DM_ONLY',
     });
     expect(await getJournalEntries(campaignId, { userId: randomUUID(), userRole: 'PLAYER', visibility: 'DM_ONLY' })).toEqual([]);
   });
 
+  it('reads prepared spells from revised and legacy character sheets', async () => {
+    const spells = [{ name: 'Fire Bolt', prepared: true, level: 0 }, { name: 'Shield', prepared: false, level: 1 }];
+    for (const sheet of [
+      { rulesetVersion: '2024', spellcasting: { spells, spellAttackBonus: 7, spellSaveDC: 15 } },
+      { spells, proficiencyBonus: 3, stats: { intelligence: { modifier: 4 } } },
+    ]) {
+      await prisma.character.update({ where: { id: characterId }, data: { gameSystem: 'FIFTH_EDITION', data: sheet } });
+      const actions = (await buildActionRegistry(characterId)).filter(action => action.source === 'SPELL');
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ name: 'Fire Bolt', data: { spellAttackBonus: 7, spellSaveDC: 15 } });
+    }
+  });
+
   it('awards XP on first use, logs each event, and confirms each earned level once', async () => {
-    await prisma.character.update({ where: { id: characterId }, data: { gameSystem: 'DND_5E_2024' } });
+    await prisma.character.update({ where: { id: characterId }, data: { gameSystem: 'FIFTH_EDITION', data: { rulesetVersion: '2024' } } });
     const award = await awardXp(characterId, 300, 'Exploration', userId);
     expect(() => JSON.stringify(award)).not.toThrow();
     expect(award).toMatchObject({ currentXp: 300, level: 1, pendingLevelUp: true });
@@ -194,7 +208,7 @@ describe('Campaign transactions', () => {
   });
   it('starts from the saved sheet and applies XP, hit dice and HP to that sheet', async () => {
     await prisma.character.update({ where: { id: characterId }, data: {
-      gameSystem: 'DND_5E', data: {
+      gameSystem: 'FIFTH_EDITION', data: {
         class: 'Wizard', level: 4, experiencePoints: 6400, proficiencyBonus: 2,
         hp: { current: 10, maximum: 18 }, stats: { constitution: { score: 12 } },
         hitDice: [{ class: 'Wizard', die: 'd6', maximum: 4, remaining: 1 }],

@@ -588,7 +588,7 @@ export function getDefaultContainers(gameSystem: string): DefaultContainer[] {
     { name: 'Belt Pouch', type: ContainerType.BELT_POUCH, capacity: 6, capacityUnit: 'LBS', baseWeight: 1, isMagical: false, sortOrder: 1 },
   ];
 
-  if (gameSystem === 'PATHFINDER_2E') {
+  if (gameSystem === 'FANTASY_D20') {
     return baseContainers.map(c => ({ ...c, capacityUnit: 'BULK' as const, capacity: c.capacity / 10 }));
   }
 

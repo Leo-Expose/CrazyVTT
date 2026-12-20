@@ -179,7 +179,7 @@ export class ShopRestockService {
   }
 
   /**
-   * Manual restock trigger (DM button)
+   * Manual restock trigger (GM button)
    */
   async manualRestock(shopId: string, itemIds?: string[]): Promise<RestockOutcome> {
     const shop = await this.prisma.shop.findUnique({

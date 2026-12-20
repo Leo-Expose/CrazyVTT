@@ -264,14 +264,14 @@ export default function ActionPanel({ characterId, onActionSelect, onClose, comp
                 {totalActions}
               </span>
             )}
-            {/* Custom Action / DM Ruling Button (PRD §10.3-10.5) */}
+            {/* Custom Action / GM Ruling Button (PRD §10.3-10.5) */}
             <button
               type="button"
               onClick={() => {
                 const customAction: CharacterAction = {
                   id: `custom-ruling-${Date.now()}`,
                   characterId,
-                  name: 'DM Ruling / Custom Action',
+                  name: 'GM Ruling / Custom Action',
                   type: ActionType.OTHER,
                   cost: 'ACTION' as ActionCost,
                   source: ActionSource.OTHER,
@@ -280,16 +280,16 @@ export default function ActionPanel({ characterId, onActionSelect, onClose, comp
                   used: false,
                   sortOrder: 0,
                   data: {
-                    description: 'Ad-hoc ruling or extraordinary action granted by the DM.',
+                    description: 'Ad-hoc ruling or extraordinary action granted by the GM.',
                     damageExpression: '1d6',
                   },
                 };
                 handleActionClick(customAction);
               }}
               className="text-[11px] px-2 py-0.5 bg-warm-amber/20 text-warm-amber-ink hover:bg-warm-amber/30 rounded border border-warm-amber/40 font-medium transition-colors"
-              title="Declare custom action or DM ruling"
+              title="Declare custom action or GM ruling"
             >
-              + DM Ruling
+              + GM Ruling
             </button>
           </div>
           {onClose && (

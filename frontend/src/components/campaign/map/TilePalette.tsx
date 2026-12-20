@@ -42,7 +42,7 @@ interface MapTile {
 
 interface TilePaletteProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   onTileSelect: (tile: MapTile, variant: TileVariant) => void;
   onBrushTileSelect?: (tile: MapTile, brushSettings: BrushSettings) => void;
   brushSettings?: BrushSettings;
@@ -80,7 +80,7 @@ export interface TilePaletteHandle {
 
 const TilePalette = forwardRef<TilePaletteHandle, TilePaletteProps>(({
   mapId: _mapId,
-  isDM,
+  isGM,
   onTileSelect,
   onBrushTileSelect,
   brushSettings,
@@ -174,7 +174,7 @@ const TilePalette = forwardRef<TilePaletteHandle, TilePaletteProps>(({
   };
 
   const handleTileDragStart = (tile: MapTile, e: React.DragEvent) => {
-    if (!isDM) return;
+    if (!isGM) return;
     setDraggedTile(tile);
     e.dataTransfer.effectAllowed = 'copy';
     e.dataTransfer.setData('application/x-tile', JSON.stringify({
@@ -337,7 +337,7 @@ const TilePalette = forwardRef<TilePaletteHandle, TilePaletteProps>(({
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground/50 gap-2">
             <Grid className="w-12 h-12" />
             <p className="text-sm">No tiles available</p>
-            {isDM && (
+            {isGM && (
               <Button variant="outline" size="sm" onClick={() => showToast('Upload tile assets in the Asset Library first', 'info')}>
                 Add Tiles
               </Button>

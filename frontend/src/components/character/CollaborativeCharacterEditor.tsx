@@ -14,6 +14,9 @@ import type { Character, CharacterData } from '@/types';
 import { AlertTriangle, Lock, Users, UserCog } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Tooltip from '@/components/ui/Tooltip';
+import type { DiscardRetired } from '../character-sheets/package/RetiredValues';
+import { sheetPathLabels } from '../character-sheets/package/pathLabels';
+import { packageStaleSaveKeys } from '../character-sheets/package/staleSaveKeys';
 import { CharacterSheetRouter } from '@/components/character-sheets/CharacterSheetRouter';
 import { apiErrorMessage, apiValidationIssues, errorSummary } from '@/utils/errors';
 import { refusedSaveMessage } from '@/utils/sheetSaveRefusal';
@@ -28,7 +31,7 @@ interface PresenceUser {
   fieldPath?: string;
   cursorPosition?: { x: number; y: number };
   lastActive: number;
-  isDM?: boolean;
+  isGM?: boolean;
 }
 
 interface CharacterConflict {
@@ -75,10 +78,11 @@ interface CollaborativeCharacterEditorProps {
   onSave: (data: CharacterData, showToast?: boolean, tokenImageUrl?: string) => Promise<void>;
   onCancel: () => void;
   onDirtyChange: (dirty: boolean) => void;
+  onDiscardRetired?: DiscardRetired;
   onEditStart: () => void;
   campaignId: string;
   userId: string;
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR';
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR';
   userDisplayName: string;
 }
 
@@ -86,7 +90,8 @@ export function CollaborativeCharacterEditor({
   character,
   onSave: _onSave,
   onCancel,
-  onDirtyChange: _onDirtyChange,
+  onDirtyChange,
+  onDiscardRetired,
   onEditStart,
   campaignId,
   userId,
@@ -95,6 +100,10 @@ export function CollaborativeCharacterEditor({
 }: CollaborativeCharacterEditorProps) {
   const { showToast } = useToast();
   const [hasUnsignedChanges, setHasUnsavedChanges] = useState(false);
+  const handleDirtyChange = useCallback((dirty: boolean) => {
+    setHasUnsavedChanges(dirty);
+    onDirtyChange(dirty);
+  }, [onDirtyChange]);
   const [_saving, setSaving] = useState(false);
   const [loadedAt, setLoadedAt] = useState(character.updatedAt);
   const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
@@ -344,7 +353,12 @@ export function CollaborativeCharacterEditor({
         ({ character: saved } = await api.updateCharacter(character.id, { data, updatedAt: loadedAt, ...picture }));
       } catch (error) {
         if (!isStaleCharacterSave(error)) throw error;
+        const gameSystem = character.gameSystem ?? null;
         const stored = await staleSave.reapply({
+          refused: error,
+          gameSystem,
+          labels: sheetPathLabels(gameSystem),
+          sheetKeys: packageStaleSaveKeys(gameSystem),
           opened: openedSheetRef.current,
           edited: data,
           withNewPicture: tokenImageUrl !== undefined,
@@ -430,7 +444,7 @@ export function CollaborativeCharacterEditor({
     return (
       <div className="fixed bottom-4 right-4 z-40 flex flex-col gap-2" role="region" aria-label="Collaborative editing presence">
         {presenceUsers.map(user => (
-          <Tooltip key={user.userId} content={`${user.displayName}${user.fieldPath ? ` is editing ${user.fieldPath}` : ' is viewing'}${user.isDM ? ' (DM)' : ''}`}>
+          <Tooltip key={user.userId} content={`${user.displayName}${user.fieldPath ? ` is editing ${user.fieldPath}` : ' is viewing'}${user.isGM ? ' (GM)' : ''}`}>
             <div className="glass-panel px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 border-l-4 border-moss-green animate-slide-in">
               <div className="w-2 h-2 rounded-full bg-moss-green animate-pulse" />
               <span className="text-sm text-brand-ink font-medium">{user.displayName}</span>
@@ -487,7 +501,7 @@ export function CollaborativeCharacterEditor({
 
             {/* Lock Indicator */}
             {locks.length > 0 && (
-              <Tooltip content={`${locks.length} field(s) locked by DM`}>
+              <Tooltip content={`${locks.length} field(s) locked by GM`}>
                 <Button variant="ghost" size="sm" className="text-info-ink flex items-center gap-1">
                   <Lock className="w-4 h-4" />
                   {locks.length}
@@ -508,11 +522,11 @@ export function CollaborativeCharacterEditor({
 
           {/* User Role Badge */}
           <div className="flex items-center gap-2">
-            {userRole === 'DM' && (
-              <Tooltip content="You are the DM">
+            {userRole === 'GM' && (
+              <Tooltip content="You are the GM">
                 <span className="px-2 py-1 text-xs font-medium bg-brand/10 text-brand-ink rounded-full flex items-center gap-1">
                   <UserCog className="w-3 h-3" />
-                  DM
+                  GM
                 </span>
               </Tooltip>
             )}
@@ -558,8 +572,8 @@ export function CollaborativeCharacterEditor({
                   {user.fieldPath && (
                     <span className="text-ink-muted text-xs">editing {user.fieldPath}</span>
                   )}
-                  {user.isDM && (
-                    <span className="px-1.5 py-0.5 text-xs bg-brand/20 text-brand-ink rounded">DM</span>
+                  {user.isGM && (
+                    <span className="px-1.5 py-0.5 text-xs bg-brand/20 text-brand-ink rounded">GM</span>
                   )}
                 </div>
               ))}
@@ -570,7 +584,9 @@ export function CollaborativeCharacterEditor({
 
       {/* Character Sheet Editor */}
       <CharacterSheetRouter
-        onDirtyChange={setHasUnsavedChanges}
+        onDirtyChange={handleDirtyChange}
+        readerIsGm={userRole === 'GM'}
+        onDiscardRetired={onDiscardRetired}
         onEditStart={onEditStart}
         character={character}
         mode="edit"

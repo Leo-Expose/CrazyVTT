@@ -123,7 +123,7 @@ export function useDrawingTool(options: DrawingToolOptions) {
     latest.current = options;
   }, [options]);
 
-  const audience = useCallback((): 'ALL' | 'DM' => 'ALL', []);
+  const audience = useCallback((): 'ALL' | 'GM' => 'ALL', []);
 
   const snapped = useCallback((point: { x: number; y: number }): [number, number] => {
     if (latest.current.gridSettings.snapMode === 'off') return [point.x, point.y];

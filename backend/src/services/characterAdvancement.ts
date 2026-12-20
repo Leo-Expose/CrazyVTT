@@ -3,7 +3,8 @@
  * Handles XP tracking, milestone levels, and level-up workflows for all game systems.
  */
 
-import { CharacterAdvancement, GameSystem, Prisma } from '@prisma/client';
+import { GameSystem } from '../game-systems';
+import { CharacterAdvancement, Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
 type HitDice = { total: number; used: number; sides: number }
@@ -116,7 +117,7 @@ export async function getAdvancement(characterId: string): Promise<CharacterAdva
   const advancement = character.advancement ?? {
     ...sheetProgress(charData), pendingLevelUp: false, pendingChoices: null, advancementLog: [],
   };
-  const gameSystem = character.gameSystem || GameSystem.DND_5E;
+  const gameSystem = character.gameSystem || GameSystem.FIFTH_EDITION;
   const currentXp = Number(advancement.currentXp);
   const level = advancement.level;
   const { xpToNextLevel, progressPercent } = calculateXpProgress(currentXp, level, gameSystem);
@@ -141,18 +142,18 @@ export async function getAdvancement(characterId: string): Promise<CharacterAdva
 /**
  * Calculate XP progress to next level
  */
-function calculateXpProgress(currentXp: number, level: number, gameSystem: GameSystem): { xpToNextLevel: number; progressPercent: number } {
+function calculateXpProgress(currentXp: number, level: number, gameSystem: string): { xpToNextLevel: number; progressPercent: number } {
   if (level >= 20) return { xpToNextLevel: 0, progressPercent: 100 };
   let xpForCurrentLevel: number;
   let xpForNextLevel: number;
 
   switch (gameSystem) {
-    case GameSystem.DND_5E: {
+    case GameSystem.FIFTH_EDITION: {
       xpForCurrentLevel = DND5E_XP_THRESHOLDS[level - 1] || 0;
       xpForNextLevel = DND5E_XP_THRESHOLDS[level] || DND5E_XP_THRESHOLDS[DND5E_XP_THRESHOLDS.length - 1];
       break;
     }
-    case GameSystem.PATHFINDER_2E: {
+    case GameSystem.FANTASY_D20: {
       xpForCurrentLevel = (level - 1) * PF2E_XP_PER_LEVEL;
       xpForNextLevel = level * PF2E_XP_PER_LEVEL;
       break;
@@ -176,8 +177,8 @@ function calculateXpProgress(currentXp: number, level: number, gameSystem: GameS
 /**
  * Calculate proficiency bonus for level
  */
-function calculateProficiencyBonus(level: number, gameSystem: GameSystem): number {
-  if (gameSystem === GameSystem.PATHFINDER_2E) {
+function calculateProficiencyBonus(level: number, gameSystem: string): number {
+  if (gameSystem === GameSystem.FANTASY_D20) {
     return level; // PF2e uses level as proficiency
   }
   // D&D 5e
@@ -228,13 +229,13 @@ async function grant(
     const xpAfter = Number(row.currentXp) + award.amount;
     data.currentXp = xpAfter;
     data.lifetimeXp = row.lifetimeXp + BigInt(award.amount);
-    const system = character.gameSystem ?? GameSystem.DND_5E;
-    if (system === GameSystem.PATHFINDER_2E) {
+    const system = character.gameSystem ?? GameSystem.FIFTH_EDITION;
+    if (system === GameSystem.FANTASY_D20) {
       newLevel = Math.max(newLevel, Math.min(20, 1 + Math.floor(xpAfter / PF2E_XP_PER_LEVEL)));
-    } else if (system === GameSystem.DND_5E || system === GameSystem.DND_5E_2024) {
+    } else if (system === GameSystem.FIFTH_EDITION) {
       while (newLevel < DND5E_XP_THRESHOLDS.length && xpAfter >= DND5E_XP_THRESHOLDS[newLevel]) newLevel++;
     }
-    if (system === GameSystem.DND_5E || system === GameSystem.DND_5E_2024 || system === GameSystem.PATHFINDER_2E) {
+    if (system === GameSystem.FIFTH_EDITION || system === GameSystem.FANTASY_D20) {
       await tx.character.update({ where: { id: characterId }, data: {
         data: { ...sheet, experiencePoints: xpAfter } as Prisma.InputJsonValue,
       } });
@@ -296,7 +297,7 @@ export async function getLevelUpPreview(characterId: string): Promise<LevelUpPre
 
   if (!character) return null;
 
-  const gameSystem = character.gameSystem || GameSystem.DND_5E;
+  const gameSystem = character.gameSystem || GameSystem.FIFTH_EDITION;
   const newLevel = advancement.level + 1;
 
   const charData = (character.data as CharacterData) || {};
@@ -349,12 +350,12 @@ export async function confirmLevelUp(
     const advancement = await tx.characterAdvancement.findUnique({ where: { characterId } });
     if (!advancement?.pendingLevelUp) throw new AdvancementError('No pending level up');
 
-    const gameSystem = character.gameSystem || GameSystem.DND_5E;
+    const gameSystem = character.gameSystem || GameSystem.FIFTH_EDITION;
     const newLevel = advancement.level + 1;
     const charData = character.data as Record<string, unknown> | null;
 
     const { name, primaryClass, hitDie, conMod } = classInfo(charData ?? {});
-    const dnd = gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024;
+    const dnd = gameSystem === GameSystem.FIFTH_EDITION;
     if (dnd && choices.hpRoll && choices.hpRoll > hitDie) {
       throw new AdvancementError('Roll exceeds the hit die for this class');
     }
@@ -470,7 +471,7 @@ export async function getAdvancementLog(characterId: string): Promise<Array<{
 }
 
 // Helper functions for level-up options
-function getClassFeaturesForLevel(className: string, level: number, _gameSystem: GameSystem): Array<{ name: string; description: string }> {
+function getClassFeaturesForLevel(className: string, level: number, _gameSystem: string): Array<{ name: string; description: string }> {
   // This would ideally query the compendium. For now, return common D&D 5e features.
   const features: Record<string, Record<number, Array<{ name: string; description: string }>>> = {
     fighter: {
@@ -523,8 +524,8 @@ function getClassFeaturesForLevel(className: string, level: number, _gameSystem:
   return features[className.toLowerCase()]?.[level] || [];
 }
 
-function getFeatOptions(gameSystem: GameSystem): string[] {
-  if (gameSystem === GameSystem.PATHFINDER_2E) {
+function getFeatOptions(gameSystem: string): string[] {
+  if (gameSystem === GameSystem.FANTASY_D20) {
     return ['Ancestry Feat', 'Skill Feat', 'General Feat', 'Class Feat'];
   }
   return [
@@ -543,10 +544,10 @@ function getAbilityScoreOptions(): string[] {
   return ['Strength', 'Dexterity', 'Constitution', 'Intelligence', 'Wisdom', 'Charisma'];
 }
 
-function getSpellOptionsForLevel(_className: string, level: number, gameSystem: GameSystem): string[] {
+function getSpellOptionsForLevel(_className: string, level: number, gameSystem: string): string[] {
   // This would query the spell compendium for spells of appropriate level
   const spellLevels = new Set<number>();
-  if (gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) {
+  if (gameSystem === GameSystem.FIFTH_EDITION) {
     // Spell slot progression
     if (level >= 1) spellLevels.add(1);
     if (level >= 3) spellLevels.add(2);

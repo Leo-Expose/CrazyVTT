@@ -28,7 +28,7 @@ describe('DMOverrideMenu Component', () => {
     const input = screen.getByLabelText('Override Value');
     fireEvent.change(input, { target: { value: '25' } });
 
-    const textarea = screen.getByPlaceholderText(/e\.g\. DM fiat/i);
+    const textarea = screen.getByPlaceholderText(/e\.g\. GM fiat/i);
     fireEvent.change(textarea, { target: { value: 'Adjusting encounter balance' } });
 
     const submitBtn = screen.getByRole('button', { name: 'Apply' });

@@ -23,7 +23,7 @@ const VISIBILITY_ICONS: Record<JournalVisibility, React.ReactNode> = {
 
 const VISIBILITY_LABELS: Record<JournalVisibility, string> = {
   PUBLIC: 'Public',
-  DM_ONLY: 'DM Only',
+  DM_ONLY: 'GM Only',
   PLAYER_SPECIFIC: 'Specific Players',
 };
 

@@ -1,6 +1,6 @@
 // ============================================
 // TokenRoster
-// DM-only compact list of tokens on the current map
+// GM-only compact list of tokens on the current map
 // Grouped by type (Player / NPC / Object)
 // Actions: Edit (NPC/Object), Duplicate, Remove
 // ============================================
@@ -32,6 +32,8 @@ import {
   getHealthDisplayName,
   HEALTH_BADGE_EMOJI,
 } from '@/utils/rules/qualitativeHealth';
+import { tokenHitPointWords } from '@/game-systems/hitPointWords';
+import { MAP_REFRESHED, placedDrawnOn, readAgainAfterUpdate } from './npc-stat-blocks/statBlockReload';
 
 // ============================================
 // Props
@@ -51,10 +53,10 @@ function getEffectiveType(token: Token): TokenType {
 }
 
 /**
- * HP label for the DM's token roster row.
+ * HP label for the GM's token roster row.
  *
  * Shows the qualitative status emoji + name alongside the exact number so the
- * DM sees both at a glance: "💛 Wounded — 24/60".  Returns an empty string
+ * GM sees both at a glance: "💛 Wounded — 24/60".  Returns an empty string
  * when the token has no HP data (objects, tokens without a max HP).
  */
 function hpLabel(token: Token): string {
@@ -66,7 +68,7 @@ function hpLabel(token: Token): string {
       temp: token.hp.temp,
       conditions: token.conditions,
     },
-    'DND_5E', // The roster has no game system context; DND_5E thresholds match all current systems
+    'FIFTH_EDITION', // The roster has no game system context; FIFTH_EDITION thresholds match all current systems
   );
   const emoji = HEALTH_BADGE_EMOJI[qs];
   const name  = getHealthDisplayName(qs);
@@ -86,7 +88,7 @@ interface TokenRowProps {
 }
 
 function TokenRow({ token, campaignId, mapId, onEditToken }: TokenRowProps) {
-  const { campaign, viewedMap } = useCampaign();
+  const { campaign, viewedMap, refreshCurrentMap } = useCampaign();
   const memberships = campaign?.memberships;
   const { showToast } = useToast();
   const [isDeleting, setIsDeleting] = useState(false);
@@ -109,6 +111,7 @@ function TokenRow({ token, campaignId, mapId, onEditToken }: TokenRowProps) {
       );
       const result = await api.addToken(campaignId, mapId, {
         ...tokenCopyRequest(token, position),
+        ...placedDrawnOn(token),
         // A copy starts fresh and belongs to nobody's character; see MapCanvas.
         characterId: null,
         controlledBy: copyController(token.controlledBy, memberships),
@@ -117,13 +120,18 @@ function TokenRow({ token, campaignId, mapId, onEditToken }: TokenRowProps) {
       });
       useGameStore.getState().addToken(result.token, mapId);
     } catch (err) {
+      // Copied as the table held it before an update of the game system: the map is read again, as the update left it.
+      if (await readAgainAfterUpdate(err, token.statBlock?.gameSystem, refreshCurrentMap)) {
+        showToast(MAP_REFRESHED, 'warning');
+        return;
+      }
       // A copy is a new token, so an older one whose fields predate validation
-      // is refused: say which, so the DM can fix it in Edit Token.
+      // is refused: say which, so the GM can fix it in Edit Token.
       showToast(apiErrorMessage(err) || 'Failed to duplicate the token', 'error');
     } finally {
       setIsDuplicating(false);
     }
-  }, [token, campaignId, mapId, viewedMap, showToast, memberships]);
+  }, [token, campaignId, mapId, viewedMap, showToast, memberships, refreshCurrentMap]);
 
   const handleToggleVisible = useCallback(async () => {
     try {
@@ -254,6 +262,7 @@ function TokenRow({ token, campaignId, mapId, onEditToken }: TokenRowProps) {
 
       <RemoveTokenDialog
         token={confirmingRemove ? token : null}
+        hitPoints={tokenHitPointWords(token, campaign?.gameSystem).text}
         onConfirm={handleDelete}
         onCancel={() => setConfirmingRemove(false)}
       />

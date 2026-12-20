@@ -7,6 +7,7 @@ import {
   validateEmail,
   sanitizeInput,
 } from './validation';
+import { timeBudget } from '../__tests__/helpers/timeBudget';
 
 // ============================================
 // validatePasswordStrength
@@ -109,9 +110,9 @@ describe('validateEmail', () => {
     expect(validateEmail('first.last+campaign@mail.example.co.uk')).toBe(true);
     expect(validateEmail('o\'brien@example.ie')).toBe(true);
     expect(validateEmail('player@a.b.c.d.example.org')).toBe(true);
-    expect(validateEmail('dm@example.photography')).toBe(true);
-    expect(validateEmail('dm@xn--bcher-kva.example')).toBe(true);
-    expect(validateEmail('DM@EXAMPLE.COM')).toBe(true);
+    expect(validateEmail('gm@example.photography')).toBe(true);
+    expect(validateEmail('gm@xn--bcher-kva.example')).toBe(true);
+    expect(validateEmail('GM@EXAMPLE.COM')).toBe(true);
   });
 
   // The sign-in page checks an address with the same rule before sending it,
@@ -147,7 +148,7 @@ describe('validateEmail', () => {
     const crafted = 'a@' + '.'.repeat(100_000) + '@';
     const started = performance.now();
     expect(validateEmail(crafted)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(50);
+    expect(performance.now() - started).toBeLessThan(timeBudget(50));
   });
 });
 

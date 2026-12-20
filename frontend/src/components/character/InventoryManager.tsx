@@ -173,7 +173,7 @@ export function InventoryManager({ characterId, campaignId }: { characterId: str
   });
 
   const characterData = character?.data as unknown as CharacterData;
-  const gameSystem = character?.gameSystem || 'DND_5E';
+  const gameSystem = character?.gameSystem || 'FIFTH_EDITION';
 
   // Fetch encumbrance and container data on mount
   useEffect(() => {
@@ -392,7 +392,7 @@ export function InventoryManager({ characterId, campaignId }: { characterId: str
   };
 
   const formatWeight = (weight: number): string => {
-    if (gameSystem === 'PATHFINDER_2E') {
+    if (gameSystem === 'FANTASY_D20') {
       return `${weight.toFixed(1)} Bulk`;
     }
     return `${weight.toFixed(1)} lbs`;

@@ -41,7 +41,7 @@ export default function PartyPoolPanel() {
   const [showTransactionLog, setShowTransactionLog] = useState(false);
   const [transactionLogPool, setTransactionLogPool] = useState<PartyPoolWithFormatted | null>(null);
   const [deleteConfirmPool, setDeleteConfirmPool] = useState<PartyPoolWithFormatted | null>(null);
-  const isDM = userRole === 'DM';
+  const isGM = userRole === 'GM';
 
   const campaignId = campaign?.id;
 
@@ -75,7 +75,7 @@ export default function PartyPoolPanel() {
       setPools(prev => prev.map(p => {
         if (p.id !== data.pool.id) return p;
         const pool = { ...p, ...data.pool };
-        return { ...pool, formatted: formatPoolCurrency({ ...pool, custom: pool.custom ?? undefined }, campaign?.gameSystem ?? 'DND_5E') };
+        return { ...pool, formatted: formatPoolCurrency({ ...pool, custom: pool.custom ?? undefined }, campaign?.gameSystem ?? 'FIFTH_EDITION') };
       }));
     };
     const handlePoolDeleted = (data: { poolId: string }) => {
@@ -95,7 +95,7 @@ export default function PartyPoolPanel() {
 
   if (!campaignId) return null;
 
-  const canManage = isDM;
+  const canManage = isGM;
 
   const handleCreatePool = async (data: {
     name: string;
@@ -214,7 +214,7 @@ export default function PartyPoolPanel() {
         </div>
       ) : pools.length === 0 ? (
         <p className="text-xs text-warm-gray text-center py-4">
-          No resource pools yet. {canManage ? 'Create one to start pooling party gold!' : 'Ask your DM to create a pool.'}
+          No resource pools yet. {canManage ? 'Create one to start pooling party gold!' : 'Ask your GM to create a pool.'}
         </p>
       ) : (
         <div className="space-y-3">
@@ -356,9 +356,9 @@ function PoolCard({
   userRole,
   allowPlayerWithdraw,
 }: PoolCardProps) {
-  const isDM = userRole === 'DM';
-  const canTransfer = isDM || userRole === 'PLAYER';
-  const canWithdraw = isDM || (canTransfer && allowPlayerWithdraw);
+  const isGM = userRole === 'GM';
+  const canTransfer = isGM || userRole === 'PLAYER';
+  const canWithdraw = isGM || (canTransfer && allowPlayerWithdraw);
 
   return (
     <div className="rounded-cozy border border-warm-amber/30 bg-parchment/40 overflow-hidden">
@@ -435,7 +435,7 @@ function PoolCard({
                 Withdraw
               </Button>
             )}
-            {!canWithdraw && !isDM && (
+            {!canWithdraw && !isGM && (
               <Button
                 disabled
                 variant="secondary"
@@ -469,7 +469,7 @@ function PoolCard({
               ) : (
                 <span className="flex items-center gap-1 text-accent-ink">
                   <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
-                  DM-only withdrawals
+                  GM-only withdrawals
                 </span>
               )}
             </div>
@@ -518,9 +518,9 @@ function PartyPoolCreateModal({ isOpen, onClose, onSubmit, gameSystem }: PartyPo
   const [nuyen, setNuyen] = useState(0);
   const [cash, setCash] = useState(0);
 
-  const isDnD = gameSystem?.startsWith('DND') || gameSystem === 'PATHFINDER_2E';
+  const isDnD = gameSystem?.startsWith('DND') || gameSystem === 'FANTASY_D20';
   const isShadowrun = gameSystem === 'SHADOWRUN_6E';
-  const isCoC = gameSystem === 'CALL_OF_CTHULHU_7E';
+  const isCoC = gameSystem === 'HORROR_D100';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

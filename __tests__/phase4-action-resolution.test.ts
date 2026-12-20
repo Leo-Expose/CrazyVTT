@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { extractDnd5eRolls } from '../frontend/src/utils/characterRolls';
-import type { DnD5eCharacterData } from '../frontend/src/types/game-systems';
+import { getCharacterRolls } from '../frontend/src/utils/characterRolls';
+import type { FifthEditionCharacterData } from '../frontend/src/types/game-systems';
 
 // Mock character data for testing
-const mockCharacter: DnD5eCharacterData = {
-  gameSystem: 'DND_5E',
+const mockCharacter: FifthEditionCharacterData = {
+  gameSystem: 'FIFTH_EDITION',
   name: 'Test Fighter',
   level: 5,
   proficiencyBonus: 3,
@@ -18,17 +18,17 @@ const mockCharacter: DnD5eCharacterData = {
     charisma: { score: 8, modifier: -1 },
   },
   savingThrows: {
-    strength: { proficient: true, bonus: 0 },
+    strength: { proficient: true, otherBonus: 0, bonus: 0 },
     dexterity: { proficient: false, bonus: 0 },
-    constitution: { proficient: true, bonus: 0 },
+    constitution: { proficient: true, otherBonus: 0, bonus: 0 },
     intelligence: { proficient: false, bonus: 0 },
     wisdom: { proficient: false, bonus: 0 },
     charisma: { proficient: false, bonus: 0 },
   },
   skills: {
-    athletics: { proficient: true, expertise: false, bonus: 0 },
+    athletics: { proficient: true, expertise: false, otherBonus: 0, bonus: 0 },
     acrobatics: { proficient: false, expertise: false, bonus: 0 },
-    perception: { proficient: true, expertise: false, bonus: 0 },
+    perception: { proficient: true, expertise: false, otherBonus: 0, bonus: 0 },
   },
   attacks: [
     {
@@ -115,7 +115,7 @@ const mockCharacter: DnD5eCharacterData = {
 
 describe('Character Action Registry', () => {
   it('should extract attack rolls from character data', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     // Should have melee attack
     const longswordAttack = rolls.combat.find(r => r.label.includes('Longsword') && r.purpose.includes('Attack'));
@@ -136,15 +136,16 @@ describe('Character Action Registry', () => {
   });
 
   it('should extract spell rolls from character data', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     // Spells should be in combat section for D&D 5e
     const fireball = rolls.combat.find(r => r.label.includes('Fireball'));
-    expect(fireball).toBeDefined();
+    expect(fireball?.expression).toBe('8d6');
+    expect(fireball?.supportsAdvantage).toBe(false);
   });
 
   it('should extract saving throws', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     const strSave = rolls.savingThrows.find(r => r.label.includes('Strength'));
     expect(strSave).toBeDefined();
@@ -158,7 +159,7 @@ describe('Character Action Registry', () => {
   });
 
   it('should extract skills', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     const athletics = rolls.skills.find(r => r.label.includes('Athletics'));
     expect(athletics).toBeDefined();
@@ -167,7 +168,7 @@ describe('Character Action Registry', () => {
   });
 
   it('should extract hit dice', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     expect(rolls.hitDice.length).toBe(1);
     expect(rolls.hitDice[0].label).toContain('Fighter');
@@ -177,7 +178,7 @@ describe('Character Action Registry', () => {
   });
 
   it('should extract abilities', () => {
-    const rolls = extractDnd5eRolls('DND_5E', mockCharacter);
+    const rolls = getCharacterRolls('FIFTH_EDITION', mockCharacter);
     
     const strCheck = rolls.abilities.find(r => r.label.startsWith('STR'));
     expect(strCheck).toBeDefined();

@@ -13,12 +13,16 @@ import type { CharacterHpInfo } from '@/utils/characterHp';
 import type { TokenAnimation, Viewport } from './types';
 import { gridYToTopPx } from '../coords';
 import { conditionAbbreviation, MAX_CONDITION_BADGES } from '@/utils/conditions';
+import type { SystemEntry } from '@/game-systems/registry';
 import { isTokenDowned, isTokenVisibleTo, visibleTokenHp } from '../tokenHitTest';
 import { facing } from '@/utils/tokenRotation';
 import {
   getQualitativeHealth,
   HEALTH_BORDER_COLORS,
 } from '@/utils/rules/qualitativeHealth';
+
+/** A badge code of one or two plain letters, digits or signs, drawn in the fixed width. */
+const PLAIN_CODE = /^[\x21-\x7e]{1,2}$/;
 
 /** How much of its opacity a token at zero hit points keeps. */
 export const DOWNED_TOKEN_ALPHA = 0.45;
@@ -52,9 +56,9 @@ export interface TokenDrawState {
   hoverTokenId: string | null;
   /** Player fog cells — tokens centered in unrevealed cells are hidden. */
   revealedCells: Set<number> | null;
-  isDM: boolean;
-  dmShowSpiritTokens: boolean;
-  dmViewBothPlanes: boolean;
+  isGM: boolean;
+  gmShowSpiritTokens: boolean;
+  gmViewBothPlanes: boolean;
   spiritAccentColor: string;
   characterHpCache: Record<string, CharacterHpInfo>;
   /** True when the viewing user owns/controls this token (fog exemption). */
@@ -73,8 +77,8 @@ export interface TokenDrawState {
    */
   peekTokenId: string | null;
   /**
-   * The campaign's game system (e.g. 'DND_5E').  Used to compute qualitative
-   * health tiers for the player-facing border colour.  Defaults to 'DND_5E'
+   * The campaign's game system (e.g. 'FIFTH_EDITION').  Used to compute qualitative
+   * health tiers for the player-facing border colour.  Defaults to 'FIFTH_EDITION'
    * when absent so the render loop never crashes on an unset campaign.
    */
   gameSystem?: string;
@@ -84,6 +88,12 @@ export interface TokenDrawState {
    * this viewer cannot see shows nothing.
    */
   selectedTokenId: string | null;
+  /**
+   * The registry's entry for the campaign's game system, which a condition's
+   * badge is drawn by (conditionAbbreviation): an installed package's code
+   * once the page holds its definition. Left out, the built-in systems' codes.
+   */
+  conditionSystem?: SystemEntry;
 }
 
 // ── Turn highlight ──────────────────────────────────────────────────────────
@@ -190,9 +200,9 @@ function drawSelectionRing(ctx: CanvasRenderingContext2D, displayMode: string, z
 /**
  * The cached art for a token, if the token has an address for it.
  *
- * The cache is keyed by token id, and the DM's holds the real art of every
+ * The cache is keyed by token id, and the GM's holds the real art of every
  * token. A masked token arrives with no address under the same id, so the
- * address decides, not the cache; otherwise the DM's preview, the hover card
+ * address decides, not the cache; otherwise the GM's preview, the hover card
  * and the drag ghost would show the table a picture the player is not sent.
  */
 export function cachedTokenImage(
@@ -213,7 +223,7 @@ function turnAboutCentre(ctx: CanvasRenderingContext2D, rotation: number | undef
 
 export function placeholderColor(token: Token): string {
   // An obscured token reaches a player with no kind and no disposition, so it
-  // lands on the neutral stone below by itself; the DM, who holds the real
+  // lands on the neutral stone below by itself; the GM, who holds the real
   // fields, keeps seeing its own colour.
   const effectiveTypeForColor = token.type ?? (token.characterId ? TokenType.PLAYER : TokenType.NPC);
   return hueColour(TOKEN_HUES[tokenKind(effectiveTypeForColor, token.disposition)]);
@@ -225,15 +235,15 @@ export function drawTokens(
   viewport: Viewport
 ): void {
   const { zoom, gridSize, mapWidth, mapHeight } = viewport;
-  const { isDM } = state;
+  const { isGM } = state;
 
   // Who can see what — shared with hit testing, so the lower-left panel can no
   // longer name a token this viewer cannot see.
   const view = {
-    isDM,
+    isGM,
     revealedCells: state.revealedCells,
     isOwnToken: state.isOwnToken,
-    dmShowSpiritTokens: state.dmShowSpiritTokens,
+    gmShowSpiritTokens: state.gmShowSpiritTokens,
     mapWidth,
     mapHeight,
   };
@@ -244,7 +254,7 @@ export function drawTokens(
     if (!isTokenVisibleTo(token, view)) continue;
 
     // The cache is keyed by id, so it can hold art for a token this view
-    // receives without an address: the DM's preview of an obscured token. The
+    // receives without an address: the GM's preview of an obscured token. The
     // address decides whether art is drawn, not the cache.
     const tokenImg = cachedTokenImage(token, state.tokenImages);
 
@@ -281,16 +291,16 @@ export function drawTokens(
     const centerY = tokenY + tokenHeight / 2;
     const radius = Math.min(tokenWidth, tokenHeight) / 2;
 
-    // Hidden tokens shown to DM at 50% opacity
+    // Hidden tokens shown to GM at 50% opacity
     const isHiddenFromPlayers = !token.visible;
 
     ctx.save();
-    if (isHiddenFromPlayers && isDM) {
+    if (isHiddenFromPlayers && isGM) {
       ctx.globalAlpha = 0.5;
     }
-    // Spirit tokens seen by DM get reduced alpha so they don't overwhelm material tokens
-    if (isDM && token.layer === TokenLayer.SPIRIT) {
-      ctx.globalAlpha = state.dmViewBothPlanes ? 0.80 : 1.0;
+    // Spirit tokens seen by GM get reduced alpha so they don't overwhelm material tokens
+    if (isGM && token.layer === TokenLayer.SPIRIT) {
+      ctx.globalAlpha = state.gmViewBothPlanes ? 0.80 : 1.0;
     }
     // A token at zero hit points is drawn faded. It still marks where the body
     // fell, but reads as scenery rather than a combatant — which matches what
@@ -397,8 +407,8 @@ export function drawTokens(
       drawSelectionRing(ctx, displayMode, zoom, geom);
     }
 
-    // Spirit-layer ring for DM (dashed accent-colored outline)
-    if (isDM && token.layer === TokenLayer.SPIRIT) {
+    // Spirit-layer ring for GM (dashed accent-colored outline)
+    if (isGM && token.layer === TokenLayer.SPIRIT) {
       ctx.strokeStyle = state.spiritAccentColor;
       ctx.lineWidth = 3 / zoom;
       ctx.setLineDash([5 / zoom, 3 / zoom]);
@@ -451,7 +461,7 @@ export function drawTokens(
 
     // Qualitative health border — shown to players instead of the numeric HP bar.
     //
-    // The DM already sees the HP bar; this ring is for players and communicates
+    // The GM already sees the HP bar; this ring is for players and communicates
     // condition (Healthy / Wounded / Bloodied / Critical / …) with colour alone
     // so they can read an enemy's state at a glance without learning its numbers.
     //
@@ -461,10 +471,10 @@ export function drawTokens(
     // for the same reason every other map decoration is hardcoded.
     //
     // Applies to NPC tokens that have HP the player can see (showHpBar) *or*
-    // when the DM is viewing (DM still uses the bar below, not this ring).
+    // when the GM is viewing (GM still uses the bar below, not this ring).
     // For player tokens the character sheet already shows their own HP, so the
     // ring would be redundant on the player's own token and confusing on others.
-    if (!isDM) {
+    if (!isGM) {
       // The effective HP source for this token from the player's perspective.
       const hpForQualitative = visibleTokenHp(token, state.characterHpCache, false);
       if (hpForQualitative && hpForQualitative.max > 0) {
@@ -475,7 +485,7 @@ export function drawTokens(
             temp: hpForQualitative.temp,
             conditions: token.conditions,
           },
-          state.gameSystem ?? 'DND_5E',
+          state.gameSystem ?? 'FIFTH_EDITION',
         );
         const healthColor = HEALTH_BORDER_COLORS[qs];
         // Draw outside any disposition ring: add a gap of ~6 screen-px so the
@@ -505,10 +515,10 @@ export function drawTokens(
       }
     }
 
-    // HP bar — NPC tokens use token.hp (DM-controlled visibility); player
+    // HP bar — NPC tokens use token.hp (GM-controlled visibility); player
     // tokens follow the character sheet. Shared with the hover panel so the
     // two cannot disagree about what a viewer may see.
-    const hpSource = visibleTokenHp(token, state.characterHpCache, isDM);
+    const hpSource = visibleTokenHp(token, state.characterHpCache, isGM);
     if (hpSource) {
       const pct = Math.max(0, Math.min(1, hpSource.current / hpSource.max));
       const barW = displayMode === 'full-art' ? tokenWidth : radius * 2;
@@ -553,8 +563,8 @@ export function drawTokens(
       }
     }
 
-    // Hidden token indicator (DM-only small red dot)
-    if (isHiddenFromPlayers && isDM) {
+    // Hidden token indicator (GM-only small red dot)
+    if (isHiddenFromPlayers && isGM) {
       const dotRadius = Math.max(4, 4 / zoom);
       ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
       ctx.beginPath();
@@ -566,9 +576,9 @@ export function drawTokens(
       ctx.fill();
     }
 
-    // Obscured indicator (DM-only small "?" badge). The DM sees the token as
+    // Obscured indicator (GM-only small "?" badge). The GM sees the token as
     // it is, so this badge is the only sign that the table sees a shape.
-    if (token.obscured && isDM) {
+    if (token.obscured && isGM) {
       const badgeRadius = Math.max(5, 5 / zoom);
       const bx = displayMode === 'full-art' ? tokenX + badgeRadius * 2 : centerX - radius * 0.6;
       const by = displayMode === 'full-art' ? tokenY + badgeRadius * 2 : centerY - radius * 0.6;
@@ -640,7 +650,8 @@ export function drawTokens(
     if (token.conditions && token.conditions.length > 0) {
       const shown = token.conditions.slice(0, MAX_CONDITION_BADGES);
       const overflow = token.conditions.length - shown.length;
-      const labels: string[] = shown.map((c) => conditionAbbreviation(String(c)));
+      const conditionSystem = state.conditionSystem;
+      const labels: string[] = shown.map((c) => (conditionSystem ? conditionAbbreviation(String(c), conditionSystem) : conditionAbbreviation(String(c))));
       if (overflow > 0) labels.push(`+${overflow}`);
 
       // Sized in screen pixels above 1x zoom and held constant below it, the
@@ -652,28 +663,48 @@ export function drawTokens(
       const fontSize = badgeH * 0.62;
       const radiusPx = badgeH / 2;
 
-      const totalW = labels.length * badgeW + (labels.length - 1) * gap;
+      ctx.font = `bold ${fontSize}px 'Inter', system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // A package's code may be up to four characters, and any code may be
+      // wider than two letters (two emoji): its badge widens to hold it, to
+      // at most twice the fixed width, and its text is squeezed to fit inside.
+      // A code of one or two plain letters, which every built-in code is,
+      // keeps the fixed width and is drawn as it always was. Each entry is
+      // the width a badge has past the fixed one, null where it is fixed, so
+      // a row of fixed badges is placed by the same sums as ever.
+      const padding = badgeH * 0.6;
+      const extra: (number | null)[] = labels.map((label, ci) => (ci >= shown.length || PLAIN_CODE.test(label)
+        ? null
+        : Math.min(badgeW, Math.max(0, ctx.measureText(label).width + padding - badgeW))));
+      let totalExtra = 0;
+      for (const width of extra) totalExtra += width ?? 0;
+      const totalW = labels.length * badgeW + (labels.length - 1) * gap + totalExtra;
       const startX = centerX - totalW / 2;
       const badgeY = (displayMode === 'full-art'
         ? tokenY
         : centerY - radius) - badgeH - Math.max(3, 3 / zoom);
 
-      ctx.font = `bold ${fontSize}px 'Inter', system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
+      let before = 0;
       labels.forEach((label, ci) => {
-        const bx = startX + ci * (badgeW + gap);
+        const bx = startX + ci * (badgeW + gap) + before;
+        const past = extra[ci];
+        const width = badgeW + (past ?? 0);
+        before += past ?? 0;
 
         ctx.beginPath();
         if (ctx.roundRect) {
-          ctx.roundRect(bx, badgeY, badgeW, badgeH, radiusPx);
+          ctx.roundRect(bx, badgeY, width, badgeH, radiusPx);
         } else {
-          ctx.rect(bx, badgeY, badgeW, badgeH);
+          ctx.rect(bx, badgeY, width, badgeH);
         }
-        // The overflow marker is deliberately quieter than a real condition —
-        // it is a count, not something happening to the creature.
-        ctx.fillStyle = label.startsWith('+')
+        // The count of conditions not shown, the badge after the shown ones,
+        // is quieter than a condition: it is a count, not something
+        // happening to the creature. A condition's code may start with "+"
+        // too ("+2 AC"), so the count is told apart by its place.
+        const isCount = ci >= shown.length;
+        ctx.fillStyle = isCount
           ? 'rgba(120, 113, 108, 0.95)'
           : 'rgba(245, 158, 11, 0.96)';
         ctx.fill();
@@ -683,8 +714,11 @@ export function drawTokens(
 
         // Dark ink on amber rather than white: at this size white on amber is
         // the low-contrast pairing that made the old badges hard to read.
-        ctx.fillStyle = label.startsWith('+') ? '#f5f5f4' : '#2b2115';
-        ctx.fillText(label, bx + badgeW / 2, badgeY + badgeH / 2 + fontSize * 0.04);
+        ctx.fillStyle = isCount ? '#f5f5f4' : '#2b2115';
+        const textX = bx + width / 2;
+        const textY = badgeY + badgeH / 2 + fontSize * 0.04;
+        if (past === null) ctx.fillText(label, textX, textY);
+        else ctx.fillText(label, textX, textY, Math.max(1, width - padding / 2));
       });
     }
   }

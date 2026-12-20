@@ -1,10 +1,10 @@
 /**
  * LootDistributor Component
- * DM opens loot table → items listed with value, weight, attunement
+ * GM opens loot table → items listed with value, weight, attunement
  * Distribute to Party button → auto-suggest by value/weight/need
  * Manual override: drag items to character portraits
  * Confirm → updates all sheets, logs transaction
- * Currency split: even division with remainder to DM
+ * Currency split: even division with remainder to GM
  */
 
 import React, { useState, useEffect } from 'react';

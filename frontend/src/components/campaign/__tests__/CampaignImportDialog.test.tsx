@@ -11,8 +11,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-const { previewCampaignImport, importCampaign } = vi.hoisted(() => ({ previewCampaignImport: vi.fn(), importCampaign: vi.fn() }));
-vi.mock('@/services/api', () => ({ default: { previewCampaignImport, importCampaign } }));
+const { previewCampaignImport, importCampaign, checkCampaignImportSystem } = vi.hoisted(() => ({
+  previewCampaignImport: vi.fn(), importCampaign: vi.fn(), checkCampaignImportSystem: vi.fn(),
+}));
+vi.mock('@/services/api', () => ({ default: { previewCampaignImport, importCampaign, checkCampaignImportSystem } }));
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock('react-router', () => ({ useNavigate: () => navigate }));
 
@@ -33,6 +35,8 @@ function chooseArchive() {
 beforeEach(() => {
   previewCampaignImport.mockReset();
   importCampaign.mockReset();
+  checkCampaignImportSystem.mockReset();
+  checkCampaignImportSystem.mockResolvedValue(null);
   navigate.mockReset();
 });
 
@@ -66,7 +70,7 @@ describe('CampaignImportDialog', () => {
   it('says the same when the import itself is refused with 413', async () => {
     previewCampaignImport.mockResolvedValue({
       formatVersion: 1, exportedAt: '2026-10-06T00:00:00.000Z', exportedFrom: 'CrazyVTT v1.5.0', campaignName: 'Keep',
-      gameSystem: 'DND_5E', mapCount: 1, tokenCount: 0, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
+      gameSystem: 'FIFTH_EDITION', mapCount: 1, tokenCount: 0, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
       includesAudio: false, totalSizeBytes: 100,
     });
     importCampaign.mockRejectedValue(httpError(413, ''));
@@ -82,7 +86,7 @@ describe('CampaignImportDialog', () => {
 describe('CampaignImportDialog done screen', () => {
   const preview = {
     formatVersion: 1, exportedAt: '2026-10-06T00:00:00.000Z', exportedFrom: 'CrazyVTT v1.4.0', campaignName: 'Keep',
-    gameSystem: 'DND_5E', mapCount: 3, tokenCount: 12, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
+    gameSystem: 'FIFTH_EDITION', mapCount: 3, tokenCount: 12, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
     includesAudio: false, totalSizeBytes: 100,
   };
 
@@ -117,6 +121,16 @@ describe('CampaignImportDialog done screen', () => {
     await importArchive({ warnings: [], skipped: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Open Campaign' }));
     expect(navigate).toHaveBeenCalledWith('/campaigns/c1');
+  });
+
+  it('names the Import tokens switch by its label, and keeps it from shrinking', async () => {
+    previewCampaignImport.mockResolvedValue(preview);
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    chooseArchive();
+
+    const toggle = await screen.findByRole('switch', { name: 'Import tokens' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toHaveClass('shrink-0');
   });
 
   it('counts the maps that were made, not the ones the archive held', async () => {
@@ -188,7 +202,7 @@ describe('CampaignImportDialog as a dialog', () => {
 describe('CampaignImportDialog while an import is running', () => {
   const preview = {
     formatVersion: 1, exportedAt: '2026-10-06T00:00:00.000Z', exportedFrom: 'CrazyVTT v1.5.1', campaignName: 'Keep',
-    gameSystem: 'DND_5E', mapCount: 3, tokenCount: 12, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
+    gameSystem: 'FIFTH_EDITION', mapCount: 3, tokenCount: 12, creatureCount: 0, tokenTemplateCount: 0, assetCount: 1,
     includesAudio: false, totalSizeBytes: 100,
   };
 
@@ -234,7 +248,7 @@ describe('CampaignImportDialog while an import is running', () => {
 describe('CampaignImportDialog sends the archive once', () => {
   const manifest = {
     formatVersion: 1, exportedAt: '2026-10-18T00:00:00.000Z', exportedFrom: 'CrazyVTT v1.5.3', campaignName: 'The Sunken Keep',
-    gameSystem: 'DND_5E', mapCount: 3, tokenCount: 14, creatureCount: 2, tokenTemplateCount: 1, assetCount: 4,
+    gameSystem: 'FIFTH_EDITION', mapCount: 3, tokenCount: 14, creatureCount: 2, tokenTemplateCount: 1, assetCount: 4,
     includesAudio: false, totalSizeBytes: 2048,
   };
 
@@ -263,5 +277,70 @@ describe('CampaignImportDialog sends the archive once', () => {
     expect(await screen.findByText('Invalid archive: missing manifest.json')).toBeTruthy();
     expect(previewCampaignImport).toHaveBeenCalledTimes(1);
     expect(importCampaign).not.toHaveBeenCalled();
+  });
+});
+
+describe('CampaignImportDialog preview of a campaign on a game system package', () => {
+  const manifest = (gameSystem: string) => ({
+    formatVersion: 1, exportedAt: '2026-10-06T00:00:00.000Z', exportedFrom: 'CrazyVTT v1.8.0', campaignName: 'Salt Marsh',
+    gameSystem, mapCount: 2, tokenCount: 4, creatureCount: 1, tokenTemplateCount: 0, assetCount: 2, includesAudio: false, totalSizeBytes: 5000,
+  });
+  const MISSING = 'Importing will be refused: this campaign is for the game system package "harbour-tales", version 1.0.0, which is not installed on this server or is disabled. An administrator can install it from this archive in the Admin Panel\'s Game Systems tab, or enable it there.';
+
+  /** An archive whose manifest, and package file if `version` is given, are readable in the browser, so the server is not asked to preview it. */
+  async function chooseReadable(gameSystem: string, version: string | null) {
+    const entries = [
+      { name: 'manifest.json', data: JSON.stringify(manifest(gameSystem)) },
+      ...(version === null ? [] : [{ name: 'system-package.json', data: JSON.stringify({ id: gameSystem, version }) }]),
+    ];
+    const bytes = await zipFixture(entries);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([bytes as BlobPart], 'salt-marsh.cozyvtt', { type: 'application/zip' })] } });
+  }
+
+  it('warns, with what the server says the import would do, before the campaign is named, and still offers the import', async () => {
+    checkCampaignImportSystem.mockResolvedValue(MISSING);
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    await chooseReadable('harbour-tales', '1.0.0');
+
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(MISSING);
+    expect(checkCampaignImportSystem).toHaveBeenCalledWith('harbour-tales', '1.0.0');
+    expect(previewCampaignImport).not.toHaveBeenCalled();
+    // Above the name box, which it is shown before.
+    const name = screen.getByLabelText('Campaign Name');
+    expect(warning.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Import Campaign/ })).toBeEnabled();
+  });
+
+  it('names no version to the server where the archive carries no readable package file', async () => {
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    await chooseReadable('harbour-tales', null);
+    await screen.findByLabelText('Campaign Name');
+    expect(checkCampaignImportSystem).toHaveBeenCalledWith('harbour-tales', null);
+  });
+
+  it('shows no warning where the server has nothing to say', async () => {
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    await chooseReadable('FIFTH_EDITION', null);
+    await screen.findByLabelText('Campaign Name');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the preview without a warning where asking the server fails', async () => {
+    checkCampaignImportSystem.mockRejectedValue(httpError(500, { message: 'Broke' }));
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    await chooseReadable('harbour-tales', '1.0.0');
+    await screen.findByLabelText('Campaign Name');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks about the game system of an archive the server had to preview, too', async () => {
+    previewCampaignImport.mockResolvedValue(manifest('harbour-tales'));
+    checkCampaignImportSystem.mockResolvedValueOnce(MISSING);
+    render(<CampaignImportDialog isOpen onClose={() => undefined} />);
+    chooseArchive();
+    expect(await screen.findByRole('alert')).toHaveTextContent(MISSING);
+    expect(checkCampaignImportSystem).toHaveBeenCalledWith('harbour-tales', null);
   });
 });

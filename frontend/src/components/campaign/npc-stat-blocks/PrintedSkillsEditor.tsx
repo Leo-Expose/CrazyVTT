@@ -1,34 +1,41 @@
 /**
  * PrintedSkillsEditor
  * Skills for a creature whose system prints its numbers and has nothing to
- * work them out from: Call of Cthulhu's percentages, Shadowrun 6e's dice
- * pools. Each skill is a name and the number the DM types, stored as given.
+ * work them out from, such as Horror d100's percentages. Each skill is a name
+ * and the number the GM types, stored as given.
  */
 
 import { X } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { NpcStatBlock } from '@/types';
-import { STAT_BLOCK_LIMITS } from '@/constants/statBlockLimits';
+import { STAT_BLOCK_LIMITS, statBlockNumberBounds } from '@/constants/statBlockLimits';
 
 interface PrintedSkillsEditorProps {
   statBlock: NpcStatBlock;
   onChange: (updated: NpcStatBlock) => void;
+  /** The campaign's game system, which sets the highest skill the server keeps. */
+  gameSystem: string | null;
 }
 
-const clampSkill = (value: number) => Math.max(STAT_BLOCK_LIMITS.minBonus, Math.min(STAT_BLOCK_LIMITS.maxBonus, value));
-
-export default function PrintedSkillsEditor({ statBlock, onChange }: PrintedSkillsEditorProps) {
+export default function PrintedSkillsEditor({ statBlock, onChange, gameSystem }: PrintedSkillsEditorProps) {
   const [newSkill, setNewSkill] = useState('');
+  const listedId = useId();
+  const { minSkill, maxSkill } = statBlockNumberBounds(gameSystem);
+  const clampSkill = (value: number) => Math.max(minSkill, Math.min(maxSkill, value));
 
   const skills = statBlock.skills ?? {};
   const names = Object.keys(skills).sort((a, b) => a.localeCompare(b));
   const full = names.length >= STAT_BLOCK_LIMITS.maxBonusEntries;
   const setSkills = (next: Record<string, number>) => onChange({ ...statBlock, skills: next });
 
+  const typed = newSkill.trim();
+  // A skill already there by another spelling of its capitals would be a
+  // second skill, and a second roll. The line under the box names it as it is listed.
+  const listedAs = typed === '' ? undefined : names.find((existing) => existing.trim().toLowerCase() === typed.toLowerCase());
+
   const add = () => {
-    const name = newSkill.trim();
-    if (!name || full || Object.prototype.hasOwnProperty.call(skills, name)) return;
-    setSkills({ ...skills, [name]: 0 });
+    if (!typed || full || listedAs !== undefined) return;
+    setSkills({ ...skills, [typed]: 0 });
     setNewSkill('');
   };
 
@@ -45,8 +52,8 @@ export default function PrintedSkillsEditor({ statBlock, onChange }: PrintedSkil
             type="number"
             aria-label={name}
             value={skills[name]}
-            min={STAT_BLOCK_LIMITS.minBonus}
-            max={STAT_BLOCK_LIMITS.maxBonus}
+            min={minSkill}
+            max={maxSkill}
             onChange={(e) => {
               const parsed = parseInt(e.target.value, 10);
               setSkills({ ...skills, [name]: clampSkill(Number.isFinite(parsed) ? parsed : 0) });
@@ -73,6 +80,8 @@ export default function PrintedSkillsEditor({ statBlock, onChange }: PrintedSkil
           value={newSkill}
           maxLength={STAT_BLOCK_LIMITS.maxBonusKeyLength}
           disabled={full}
+          aria-invalid={listedAs !== undefined || undefined}
+          aria-describedby={listedAs !== undefined ? listedId : undefined}
           placeholder="Add a skill…"
           onChange={(e) => setNewSkill(e.target.value)}
           onKeyDown={(e) => {
@@ -86,12 +95,17 @@ export default function PrintedSkillsEditor({ statBlock, onChange }: PrintedSkil
         <button
           type="button"
           onClick={add}
-          disabled={full || !newSkill.trim()}
+          disabled={full || !typed || listedAs !== undefined}
           className="rounded-sm px-2 py-1 text-[11px] text-brand-ink hover:bg-brand/10 disabled:opacity-50"
         >
           Add
         </button>
       </div>
+      {listedAs !== undefined && (
+        <p id={listedId} role="alert" className="text-[10px] font-medium text-danger-ink wrap-anywhere">
+          {`${listedAs} is already listed.`}
+        </p>
+      )}
       {full && <p className="text-[9px] text-ink-muted">A creature can have at most {STAT_BLOCK_LIMITS.maxBonusEntries} skills.</p>}
     </div>
   );

@@ -13,7 +13,7 @@ import Button from '@/components/ui/Button';
 
 interface WallToolProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
   mapWidth: number;
@@ -36,7 +36,7 @@ const WALL_THICKNESS = 3;
 
 export default function WallTool({
   mapId,
-  isDM,
+  isGM,
   active,
   onDeactivate,
   mapWidth,
@@ -198,7 +198,7 @@ export default function WallTool({
 
   // Handle mouse down - start drawing
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDM || !active) return;
+    if (!isGM || !active) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -218,7 +218,7 @@ export default function WallTool({
     setCurrentPoint(snapped);
     setDrawing(true);
     e.preventDefault();
-  }, [isDM, active, screenToGrid, snapPoint, findNearbyEndpoint]);
+  }, [isGM, active, screenToGrid, snapPoint, findNearbyEndpoint]);
 
   // Handle mouse move - update preview
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -326,7 +326,7 @@ export default function WallTool({
 
   // Handle right click - context menu for walls
   const handleContextMenu = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDM || !active) return;
+    if (!isGM || !active) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -342,7 +342,7 @@ export default function WallTool({
       setContextMenu({ segment, x: e.clientX, y: e.clientY });
       setSelectedSegmentId(segment.id);
     }
-  }, [isDM, active, screenToGrid, gridSize, wallSegments, findSegmentAtPoint]);
+  }, [isGM, active, screenToGrid, gridSize, wallSegments, findSegmentAtPoint]);
 
   // Handle segment type change
   const handleTypeChange = useCallback(async (newType: WallType) => {

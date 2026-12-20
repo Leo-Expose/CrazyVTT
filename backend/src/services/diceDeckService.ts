@@ -257,7 +257,7 @@ export class DiceDeckService {
     });
   }
 
-  /** Reshuffle the deck (called when exhausted or by DM reset). */
+  /** Reshuffle the deck (called when exhausted or by GM reset). */
   async reshuffle(campaignId: string, expression: string): Promise<void> {
     const outcomes = generateDeck(expression);
     const seed = crypto.randomUUID();

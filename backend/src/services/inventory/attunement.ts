@@ -3,7 +3,8 @@
  * Handles attunement slots, warnings, and short rest workflows
  */
 
-import { AttunementSlot, GameSystem } from '@prisma/client';
+import { GameSystem } from '../../game-systems';
+import { AttunementSlot } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
 import { readCharacterInventory, toPrismaJson } from './characterData';
@@ -133,7 +134,7 @@ export async function getAttunementStatus(characterId: string): Promise<Attuneme
   // Generate warnings
   const warnings: string[] = [];
   if (isOverLimit) {
-    warnings.push(`Exceeds maximum attunement slots (${usedSlots}/${maxSlots}). DM override required.`);
+    warnings.push(`Exceeds maximum attunement slots (${usedSlots}/${maxSlots}). GM override required.`);
   } else if (usedSlots === maxSlots && maxSlots > 0) {
     warnings.push(`All attunement slots filled (${usedSlots}/${maxSlots}).`);
   }
@@ -159,17 +160,17 @@ export async function getAttunementStatus(characterId: string): Promise<Attuneme
 /**
  * Get max attunement slots for a game system
  */
-function getMaxAttunementSlots(gameSystem: GameSystem | null): number {
+function getMaxAttunementSlots(gameSystem: string | null): number {
   switch (gameSystem) {
-    case GameSystem.DND_5E:
+    case GameSystem.FIFTH_EDITION:
       return 3;
-    case GameSystem.PATHFINDER_2E:
+    case GameSystem.FANTASY_D20:
       // PF2e uses "invested" items, limit is 10
       return 10;
-    case GameSystem.SHADOWRUN_6E:
+    case 'SHADOWRUN_6E':
       // Shadowrun has foci limits based on Magic/Resonance
       return 10; // Simplified
-    case GameSystem.CALL_OF_CTHULHU_7E:
+    case GameSystem.HORROR_D100:
       return 0; // No attunement system
     default:
       return 3;
@@ -194,10 +195,10 @@ export async function attuneItem(data: z.infer<typeof attuneItemSchema>) {
   const maxSlots = getMaxAttunementSlots(character.gameSystem);
   const status = await getAttunementStatus(validated.characterId);
 
-  // Check if already at max (unless DM override)
+  // Check if already at max (unless GM override)
   if (status.usedSlots >= maxSlots && maxSlots > 0) {
-    // Check if DM override - for now we allow but warn
-    // In practice, this should check if the user is DM
+    // Check if GM override - for now we allow but warn
+    // In practice, this should check if the user is GM
   }
 
   // Find available slot number
@@ -344,7 +345,7 @@ export async function shortRestAttunementChange(
 
   // In D&D 5e, you can only change one attunement per short rest
   // For other systems, we may allow more flexibility
-  if (character.gameSystem === GameSystem.DND_5E) {
+  if (character.gameSystem === GameSystem.FIFTH_EDITION) {
     if (unattuneItemId && attuneItemId) {
       // This is a swap - allowed
     } else if (unattuneItemId || attuneItemId) {

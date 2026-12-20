@@ -31,7 +31,7 @@ export interface CharacterProposalItem {
 
 export interface CharacterCreationFlowProps {
   characterId: string;
-  isDM: boolean;
+  isGM: boolean;
   currentUserId: string;
   currentUserName: string;
   onApplyChoicesToSheet?: (choices: ProposalChoice) => void;
@@ -40,7 +40,7 @@ export interface CharacterCreationFlowProps {
 
 export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
   characterId,
-  isDM,
+  isGM,
   currentUserId,
   currentUserName,
   onApplyChoicesToSheet,
@@ -152,7 +152,7 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
           <Sparkles className="w-6 h-6 text-brand-ink" />
           <div>
             <h2 className="text-lg font-bold">Collaborative Character Creation</h2>
-            <p className="text-xs text-ink-muted">PRD §8.2: Player proposes &rarr; DM reviews &amp; approves &rarr; Auto-applies to sheet</p>
+            <p className="text-xs text-ink-muted">PRD §8.2: Player proposes &rarr; GM reviews &amp; approves &rarr; Auto-applies to sheet</p>
           </div>
         </div>
         {onClose && (
@@ -166,12 +166,12 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
         )}
       </div>
 
-      {/* DM View: Pending Proposals for Review */}
-      {isDM ? (
+      {/* GM View: Pending Proposals for Review */}
+      {isGM ? (
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-brand-ink">
             <Shield className="w-4 h-4" />
-            DM Review Panel ({proposals.filter((p) => p.status === 'pending').length} Pending)
+            GM Review Panel ({proposals.filter((p) => p.status === 'pending').length} Pending)
           </div>
 
           <div className="space-y-3">
@@ -218,7 +218,7 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
                       <div className="space-y-2">
                         <input
                           type="text"
-                          placeholder="DM note / adjustment instructions..."
+                          placeholder="GM note / adjustment instructions..."
                           value={dmNoteInput}
                           onChange={(e) => setDmNoteInput(e.target.value)}
                           className="w-full bg-surface border border-edge rounded px-2.5 py-1.5 text-xs"
@@ -276,7 +276,7 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-brand-ink">
             <Clock className="w-4 h-4" />
-            Propose Character Choices to DM
+            Propose Character Choices to GM
           </div>
 
           <div className="space-y-3">
@@ -320,7 +320,7 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Notes for DM</label>
+              <label className="block text-xs font-medium text-ink-muted mb-1">Notes for GM</label>
               <textarea
                 rows={2}
                 value={customNotes}
@@ -332,7 +332,7 @@ export const CharacterCreationFlow: React.FC<CharacterCreationFlowProps> = ({
 
             <Button onClick={handlePlayerSubmitProposal} className="w-full text-xs py-2">
               <Sparkles className="w-4 h-4 mr-1.5" />
-              Submit Proposal for DM Review
+              Submit Proposal for GM Review
             </Button>
           </div>
 

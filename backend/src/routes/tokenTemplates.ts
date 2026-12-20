@@ -8,7 +8,7 @@ import { Router, Response } from 'express';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/rbac';
-import { campaignDM } from '../middleware/compose';
+import { campaignGM } from '../middleware/compose';
 import { prisma } from '../config/database';
 import {
   CreateTokenTemplateSchema,
@@ -17,6 +17,10 @@ import {
 } from '../validators/tokenTemplates';
 import { TOKEN_TYPES, TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE } from '../validators/tokens';
 import { issueMessages } from '../validators/issueMessages';
+import {
+  campaignSystemOf, drawnOnRefused, labelledFor, packageHold, refuseDrawnEarlier, refuseLosing, statBlockConflict, statBlockCopyIn, statBlockRequest, writeHolding,
+} from '../services/statBlockInCampaign';
+import { hitPointsKept } from '../game-systems/registry';
 import { jsonOrNull } from '../utils/prisma-json';
 import { normalizeAssetUrl } from '../utils/asset-urls';
 import { canReferenceAsset, isTokenPicture } from '../services/permissions';
@@ -28,11 +32,11 @@ const router = Router({ mergeParams: true });
 // ============================================
 // LIST — GET /
 // Returns token templates for this campaign with search/pagination.
-// DM only, like every other route here: a template carries the notes, stat
+// GM only, like every other route here: a template carries the notes, stat
 // block and hit points the map keeps from players.
 // ============================================
 
-router.get('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const { search, type, limit = '50', offset = '0' } = req.query;
@@ -71,7 +75,7 @@ router.get('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => 
 // GET ONE — GET /:id
 // ============================================
 
-router.get('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:id', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, id } = req.params;
 
@@ -91,15 +95,23 @@ router.get('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) 
 
 // ============================================
 // CREATE — POST /
-// DM only.
+// GM only.
 // ============================================
 
-router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const userId = req.session.userId!;
 
-    const parsed = CreateTokenTemplateSchema.safeParse(req.body);
+    // A stat block names the campaign's own package or none (statBlockInCampaign).
+    const campaignSystem = await campaignSystemOf(campaignId);
+    const hold = packageHold(campaignSystem);
+    const sent = statBlockRequest(req.body, campaignSystem);
+    const refusedField = drawnOnRefused(sent, hold);
+    if (refusedField !== null) return res.status(400).json(refusedField);
+    const sentBlock = (sent.body as { statBlock?: unknown }).statBlock;
+    refuseDrawnEarlier(hold, sentBlock, sent.drawn);
+    const parsed = CreateTokenTemplateSchema.safeParse(sent.body);
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Validation Error',
@@ -111,7 +123,7 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
     // An asset's address, as the creature and character routes make it, so an
     // outside address is refused here and a bare id stored in full.
     const imageUrl = data.imageUrl ? normalizeAssetUrl(data.imageUrl, 'tokens') : null;
-    // A picture the DM may read: a template's picture counts as the campaign using it.
+    // A picture the GM may read: a template's picture counts as the campaign using it.
     if (!(await canReferenceAsset(imageUrl, req.session.userId!, undefined, campaignId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You do not have access to that image' });
     }
@@ -119,8 +131,8 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
     if (!(await isTokenPicture(imageUrl))) {
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
-    const template = await prisma.tokenTemplate.create({
-      data: {
+    const template = await writeHolding(hold, labelledFor(hold, sentBlock), async (db) => {
+      return db.tokenTemplate.create({ data: {
         id: randomUUID(),
         name: data.name,
         imageUrl,
@@ -129,17 +141,20 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
         displayMode: data.displayMode,
         size: data.size,
         notes: data.notes ?? null,
-        hp: jsonOrNull(data.hp),
+        // No temporary hit points where its stat block keeps none, so the template is placed as it is.
+        hp: jsonOrNull(hitPointsKept(data.hp, campaignSystem, sent.stored(data.statBlock))),
         showHpBar: data.showHpBar,
-        statBlock: jsonOrNull(data.statBlock),
+        statBlock: jsonOrNull(sent.stored(data.statBlock)),
         sightRadius: data.sightRadius ?? null,
         createdById: userId,
         campaignId,
-      },
+      } });
     });
 
     return res.status(201).json(template);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
     logger.error('Error creating token template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to create token template' });
   }
@@ -147,10 +162,10 @@ router.post('/', campaignDM, async (req: AuthenticatedRequest, res: Response) =>
 
 // ============================================
 // UPDATE — PUT /:id
-// DM only.
+// GM only.
 // ============================================
 
-router.put('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.put('/:id', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, id } = req.params;
 
@@ -159,7 +174,15 @@ router.put('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) 
       return res.status(404).json({ error: 'Not Found', message: 'Token template not found' });
     }
 
-    const parsed = UpdateTokenTemplateSchema.safeParse(req.body);
+    // Read against the stat block stored, which may name another package from before the rule (statBlockInCampaign).
+    const campaignSystem = await campaignSystemOf(campaignId);
+    const hold = packageHold(campaignSystem);
+    const sent = statBlockRequest(req.body, campaignSystem, existing.statBlock);
+    const refusedField = drawnOnRefused(sent, hold);
+    if (refusedField !== null) return res.status(400).json(refusedField);
+    const sentBlock = (sent.body as { statBlock?: unknown }).statBlock;
+    refuseDrawnEarlier(hold, sentBlock, sent.drawn);
+    const parsed = UpdateTokenTemplateSchema.safeParse(sent.body);
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Validation Error',
@@ -170,16 +193,23 @@ router.put('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) 
     const data = parsed.data;
     // As on create; empty or null clears the picture.
     const nextImageUrl = data.imageUrl === undefined ? undefined : data.imageUrl ? normalizeAssetUrl(data.imageUrl, 'tokens') : null;
-    // A new picture the DM may read; the one already stored may stay.
+    // A new picture the GM may read; the one already stored may stay.
     if (nextImageUrl !== undefined && !(await canReferenceAsset(nextImageUrl, req.session.userId!, existing.imageUrl, campaignId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You do not have access to that image' });
     }
     if (nextImageUrl !== undefined && !(await isTokenPicture(nextImageUrl, existing.imageUrl))) {
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
-    const updated = await prisma.tokenTemplate.update({
-      where: { id },
-      data: {
+    // The hit points it will have, with no temporary ones where the stat block it will have keeps none.
+    const nextStatBlock = data.statBlock !== undefined ? sent.stored(data.statBlock) : existing.statBlock;
+    const keptHp = hitPointsKept(data.hp !== undefined ? data.hp : existing.hp, campaignSystem, nextStatBlock);
+    const updated = await writeHolding(hold, labelledFor(hold, sentBlock) || labelledFor(hold, existing.statBlock), async (db) => {
+      if (labelledFor(hold, sentBlock)) {
+        // What it would lose, of the stat block as it is now that nothing can change it but this save.
+        const now = await db.tokenTemplate.findUnique({ where: { id }, select: { statBlock: true } });
+        refuseLosing(hold, sentBlock, sent.drawn, now?.statBlock);
+      }
+      return db.tokenTemplate.update({ where: { id }, data: {
         ...(data.name !== undefined && { name: data.name }),
         ...(nextImageUrl !== undefined && { imageUrl: nextImageUrl }),
         ...(data.type !== undefined && { type: data.type }),
@@ -187,15 +217,17 @@ router.put('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) 
         ...(data.displayMode !== undefined && { displayMode: data.displayMode }),
         ...(data.size !== undefined && { size: data.size }),
         ...(data.notes !== undefined && { notes: data.notes }),
-        ...(data.hp !== undefined && { hp: jsonOrNull(data.hp) }),
+        ...((data.hp !== undefined || keptHp !== existing.hp) && { hp: jsonOrNull(keptHp) }),
         ...(data.showHpBar !== undefined && { showHpBar: data.showHpBar }),
-        ...(data.statBlock !== undefined && { statBlock: jsonOrNull(data.statBlock) }),
+        ...(data.statBlock !== undefined && { statBlock: jsonOrNull(sent.stored(data.statBlock)) }),
         ...(data.sightRadius !== undefined && { sightRadius: data.sightRadius }),
-      },
+      } });
     });
 
     return res.json(updated);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
     logger.error('Error updating token template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to update token template' });
   }
@@ -203,10 +235,10 @@ router.put('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) 
 
 // ============================================
 // DELETE — DELETE /:id
-// DM only.
+// GM only.
 // ============================================
 
-router.delete('/:id', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:id', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, id } = req.params;
 
@@ -225,15 +257,22 @@ router.delete('/:id', campaignDM, async (req: AuthenticatedRequest, res: Respons
 
 // ============================================
 // SAVE TOKEN AS TEMPLATE — POST /from-token
-// DM only. Saves an existing map token's configuration as a reusable template.
+// GM only. Saves an existing map token's configuration as a reusable template.
 // ============================================
 
-router.post('/from-token', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/from-token', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const userId = req.session.userId!;
 
-    const parsed = SaveTokenAsTemplateSchema.safeParse(req.body);
+    const campaignSystem = await campaignSystemOf(campaignId);
+    const hold = packageHold(campaignSystem);
+    const sent = statBlockRequest(req.body, campaignSystem);
+    const refusedField = drawnOnRefused(sent, hold);
+    if (refusedField !== null) return res.status(400).json(refusedField);
+    const sentBlock = (sent.body as { statBlock?: unknown }).statBlock;
+    refuseDrawnEarlier(hold, sentBlock, sent.drawn);
+    const parsed = SaveTokenAsTemplateSchema.safeParse(sent.body);
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Validation Error',
@@ -245,7 +284,7 @@ router.post('/from-token', campaignDM, async (req: AuthenticatedRequest, res: Re
     // An asset's address, as the creature and character routes make it, so an
     // outside address is refused here and a bare id stored in full.
     const imageUrl = data.imageUrl ? normalizeAssetUrl(data.imageUrl, 'tokens') : null;
-    // A picture the DM may read: a template's picture counts as the campaign using it.
+    // A picture the GM may read: a template's picture counts as the campaign using it.
     if (!(await canReferenceAsset(imageUrl, req.session.userId!, undefined, campaignId))) {
       return res.status(403).json({ error: 'Forbidden', message: 'You do not have access to that image' });
     }
@@ -253,8 +292,8 @@ router.post('/from-token', campaignDM, async (req: AuthenticatedRequest, res: Re
     if (!(await isTokenPicture(imageUrl))) {
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
-    const template = await prisma.tokenTemplate.create({
-      data: {
+    const template = await writeHolding(hold, labelledFor(hold, sentBlock), async (db) => {
+      return db.tokenTemplate.create({ data: {
         id: randomUUID(),
         name: data.name,
         imageUrl,
@@ -263,17 +302,20 @@ router.post('/from-token', campaignDM, async (req: AuthenticatedRequest, res: Re
         displayMode: data.displayMode,
         size: data.size,
         notes: data.notes ?? null,
-        hp: jsonOrNull(data.hp),
+        // No temporary hit points where its stat block keeps none, so the template is placed as it is.
+        hp: jsonOrNull(hitPointsKept(data.hp, campaignSystem, sent.stored(data.statBlock))),
         showHpBar: data.showHpBar,
-        statBlock: jsonOrNull(data.statBlock),
+        statBlock: jsonOrNull(sent.stored(data.statBlock)),
         sightRadius: data.sightRadius ?? null,
         createdById: userId,
         campaignId,
-      },
+      } });
     });
 
     return res.status(201).json(template);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
     logger.error('Error saving token as template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to save token as template' });
   }
@@ -281,11 +323,11 @@ router.post('/from-token', campaignDM, async (req: AuthenticatedRequest, res: Re
 
 // ============================================
 // COPY TO CAMPAIGN — POST /:id/copy-to/:targetCampaignId
-// DM only (must be DM in BOTH source and target campaigns).
+// GM only (must be GM in BOTH source and target campaigns).
 // Duplicates template into another campaign as an independent copy.
 // ============================================
 
-router.post('/:id/copy-to/:targetCampaignId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:id/copy-to/:targetCampaignId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, id, targetCampaignId } = req.params;
     const userId = req.session.userId!;
@@ -298,14 +340,14 @@ router.post('/:id/copy-to/:targetCampaignId', campaignDM, async (req: Authentica
       });
     }
 
-    // Verify user is DM of target campaign
+    // Verify user is GM of target campaign
     const targetMembership = await prisma.campaignMembership.findUnique({
       where: { userId_campaignId: { userId, campaignId: targetCampaignId } },
     });
-    if (!targetMembership || targetMembership.role !== 'DM') {
+    if (!targetMembership || targetMembership.role !== 'GM') {
       return res.status(403).json({
         error: 'Forbidden',
-        message: 'You must be a DM in the target campaign to copy templates there',
+        message: 'You must be a GM in the target campaign to copy templates there',
       });
     }
 
@@ -334,9 +376,16 @@ router.post('/:id/copy-to/:targetCampaignId', campaignDM, async (req: Authentica
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
 
-    // Create the copy in the target campaign
-    const copy = await prisma.tokenTemplate.create({
-      data: {
+    // Checked as a stat block a request sends; one stored before a check existed is copied without its values,
+    // and one naming a package the target campaign is not on names none (statBlockInCampaign).
+    const hold = packageHold(targetCampaign.gameSystem);
+
+    // Create the copy in the target campaign, from the source read again holding its package, as the last change of it left it.
+    const sourceLabelled = labelledFor(hold, source.statBlock);
+    const copy = await writeHolding(hold, sourceLabelled, async (db) => {
+      const fresh = sourceLabelled ? await db.tokenTemplate.findUnique({ where: { id: source.id }, select: { statBlock: true } }) : null;
+      const statBlock = statBlockCopyIn((fresh ?? source).statBlock, targetCampaign.gameSystem);
+      return db.tokenTemplate.create({ data: {
         id: randomUUID(),
         name: source.name,
         imageUrl,
@@ -345,17 +394,19 @@ router.post('/:id/copy-to/:targetCampaignId', campaignDM, async (req: Authentica
         displayMode: source.displayMode,
         size: source.size as Prisma.InputJsonValue,
         notes: source.notes,
-        hp: jsonOrNull(source.hp),
+        hp: jsonOrNull(hitPointsKept(source.hp, targetCampaign.gameSystem, statBlock)),
         showHpBar: source.showHpBar,
-        statBlock: jsonOrNull(source.statBlock),
+        statBlock: jsonOrNull(statBlock),
         sightRadius: source.sightRadius,
         createdById: userId,
         campaignId: targetCampaignId,
-      },
+      } });
     });
 
     return res.status(201).json(copy);
   } catch (error) {
+    const conflict = statBlockConflict(error);
+    if (conflict !== null) return res.status(409).json(conflict);
     logger.error('Error copying token template:', error);
     return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to copy token template' });
   }

@@ -4,7 +4,7 @@
 
 import { Router, Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../middleware/rbac';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { prisma } from '../config/database';
 import { ShopTransactionEngine } from '../services/shop/transactionEngine';
 import { ShopRestockService } from '../services/shop/restock';
@@ -31,7 +31,7 @@ async function requireShopAccess(req: AuthenticatedRequest, res: Response, next:
     const { campaignId, shopId } = req.params;
     const role = req.campaignMembership?.role;
     const shop = await prisma.shop.findFirst({
-      where: { id: shopId, campaignId, ...(role === 'DM' ? {} : { isActive: true }) }, select: { id: true },
+      where: { id: shopId, campaignId, ...(role === 'GM' ? {} : { isActive: true }) }, select: { id: true },
     });
     if (!shop) return res.status(404).json({ error: 'Not Found', message: 'Shop not found' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && role === 'SPECTATOR') {
@@ -43,7 +43,7 @@ async function requireShopAccess(req: AuthenticatedRequest, res: Response, next:
       if (characterId) {
         const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
         if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
-        if (role !== 'DM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
+        if (role !== 'GM' && character.userId !== req.session.userId) return res.status(403).json({ error: 'Forbidden' });
         if (body.currencyContainerId != null && (typeof body.currencyContainerId !== 'string' ||
           !await prisma.currencyContainer.findFirst({ where: { id: body.currencyContainerId, characterId }, select: { id: true } }))) {
           return res.status(404).json({ error: 'Currency container not found' });
@@ -58,28 +58,28 @@ async function requireShopAccess(req: AuthenticatedRequest, res: Response, next:
 }
 
 // ============================================
-// Shop CRUD (DM only)
+// Shop CRUD (GM only)
 // ============================================
 
 /**
  * GET /api/campaigns/:campaignId/shops
  * List all shops in campaign
- * DM sees all, players see only active shops
+ * GM sees all, players see only active shops
  */
 router.get('/:campaignId/shops', ...campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const { role } = req.campaignMembership!;
-    const isDM = role === 'DM';
+    const isGM = role === 'GM';
 
     const shops = await prisma.shop.findMany({
       where: {
         campaignId,
-        ...(isDM ? {} : { isActive: true }),
+        ...(isGM ? {} : { isActive: true }),
       },
       include: {
         items: {
-          where: isDM ? {} : { isVisible: true },
+          where: isGM ? {} : { isVisible: true },
           orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
         },
         _count: { select: { items: true, visits: true, transactions: true } },
@@ -87,8 +87,8 @@ router.get('/:campaignId/shops', ...campaignMember, async (req: AuthenticatedReq
       orderBy: { createdAt: 'desc' },
     });
 
-    // For players, remove DM notes from items
-    const responseShops = isDM ? shops : shops.map(shop => ({
+    // For players, remove GM notes from items
+    const responseShops = isGM ? shops : shops.map(shop => ({
       ...shop,
       items: shop.items.map(item => ({ ...item, notes: undefined })),
     }));
@@ -108,13 +108,13 @@ router.get('/:campaignId/shops/:shopId', ...campaignMember, requireShopAccess, a
   try {
     const { campaignId, shopId } = req.params;
     const { role } = req.campaignMembership!;
-    const isDM = role === 'DM';
+    const isGM = role === 'GM';
 
     const shop = await prisma.shop.findFirst({
       where: { id: shopId, campaignId },
       include: {
         items: {
-          where: isDM ? {} : { isVisible: true },
+          where: isGM ? {} : { isVisible: true },
           orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { itemName: 'asc' }],
         },
         map: { select: { id: true, name: true } },
@@ -126,12 +126,12 @@ router.get('/:campaignId/shops/:shopId', ...campaignMember, requireShopAccess, a
       return res.status(404).json({ error: 'Not Found', message: 'Shop not found' });
     }
 
-    // For players, remove DM notes and filter inactive
-    if (!isDM && !shop.isActive) {
+    // For players, remove GM notes and filter inactive
+    if (!isGM && !shop.isActive) {
       return res.status(404).json({ error: 'Not Found', message: 'Shop not found' });
     }
 
-    const responseShop = isDM ? shop : {
+    const responseShop = isGM ? shop : {
       ...shop,
       items: shop.items.map(item => ({ ...item, notes: undefined })),
     };
@@ -145,9 +145,9 @@ router.get('/:campaignId/shops/:shopId', ...campaignMember, requireShopAccess, a
 
 /**
  * POST /api/campaigns/:campaignId/shops
- * Create a new shop (DM only)
+ * Create a new shop (GM only)
  */
-router.post('/:campaignId/shops', ...campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/shops', ...campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const userId = req.session.userId!;
@@ -232,9 +232,9 @@ router.post('/:campaignId/shops', ...campaignDM, async (req: AuthenticatedReques
 
 /**
  * PUT /api/campaigns/:campaignId/shops/:shopId
- * Update shop (DM only)
+ * Update shop (GM only)
  */
-router.put('/:campaignId/shops/:shopId', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.put('/:campaignId/shops/:shopId', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId } = req.params;
 
@@ -293,9 +293,9 @@ router.put('/:campaignId/shops/:shopId', ...campaignDM, requireShopAccess, async
 
 /**
  * DELETE /api/campaigns/:campaignId/shops/:shopId
- * Delete shop (DM only)
+ * Delete shop (GM only)
  */
-router.delete('/:campaignId/shops/:shopId', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/shops/:shopId', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId } = req.params;
 
@@ -314,14 +314,14 @@ router.delete('/:campaignId/shops/:shopId', ...campaignDM, requireShopAccess, as
 });
 
 // ============================================
-// Shop Items (DM only)
+// Shop Items (GM only)
 // ============================================
 
 /**
  * POST /api/campaigns/:campaignId/shops/:shopId/items
- * Add item to shop (DM only)
+ * Add item to shop (GM only)
  */
-router.post('/:campaignId/shops/:shopId/items', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/shops/:shopId/items', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId } = req.params;
 
@@ -375,9 +375,9 @@ router.post('/:campaignId/shops/:shopId/items', ...campaignDM, requireShopAccess
 
 /**
  * PUT /api/campaigns/:campaignId/shops/:shopId/items/:itemId
- * Update shop item (DM only)
+ * Update shop item (GM only)
  */
-router.put('/:campaignId/shops/:shopId/items/:itemId', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.put('/:campaignId/shops/:shopId/items/:itemId', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId, itemId } = req.params;
 
@@ -428,9 +428,9 @@ router.put('/:campaignId/shops/:shopId/items/:itemId', ...campaignDM, requireSho
 
 /**
  * DELETE /api/campaigns/:campaignId/shops/:shopId/items/:itemId
- * Delete shop item (DM only)
+ * Delete shop item (GM only)
  */
-router.delete('/:campaignId/shops/:shopId/items/:itemId', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/shops/:shopId/items/:itemId', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId, itemId } = req.params;
 
@@ -453,9 +453,9 @@ router.delete('/:campaignId/shops/:shopId/items/:itemId', ...campaignDM, require
 
 /**
  * POST /api/campaigns/:campaignId/shops/:shopId/items/reorder
- * Reorder shop items (DM only)
+ * Reorder shop items (GM only)
  */
-router.post('/:campaignId/shops/:shopId/items/reorder', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/shops/:shopId/items/reorder', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, shopId } = req.params;
     const { itemOrders } = req.body as { itemOrders: Array<{ id: string; sortOrder: number; category?: string }> };
@@ -510,7 +510,7 @@ router.post('/:campaignId/shops/:shopId/buy', ...campaignMember, requireShopAcce
     if (!characterId) {
       return res.status(400).json({ error: 'Bad Request', message: 'No character assigned to this campaign' });
     }
-    if (requestedCharacterId && req.campaignMembership!.role !== 'DM' && !characterIds.includes(requestedCharacterId)) {
+    if (requestedCharacterId && req.campaignMembership!.role !== 'GM' && !characterIds.includes(requestedCharacterId)) {
       return res.status(403).json({ error: 'Forbidden', message: 'You cannot spend currency for another player character' });
     }
 
@@ -520,7 +520,7 @@ router.post('/:campaignId/shops/:shopId/buy', ...campaignMember, requireShopAcce
       return res.status(400).json({ error: 'Transaction Failed', message: result.error });
     }
 
-    // Broadcast shop update to campaign (strip DM-only notes)
+    // Broadcast shop update to campaign (strip GM-only notes)
     const io = getSocketInstance();
     if (io) {
       const updatedShop = await prisma.shop.findUnique({
@@ -565,7 +565,7 @@ router.post('/:campaignId/shops/:shopId/sell', ...campaignMember, requireShopAcc
     if (!characterId) {
       return res.status(400).json({ error: 'Bad Request', message: 'No character assigned to this campaign' });
     }
-    if (requestedCharacterId && req.campaignMembership!.role !== 'DM' && !characterIds.includes(requestedCharacterId)) {
+    if (requestedCharacterId && req.campaignMembership!.role !== 'GM' && !characterIds.includes(requestedCharacterId)) {
       return res.status(403).json({ error: 'Forbidden', message: 'You cannot sell items from another player character' });
     }
 
@@ -575,7 +575,7 @@ router.post('/:campaignId/shops/:shopId/sell', ...campaignMember, requireShopAcc
       return res.status(400).json({ error: 'Transaction Failed', message: result.error });
     }
 
-    // Broadcast shop update to campaign (strip DM-only notes)
+    // Broadcast shop update to campaign (strip GM-only notes)
     const io = getSocketInstance();
     if (io) {
       const updatedShop = await prisma.shop.findUnique({
@@ -602,19 +602,19 @@ router.post('/:campaignId/shops/:shopId/sell', ...campaignMember, requireShopAcc
 
 /**
  * GET /api/campaigns/:campaignId/shops/:shopId/visits
- * Get visit history (DM sees all, player sees own)
+ * Get visit history (GM sees all, player sees own)
  */
 router.get('/:campaignId/shops/:shopId/visits', ...campaignMember, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId: _campaignId, shopId } = req.params;
     const userId = req.session.userId!;
     const { role } = req.campaignMembership!;
-    const isDM = role === 'DM';
+    const isGM = role === 'GM';
 
     const visits = await prisma.shopVisit.findMany({
       where: {
         shopId,
-        ...(isDM ? {} : { userId }),
+        ...(isGM ? {} : { userId }),
       },
       include: {
         user: { select: { id: true, displayName: true } },
@@ -632,19 +632,19 @@ router.get('/:campaignId/shops/:shopId/visits', ...campaignMember, requireShopAc
 
 /**
  * GET /api/campaigns/:campaignId/shops/:shopId/transactions
- * Get transaction history (DM sees all, player sees own)
+ * Get transaction history (GM sees all, player sees own)
  */
 router.get('/:campaignId/shops/:shopId/transactions', ...campaignMember, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId: _campaignId, shopId } = req.params;
     const userId = req.session.userId!;
     const { role } = req.campaignMembership!;
-    const isDM = role === 'DM';
+    const isGM = role === 'GM';
 
     const transactions = await prisma.shopTransaction.findMany({
       where: {
         shopId,
-        ...(isDM ? {} : { userId }),
+        ...(isGM ? {} : { userId }),
       },
       include: {
         user: { select: { id: true, displayName: true } },
@@ -666,9 +666,9 @@ router.get('/:campaignId/shops/:shopId/transactions', ...campaignMember, require
 
 /**
  * POST /api/campaigns/:campaignId/shops/:shopId/restock
- * Manual restock trigger (DM only)
+ * Manual restock trigger (GM only)
  */
-router.post('/:campaignId/shops/:shopId/restock', ...campaignDM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/shops/:shopId/restock', ...campaignGM, requireShopAccess, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId: _campaignId, shopId } = req.params;
 
@@ -693,7 +693,7 @@ router.post('/:campaignId/shops/:shopId/restock', ...campaignDM, requireShopAcce
       return res.status(400).json({ error: 'Restock Failed', message: result.error });
     }
 
-    // Broadcast update (strip DM-only notes)
+    // Broadcast update (strip GM-only notes)
     const io = getSocketInstance();
     if (io) {
       const updatedShop = await prisma.shop.findUnique({

@@ -13,7 +13,7 @@ import Button from '@/components/ui/Button';
 
 interface RoomToolProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   active: boolean;
   onDeactivate: () => void;
   mapWidth: number;
@@ -54,7 +54,7 @@ interface FloorTile {
 
 export default function RoomTool({
   mapId,
-  isDM,
+  isGM,
   active,
   onDeactivate,
   mapWidth,
@@ -264,7 +264,7 @@ export default function RoomTool({
 
   // Handle mouse down
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDM || !active) return;
+    if (!isGM || !active) return;
 
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -278,7 +278,7 @@ export default function RoomTool({
     setRectEnd(snapped);
     setDrawing(true);
     e.preventDefault();
-  }, [isDM, active, screenToGrid, snapPoint]);
+  }, [isGM, active, screenToGrid, snapPoint]);
 
   // Handle mouse move
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {

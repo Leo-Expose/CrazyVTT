@@ -4,13 +4,13 @@
  */
 
 import type {
-  DnD5eCharacterData,
-  DnD5eSavingThrow,
-  DnD5eSavingThrows,
-  DnD5eSkills,
-  DnD5eSpellSlot,
-  DnD5eSpellSlots,
-  DnD5eStats,
+  FifthEditionCharacterData,
+  FifthEditionSavingThrow,
+  FifthEditionSavingThrows,
+  FifthEditionSkills,
+  FifthEditionSpellSlot,
+  FifthEditionSpellSlots,
+  FifthEditionStats,
 } from '@/types/game-systems';
 import type { FeatureEntry } from '@/utils/featureEntries';
 
@@ -19,22 +19,22 @@ export interface ClassFeature {
   description: string;
   level: number;
   /** Optional: mechanical effect that can be applied programmatically */
-  effect?: (sheet: DnD5eCharacterData) => Partial<DnD5eCharacterData>;
+  effect?: (sheet: FifthEditionCharacterData) => Partial<FifthEditionCharacterData>;
 }
 
 export interface SavingThrowProficiency {
-  ability: keyof DnD5eStats;
+  ability: keyof FifthEditionStats;
 }
 
 export interface SkillProficiencyOption {
   /** Number of skills to choose */
   choose: number;
   /** Skills to choose from */
-  from: readonly (keyof DnD5eSkills)[];
+  from: readonly (keyof FifthEditionSkills)[];
 }
 
 export interface ClassSpellcasting {
-  ability: keyof DnD5eStats;
+  ability: keyof FifthEditionStats;
   /** Whether the class is a ritual caster */
   ritual?: boolean;
   /** Spell list source */
@@ -50,7 +50,7 @@ export interface ClassData {
   /** Hit die type (e.g., 'd8', 'd10', 'd12') */
   hitDie: string;
   /** Primary ability score */
-  primaryAbility: readonly (keyof DnD5eStats)[];
+  primaryAbility: readonly (keyof FifthEditionStats)[];
   /** Saving throw proficiencies */
   savingThrows: SavingThrowProficiency[];
   /** Armor proficiencies */
@@ -427,7 +427,7 @@ export const DND5E_CLASSES: ClassData[] = [
               cantrips: [],
               slots: { '1': { total: 2, expended: 0 }, '2': { total: 0, expended: 0 }, '3': { total: 0, expended: 0 }, '4': { total: 0, expended: 0 }, '5': { total: 0, expended: 0 }, '6': { total: 0, expended: 0 }, '7': { total: 0, expended: 0 }, '8': { total: 0, expended: 0 }, '9': { total: 0, expended: 0 } },
               spells: [],
-            } as DnD5eCharacterData['spellcasting'],
+            } as FifthEditionCharacterData['spellcasting'],
           }),
         },
         {
@@ -610,7 +610,7 @@ export const DND5E_CLASSES: ClassData[] = [
           14: [
             {
               name: 'Peerless Skill',
-              description: 'When you make an ability check, you can expend one use of Bardic Inspiration. Roll a Bardic Inspiration die and add the number rolled to your ability check. You can choose to do so after you roll the die for the ability check, but before the DM tells you whether you succeed or fail.',
+              description: 'When you make an ability check, you can expend one use of Bardic Inspiration. Roll a Bardic Inspiration die and add the number rolled to your ability check. You can choose to do so after you roll the die for the ability check, but before the GM tells you whether you succeed or fail.',
               level: 14,
             },
           ],
@@ -685,7 +685,7 @@ export const DND5E_CLASSES: ClassData[] = [
 // CLERIC SPELLCASTING EFFECT
 // ============================================
 
-const clericSpellcastingEffect = (sheet: DnD5eCharacterData) => ({
+const clericSpellcastingEffect = (sheet: FifthEditionCharacterData) => ({
   spellcasting: {
     ability: 'wisdom',
     spellSaveDC: 8 + (sheet.stats?.wisdom?.modifier || 0) + (sheet.proficiencyBonus || 2),
@@ -695,7 +695,7 @@ const clericSpellcastingEffect = (sheet: DnD5eCharacterData) => ({
     cantrips: [],
     slots: { '1': { total: 2, expended: 0 }, '2': { total: 0, expended: 0 }, '3': { total: 0, expended: 0 }, '4': { total: 0, expended: 0 }, '5': { total: 0, expended: 0 }, '6': { total: 0, expended: 0 }, '7': { total: 0, expended: 0 }, '8': { total: 0, expended: 0 }, '9': { total: 0, expended: 0 } },
     spells: [],
-  } as DnD5eCharacterData['spellcasting'],
+  } as FifthEditionCharacterData['spellcasting'],
 });
 
 // ============================================
@@ -793,7 +793,7 @@ const clericClass: ClassData = {
     10: [
       {
         name: 'Divine Intervention',
-        description: 'Beginning at 10th level, you can call on your deity to intervene on your behalf when your need is great. As an action, describe the assistance you seek and roll percentile dice. If you roll a number equal to or lower than your cleric level, your deity intervenes. The DM chooses the nature of the intervention; the effect of any cleric spell or cleric domain spell would be appropriate. If your deity intervenes, you can\'t use this feature again for 7 days. Otherwise, you can use it again after you finish a long rest.',
+        description: 'Beginning at 10th level, you can call on your deity to intervene on your behalf when your need is great. As an action, describe the assistance you seek and roll percentile dice. If you roll a number equal to or lower than your cleric level, your deity intervenes. The GM chooses the nature of the intervention; the effect of any cleric spell or cleric domain spell would be appropriate. If your deity intervenes, you can\'t use this feature again for 7 days. Otherwise, you can use it again after you finish a long rest.',
         level: 10,
       },
     ],
@@ -986,17 +986,17 @@ export function getAllClasses(): ClassData[] {
   return DND5E_CLASSES;
 }
 
-const DEFAULT_SAVING_THROW: DnD5eSavingThrow = { proficient: false, bonus: 0 };
+const DEFAULT_SAVING_THROW: FifthEditionSavingThrow = { proficient: false, bonus: 0 };
 const SPELL_LEVEL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
-function toSpellSlots(counts?: Record<string, number>, existing?: DnD5eSpellSlots): DnD5eSpellSlots {
-  const slots = {} as Record<(typeof SPELL_LEVEL_KEYS)[number], DnD5eSpellSlot>;
+function toSpellSlots(counts?: Record<string, number>, existing?: FifthEditionSpellSlots): FifthEditionSpellSlots {
+  const slots = {} as Record<(typeof SPELL_LEVEL_KEYS)[number], FifthEditionSpellSlot>;
   for (const level of SPELL_LEVEL_KEYS) {
     const prev = existing?.[level];
     const total = counts?.[level] ?? prev?.total ?? 0;
     slots[level] = { total, expended: prev?.expended ?? 0 };
   }
-  return slots as DnD5eSpellSlots;
+  return slots as FifthEditionSpellSlots;
 }
 
 function hasFeatureNamed(list: Array<string | FeatureEntry>, name: string): boolean {
@@ -1004,8 +1004,8 @@ function hasFeatureNamed(list: Array<string | FeatureEntry>, name: string): bool
 }
 
 /** Apply a class's level 1 features to a character sheet */
-export function applyClassToSheet(sheet: DnD5eCharacterData, classData: ClassData, subclass?: SubclassData): Partial<DnD5eCharacterData> {
-  const updates: Partial<DnD5eCharacterData> = {};
+export function applyClassToSheet(sheet: FifthEditionCharacterData, classData: ClassData, subclass?: SubclassData): Partial<FifthEditionCharacterData> {
+  const updates: Partial<FifthEditionCharacterData> = {};
 
   // Apply hit die (stored in hitDice array)
   updates.hitDice = [{
@@ -1045,7 +1045,7 @@ export function applyClassToSheet(sheet: DnD5eCharacterData, classData: ClassDat
 
   // Apply saving throw proficiencies
   if (classData.savingThrows.length > 0) {
-    const savingThrows: DnD5eSavingThrows = {
+    const savingThrows: FifthEditionSavingThrows = {
       strength: { ...DEFAULT_SAVING_THROW, ...sheet.savingThrows?.strength },
       dexterity: { ...DEFAULT_SAVING_THROW, ...sheet.savingThrows?.dexterity },
       constitution: { ...DEFAULT_SAVING_THROW, ...sheet.savingThrows?.constitution },
@@ -1117,8 +1117,8 @@ export function applyClassToSheet(sheet: DnD5eCharacterData, classData: ClassDat
 }
 
 /** Apply class features for a specific level */
-export function applyClassLevelFeatures(sheet: DnD5eCharacterData, classData: ClassData, level: number, subclass?: SubclassData): Partial<DnD5eCharacterData> {
-  const updates: Partial<DnD5eCharacterData> = {};
+export function applyClassLevelFeatures(sheet: FifthEditionCharacterData, classData: ClassData, level: number, subclass?: SubclassData): Partial<FifthEditionCharacterData> {
+  const updates: Partial<FifthEditionCharacterData> = {};
 
   // Update hit dice for this class (or append if missing)
   const nextHitDie = {

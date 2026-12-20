@@ -31,7 +31,7 @@ import { drawDrawingPreviews } from './layers/drawDrawings';
 
 interface MapDrawingToolsProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   mapControls: ReturnType<typeof import('@/hooks/useMapControls').useMapControls>;
   markDirty: (...layers: string[]) => void;
   currentMap: {
@@ -92,7 +92,7 @@ const DEFAULT_GRID_SETTINGS: GridSettings = {
 
 export function MapDrawingTools({
   mapId,
-  isDM,
+  isGM,
   mapControls,
   markDirty,
   currentMap,
@@ -122,9 +122,9 @@ export function MapDrawingTools({
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [selectedTile, setSelectedTile] = useState<{ tile: Record<string, unknown>; variant: TileVariant } | null>(null);
   
-  // Use ref for isDM to avoid stale closures
-  const isDMRef = useRef(isDM);
-  isDMRef.current = isDM;
+  // Use ref for isGM to avoid stale closures
+  const isGMRef = useRef(isGM);
+  isGMRef.current = isGM;
 
   // Initialize layers
   useEffect(() => {
@@ -328,12 +328,12 @@ export function MapDrawingTools({
         previews: drawingPreviews as unknown as Parameters<typeof drawDrawingPreviews>[1]['previews'],
         now: Date.now(),
         reducedMotion: false,
-        showDmOnly: isDM,
+        showGmOnly: isGM,
         laser: false,
       },
       viewport,
     );
-  }, [drawingPreviews, viewport, currentMap, isDM]);
+  }, [drawingPreviews, viewport, currentMap, isGM]);
 
   // Return the UI components and render function
   return {

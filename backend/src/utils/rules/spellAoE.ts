@@ -65,7 +65,7 @@ export interface AffectedTokenResult {
  * Default spell templates per system
  */
 export const DEFAULT_SPELL_TEMPLATES: Record<string, AoETemplateDefinition[]> = {
-  DND_5E: [
+  FIFTH_EDITION: [
     {
       id: 'dnd5e-fireball',
       name: 'Fireball',
@@ -137,7 +137,7 @@ export const DEFAULT_SPELL_TEMPLATES: Record<string, AoETemplateDefinition[]> = 
       isDefault: true,
     },
   ],
-  PATHFINDER_2E: [
+  FANTASY_D20: [
     {
       id: 'pf2e-fireball',
       name: 'Fireball',

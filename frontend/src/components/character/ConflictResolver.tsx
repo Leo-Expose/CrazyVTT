@@ -132,7 +132,7 @@ export function ConflictResolver({
               <Flag className="w-6 h-6 text-warning-ink mx-auto" />
               <span className="font-medium text-warning-ink">Force</span>
               <span className="text-xs text-ink-muted text-center">
-                Let the DM decide
+                Let the GM decide
               </span>
             </Button>
           </div>
@@ -140,13 +140,13 @@ export function ConflictResolver({
           {/* Descriptions */}
           <div className="grid grid-cols-3 gap-3 text-xs text-ink-muted">
             <div className="text-center p-2 bg-success/5 rounded">
-              Accepts the DM's suggested value for this field.
+              Accepts the GM's suggested value for this field.
             </div>
             <div className="text-center p-2 bg-danger/5 rounded">
               Keeps your current value, dismissing the conflict.
             </div>
             <div className="text-center p-2 bg-warning/5 rounded">
-              Escalates to the DM for a final decision.
+              Escalates to the GM for a final decision.
             </div>
           </div>
         </div>

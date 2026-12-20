@@ -1,6 +1,6 @@
 /**
  * Character Creation Proposal & Approval Service
- * PRD §8.2: "Player proposes -> DM approves/rejects/edits -> real-time sync"
+ * PRD §8.2: "Player proposes -> GM approves/rejects/edits -> real-time sync"
  */
 
 import logger from '../utils/logger';

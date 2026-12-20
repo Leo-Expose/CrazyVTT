@@ -4,7 +4,8 @@
  * with atomic transactions, audit trail, and permission controls.
  */
 
-import { PartyResourcePool, PartyResourceTransaction, GameSystem, Prisma } from '@prisma/client';
+import { GameSystem } from '../../game-systems';
+import { PartyResourcePool, PartyResourceTransaction, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { patchSchema } from '../../validators/patchSchema';
 import { prisma } from '../../config/database';
@@ -163,7 +164,7 @@ export async function createPool(data: z.infer<typeof createPoolSchema>): Promis
 }
 
 /**
- * Update pool settings (DM only)
+ * Update pool settings (GM only)
  */
 export async function updatePool(poolId: string, data: z.infer<typeof updatePoolSchema>): Promise<PartyResourcePool> {
   const validated = updatePoolSchema.parse(data);
@@ -186,7 +187,7 @@ export async function updatePool(poolId: string, data: z.infer<typeof updatePool
 }
 
 /**
- * Delete a pool (DM only, must be empty or force)
+ * Delete a pool (GM only, must be empty or force)
  */
 export async function deletePool(poolId: string, force: boolean = false): Promise<void> {
   const pool = await prisma.partyResourcePool.findUnique({
@@ -533,7 +534,7 @@ export async function withdrawFromPool(
 }
 
 /**
- * DM adjusts pool directly (any amount, any direction)
+ * GM adjusts pool directly (any amount, any direction)
  */
 export async function adjustPool(
   poolId: string,
@@ -576,7 +577,7 @@ export async function adjustPool(
     await tx.partyResourceTransaction.create({
       data: {
         poolId,
-        characterId: null, // DM adjustment
+        characterId: null, // GM adjustment
         type: 'DM_ADJUST',
         cp: amounts.cp,
         sp: amounts.sp,
@@ -598,7 +599,7 @@ export async function adjustPool(
 }
 
 /**
- * DM spends from pool (shop, services, etc.)
+ * GM spends from pool (shop, services, etc.)
  */
 export async function spendFromPool(
   poolId: string,
@@ -755,17 +756,16 @@ export async function depositLootToPool(
  */
 export function formatPoolCurrency(
   currency: PoolCurrencyAmount,
-  gameSystem: GameSystem = GameSystem.DND_5E
+  gameSystem: string = GameSystem.FIFTH_EDITION
 ): FormattedPoolCurrency {
   const parts: string[] = [];
   const shortParts: string[] = [];
   let totalInLowest: number;
 
   switch (gameSystem) {
-    case GameSystem.DND_5E_2024:
-    case GameSystem.DND_5E:
-    case GameSystem.PATHFINDER_2E: {
-      const rates = gameSystem === GameSystem.PATHFINDER_2E ? { CP: 1, SP: 10, GP: 100, PP: 1000 } : { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };
+    case GameSystem.FIFTH_EDITION:
+    case GameSystem.FANTASY_D20: {
+      const rates = gameSystem === GameSystem.FANTASY_D20 ? { CP: 1, SP: 10, GP: 100, PP: 1000 } : { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };
       totalInLowest = 
         currency.cp * rates.CP +
         currency.sp * rates.SP +
@@ -780,12 +780,12 @@ export function formatPoolCurrency(
       if (currency.cp > 0) { parts.push(`${currency.cp}cp`); shortParts.push(`${currency.cp}cp`); }
       break;
     }
-    case GameSystem.SHADOWRUN_6E: {
+    case 'SHADOWRUN_6E': {
       totalInLowest = currency.nuyen;
       if (currency.nuyen > 0) { parts.push(`${currency.nuyen.toLocaleString()}¥`); shortParts.push(`${currency.nuyen.toLocaleString()}¥`); }
       break;
     }
-    case GameSystem.CALL_OF_CTHULHU_7E: {
+    case GameSystem.HORROR_D100: {
       totalInLowest = Math.round(currency.cash * 100); // cents
       if (currency.cash > 0) { parts.push(`$${currency.cash.toFixed(2)}`); shortParts.push(`$${currency.cash.toFixed(2)}`); }
       break;

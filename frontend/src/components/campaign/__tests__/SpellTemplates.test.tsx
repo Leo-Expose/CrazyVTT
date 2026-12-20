@@ -5,7 +5,7 @@ import { SpellCastReviewModal } from '../SpellCastReviewModal';
 import { DEFAULT_SPELL_TEMPLATES } from '../../../utils/rules/spellAoE';
 
 describe('SpellTemplatePlacer Component', () => {
-  const mockTemplate = DEFAULT_SPELL_TEMPLATES.DND_5E[0]; // Fireball
+  const mockTemplate = DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION[0]; // Fireball
 
   it('renders correctly when active', () => {
     const onSelectTemplate = vi.fn();
@@ -84,7 +84,7 @@ describe('SpellCastReviewModal Component', () => {
     );
 
     expect(screen.getByTestId('spell-cast-review-modal')).toBeInTheDocument();
-    expect(screen.getByText('DM Review: Fireball')).toBeInTheDocument();
+    expect(screen.getByText('GM Review: Fireball')).toBeInTheDocument();
     expect(screen.getByText('Orc Boss')).toBeInTheDocument();
 
     // Toggle save to success (half damage)

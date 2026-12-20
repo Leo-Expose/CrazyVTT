@@ -26,7 +26,7 @@ export interface RollRequest {
   /** Link to a previous roll this supersedes (for reroll chains) */
   rerollOf?: string;
   rerollReason?: RerollReason;
-  /** DM-forced mode override — bypasses campaign default */
+  /** GM-forced mode override — bypasses campaign default */
   forcedMode?: DiceMode;
 }
 
@@ -249,7 +249,7 @@ export class DiceRollService {
     });
   }
 
-  /** Set a campaign's dice mode (DM-only action; auth enforced at handler). */
+  /** Set a campaign's dice mode (GM-only action; auth enforced at handler). */
   async setCampaignMode(campaignId: string, mode: DiceMode): Promise<void> {
     await prisma.campaign.update({
       where: { id: campaignId },

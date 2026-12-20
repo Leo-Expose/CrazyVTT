@@ -5,9 +5,9 @@
 
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { GameSystem } from '@prisma/client';
+import { GameSystem } from '../game-systems';
 import { requireAuth } from '../middleware/auth';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
 import {
@@ -152,7 +152,7 @@ router.get('/:campaignId/pool', campaignMember, async (req: AuthenticatedRequest
       where: { id: campaignId },
       select: { gameSystem: true },
     });
-    const gameSystem = campaign?.gameSystem || GameSystem.DND_5E;
+    const gameSystem = campaign?.gameSystem || GameSystem.FIFTH_EDITION;
 
     const poolsWithFormat = pools.map(pool => ({
       ...pool,
@@ -172,9 +172,9 @@ router.get('/:campaignId/pool', campaignMember, async (req: AuthenticatedRequest
 /**
  * POST /api/campaigns/:campaignId/pool
  * Create a new resource pool
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/pool', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/pool', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = createPoolSchema.parse(req.body);
@@ -203,7 +203,7 @@ router.post('/:campaignId/pool', campaignDM, async (req: AuthenticatedRequest, r
       where: { id: campaignId },
       select: { gameSystem: true },
     });
-    const gameSystem = campaign?.gameSystem || GameSystem.DND_5E;
+    const gameSystem = campaign?.gameSystem || GameSystem.FIFTH_EDITION;
 
     const formatted = formatPoolCurrency({
       cp: pool.cp, sp: pool.sp, ep: pool.ep, gp: pool.gp, pp: pool.pp,
@@ -243,7 +243,7 @@ router.get('/:campaignId/pool/:poolId', campaignMember, async (req: Authenticate
       where: { id: req.params.campaignId },
       select: { gameSystem: true },
     });
-    const gameSystem = campaign?.gameSystem || GameSystem.DND_5E;
+    const gameSystem = campaign?.gameSystem || GameSystem.FIFTH_EDITION;
 
     const formatted = formatPoolCurrency({
       cp: pool.cp, sp: pool.sp, ep: pool.ep, gp: pool.gp, pp: pool.pp,
@@ -260,9 +260,9 @@ router.get('/:campaignId/pool/:poolId', campaignMember, async (req: Authenticate
 /**
  * PATCH /api/campaigns/:campaignId/pool/:poolId
  * Update pool settings (name, description, allowPlayerWithdraw, isDefault)
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.patch('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/pool/:poolId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { poolId } = req.params;
     if (!(await poolBelongsToCampaign(poolId, req.params.campaignId))) return res.status(404).json({ error: 'Pool not found' });
@@ -297,9 +297,9 @@ router.patch('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedR
 /**
  * DELETE /api/campaigns/:campaignId/pool/:poolId
  * Delete a pool (must be empty or force=true)
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.delete('/:campaignId/pool/:poolId', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/pool/:poolId', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { poolId } = req.params;
     if (!(await poolBelongsToCampaign(poolId, req.params.campaignId))) return res.status(404).json({ error: 'Pool not found' });
@@ -364,7 +364,7 @@ router.get('/:campaignId/pool/:poolId/transactions', campaignMember, async (req:
 /**
  * POST /api/campaigns/:campaignId/pool/:poolId/contribute
  * Character contributes currency to pool
- * Requires: Campaign membership (character owner or DM)
+ * Requires: Campaign membership (character owner or GM)
  */
 router.post('/:campaignId/pool/:poolId/contribute', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -375,7 +375,7 @@ router.post('/:campaignId/pool/:poolId/contribute', campaignMember, async (req: 
     const userRole = req.campaignMembership!.role;
     if (userRole === 'SPECTATOR') return res.status(403).json({ error: 'Forbidden' });
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: validated.characterId },
       select: { campaignId: true, userId: true },
@@ -385,8 +385,8 @@ router.post('/:campaignId/pool/:poolId/contribute', campaignMember, async (req: 
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    // Only character owner or DM can contribute
-    if (character.userId !== userId && userRole !== 'DM') {
+    // Only character owner or GM can contribute
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only contribute your own character\'s currency' });
     }
 
@@ -415,7 +415,7 @@ router.post('/:campaignId/pool/:poolId/contribute', campaignMember, async (req: 
 /**
  * POST /api/campaigns/:campaignId/pool/:poolId/withdraw
  * Character withdraws currency from pool
- * Requires: Campaign membership (character owner or DM), pool allows player withdraw
+ * Requires: Campaign membership (character owner or GM), pool allows player withdraw
  */
 router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -435,11 +435,11 @@ router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: Au
       return res.status(404).json({ error: 'Pool not found' });
     }
 
-    if (!pool.allowPlayerWithdraw && userRole !== 'DM') {
+    if (!pool.allowPlayerWithdraw && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'Player withdrawals are not allowed for this pool' });
     }
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: validated.characterId },
       select: { campaignId: true, userId: true },
@@ -449,8 +449,8 @@ router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: Au
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    // Only character owner or DM can withdraw
-    if (character.userId !== userId && userRole !== 'DM') {
+    // Only character owner or GM can withdraw
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only withdraw to your own character' });
     }
 
@@ -478,10 +478,10 @@ router.post('/:campaignId/pool/:poolId/withdraw', campaignMember, async (req: Au
 
 /**
  * POST /api/campaigns/:campaignId/pool/:poolId/adjust
- * DM adjusts pool directly
- * Requires: Campaign DM role
+ * GM adjusts pool directly
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/pool/:poolId/adjust', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/pool/:poolId/adjust', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, poolId } = req.params;
     if (!(await poolBelongsToCampaign(poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
@@ -513,10 +513,10 @@ router.post('/:campaignId/pool/:poolId/adjust', campaignDM, async (req: Authenti
 
 /**
  * POST /api/campaigns/:campaignId/pool/:poolId/spend
- * DM spends from pool (shop, services, etc.)
- * Requires: Campaign DM role
+ * GM spends from pool (shop, services, etc.)
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/pool/:poolId/spend', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/pool/:poolId/spend', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId, poolId } = req.params;
     if (!(await poolBelongsToCampaign(poolId, campaignId))) return res.status(404).json({ error: 'Pool not found' });
@@ -549,9 +549,9 @@ router.post('/:campaignId/pool/:poolId/spend', campaignDM, async (req: Authentic
 /**
  * POST /api/campaigns/:campaignId/pool/loot-deposit
  * Deposit completed loot distribution into pool
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/pool/loot-deposit', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/pool/loot-deposit', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = lootDepositSchema.parse(req.body);

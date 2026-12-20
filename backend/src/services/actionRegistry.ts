@@ -1,6 +1,6 @@
 import { Prisma, CharacterAction } from '@prisma/client';
 import { prisma } from '../config/database';
-import type { DnD5eCharacterData } from '../validators/game-systems';
+import type { FifthEditionCharacterData } from '../validators/game-systems';
 
 /**
  * Action Registry Service
@@ -36,7 +36,7 @@ export async function buildActionRegistry(characterId: string): Promise<Characte
   }
 
   const actions: ActionRecord[] = [];
-  if (character.gameSystem === 'DND_5E') {
+  if (character.gameSystem === 'FIFTH_EDITION') {
     const data = character.data as unknown as RegistryCharacterData;
     actions.push(...extractDnd5eActions(data, 0));
   }
@@ -133,7 +133,7 @@ interface LegacyActionItem {
   chargeEffect?: unknown;
 }
 
-type RegistryCharacterData = Omit<DnD5eCharacterData, 'inventory'> & {
+type RegistryCharacterData = Omit<FifthEditionCharacterData, 'inventory'> & {
   spells?: LegacyActionSpell[];
   features?: LegacyActionFeature[];
   inventory?: LegacyActionItem[];
@@ -165,9 +165,10 @@ function extractDnd5eActions(data: RegistryCharacterData, baseSortOrder: number)
       });
   }
 
-  // Spells
-  if (data.spells && Array.isArray(data.spells)) {
-    for (const spell of data.spells) {
+  // Current sheets nest prepared spells. Earlier sheets kept them at the top level.
+  const spells = data.spellcasting?.spells ?? data.spells;
+  if (Array.isArray(spells)) {
+    for (const spell of spells) {
       if (!spell.name || !spell.prepared) continue;
       
       const spellAction = extractSpellAction(spell, data, sortOrder++);
@@ -211,12 +212,12 @@ function extractSpellAction(spell: LegacyActionSpell, data: RegistryCharacterDat
   const spellLevel = spell.level ?? 0;
   
   // Determine spell attack bonus / save DC
-  const spellcastingAbility = data.spellcastingAbility || 'intelligence';
+  const spellcastingAbility = data.spellcasting?.ability || data.spellcastingAbility || 'intelligence';
   const proficiencyBonus = data.proficiencyBonus ?? 2;
   const abilityKey = spellcastingAbility as keyof typeof data.stats;
   const abilityMod = data.stats?.[abilityKey]?.modifier ?? 0;
-  const spellAttackBonus = proficiencyBonus + abilityMod;
-  const spellSaveDC = 8 + proficiencyBonus + abilityMod;
+  const spellAttackBonus = data.spellcasting?.spellAttackBonus ?? (proficiencyBonus + abilityMod);
+  const spellSaveDC = data.spellcasting?.spellSaveDC ?? (8 + proficiencyBonus + abilityMod);
 
   let type: 'SPELL_ATTACK' | 'SPELL_SAVE' | 'SPELL_AOE' = 'SPELL_ATTACK';
   let cost: 'ACTION' | 'BONUS_ACTION' | 'REACTION' = 'ACTION';

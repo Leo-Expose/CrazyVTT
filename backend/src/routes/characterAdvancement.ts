@@ -5,7 +5,7 @@
 
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { campaignMember, campaignDM } from '../middleware/compose';
+import { campaignMember, campaignGM } from '../middleware/compose';
 import { AuthenticatedRequest } from '../middleware/rbac';
 import { prisma } from '../config/database';
 import {
@@ -84,7 +84,7 @@ function handleZodError(error: unknown, res: Response): boolean {
 /**
  * GET /api/campaigns/:campaignId/characters/:characterId/advancement
  * Get character advancement data
- * Requires: Campaign membership (owner or DM)
+ * Requires: Campaign membership (owner or GM)
  */
 router.get('/:campaignId/characters/:characterId/advancement', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -92,7 +92,7 @@ router.get('/:campaignId/characters/:characterId/advancement', campaignMember, a
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: characterId },
       select: { campaignId: true, userId: true },
@@ -102,7 +102,7 @@ router.get('/:campaignId/characters/:characterId/advancement', campaignMember, a
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    if (character.userId !== userId && userRole !== 'DM') {
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only view your own character\'s advancement' });
     }
 
@@ -117,9 +117,9 @@ router.get('/:campaignId/characters/:characterId/advancement', campaignMember, a
 /**
  * POST /api/campaigns/:campaignId/characters/:characterId/advancement/xp
  * Award XP to a character
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/characters/:characterId/advancement/xp', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/advancement/xp', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = awardXpSchema.parse({ characterId: req.params.characterId, ...req.body });
@@ -154,9 +154,9 @@ router.post('/:campaignId/characters/:characterId/advancement/xp', campaignDM, a
 /**
  * POST /api/campaigns/:campaignId/characters/advancement/xp/bulk
  * Award XP to multiple characters at once
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/characters/advancement/xp/bulk', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/advancement/xp/bulk', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = bulkAwardXpSchema.parse(req.body);
@@ -189,9 +189,9 @@ router.post('/:campaignId/characters/advancement/xp/bulk', campaignDM, async (re
 /**
  * POST /api/campaigns/:campaignId/characters/:characterId/advancement/milestone
  * Award milestone level (bypass XP)
- * Requires: Campaign DM role
+ * Requires: Campaign GM role
  */
-router.post('/:campaignId/characters/:characterId/advancement/milestone', campaignDM, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/advancement/milestone', campaignGM, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { campaignId } = req.params;
     const validated = awardMilestoneSchema.parse({ characterId: req.params.characterId, ...req.body });
@@ -226,7 +226,7 @@ router.post('/:campaignId/characters/:characterId/advancement/milestone', campai
 /**
  * GET /api/campaigns/:campaignId/characters/:characterId/advancement/level-up/preview
  * Get level-up preview with all choices
- * Requires: Campaign membership (owner or DM)
+ * Requires: Campaign membership (owner or GM)
  */
 router.get('/:campaignId/characters/:characterId/advancement/level-up/preview', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -234,7 +234,7 @@ router.get('/:campaignId/characters/:characterId/advancement/level-up/preview', 
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: characterId },
       select: { campaignId: true, userId: true },
@@ -244,7 +244,7 @@ router.get('/:campaignId/characters/:characterId/advancement/level-up/preview', 
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    if (character.userId !== userId && userRole !== 'DM') {
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only view your own character\'s level-up preview' });
     }
 
@@ -263,7 +263,7 @@ router.get('/:campaignId/characters/:characterId/advancement/level-up/preview', 
 /**
  * POST /api/campaigns/:campaignId/characters/:characterId/advancement/level-up/confirm
  * Confirm level-up choices
- * Requires: Campaign membership (owner or DM)
+ * Requires: Campaign membership (owner or GM)
  */
 router.post('/:campaignId/characters/:characterId/advancement/level-up/confirm', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -272,7 +272,7 @@ router.post('/:campaignId/characters/:characterId/advancement/level-up/confirm',
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: characterId },
       select: { campaignId: true, userId: true },
@@ -282,7 +282,7 @@ router.post('/:campaignId/characters/:characterId/advancement/level-up/confirm',
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    if (character.userId !== userId && userRole !== 'DM') {
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only confirm level up for your own character' });
     }
 
@@ -302,7 +302,7 @@ router.post('/:campaignId/characters/:characterId/advancement/level-up/confirm',
 /**
  * POST /api/campaigns/:campaignId/characters/:characterId/advancement/hp-roll
  * Roll hit points for level up
- * Requires: Campaign membership (owner or DM)
+ * Requires: Campaign membership (owner or GM)
  */
 router.post('/:campaignId/characters/:characterId/advancement/hp-roll', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -311,7 +311,7 @@ router.post('/:campaignId/characters/:characterId/advancement/hp-roll', campaign
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: characterId },
       select: { campaignId: true, userId: true },
@@ -321,7 +321,7 @@ router.post('/:campaignId/characters/:characterId/advancement/hp-roll', campaign
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    if (character.userId !== userId && userRole !== 'DM') {
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only roll HP for your own character' });
     }
 
@@ -338,7 +338,7 @@ router.post('/:campaignId/characters/:characterId/advancement/hp-roll', campaign
 /**
  * GET /api/campaigns/:campaignId/characters/:characterId/advancement/log
  * Get advancement log
- * Requires: Campaign membership (owner or DM)
+ * Requires: Campaign membership (owner or GM)
  */
 router.get('/:campaignId/characters/:characterId/advancement/log', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -346,7 +346,7 @@ router.get('/:campaignId/characters/:characterId/advancement/log', campaignMembe
     const userId = req.session.userId!;
     const userRole = req.campaignMembership!.role;
 
-    // Verify character belongs to this campaign and user owns it (or is DM)
+    // Verify character belongs to this campaign and user owns it (or is GM)
     const character = await prisma.character.findUnique({
       where: { id: characterId },
       select: { campaignId: true, userId: true },
@@ -356,7 +356,7 @@ router.get('/:campaignId/characters/:characterId/advancement/log', campaignMembe
       return res.status(404).json({ error: 'Character not found in this campaign' });
     }
 
-    if (character.userId !== userId && userRole !== 'DM') {
+    if (character.userId !== userId && userRole !== 'GM') {
       return res.status(403).json({ error: 'Forbidden', message: 'You can only view your own character\'s advancement log' });
     }
 

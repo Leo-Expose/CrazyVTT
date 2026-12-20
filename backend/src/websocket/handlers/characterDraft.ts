@@ -174,7 +174,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Check if user can view this character (owner, DM, or campaign member)
+      // Check if user can view this character (owner, GM, or campaign member)
       const membership = await prisma.campaignMembership.findUnique({
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
@@ -184,8 +184,8 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Owner, DM, or player can view
-      const canView = character.userId === userId || membership.role === 'DM' || membership.role === 'PLAYER';
+      // Owner, GM, or player can view
+      const canView = character.userId === userId || membership.role === 'GM' || membership.role === 'PLAYER';
       if (!canView) {
         socket.emit('error', { message: 'You do not have permission to view this character' });
         return;
@@ -297,14 +297,14 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Check permissions: owner or DM can edit
+      // Check permissions: owner or GM can edit
       const membership = await prisma.campaignMembership.findUnique({
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
       const isOwner = character.userId === userId;
-      const isDM = membership?.role === 'DM';
-      const canEdit = isOwner || isDM;
+      const isGM = membership?.role === 'GM';
+      const canEdit = isOwner || isGM;
 
       if (!canEdit) {
         socket.emit('error', { message: 'You do not have permission to edit this character' });
@@ -312,7 +312,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
       }
 
       // Apply patch
-      const changeType = isDM ? ChangeType.DM_OVERRIDE : ChangeType.PLAYER_EDIT;
+      const changeType = isGM ? ChangeType.DM_OVERRIDE : ChangeType.PLAYER_EDIT;
       const result = await applyPatchToDraft(characterId, patches, version, userId, changeType, note);
 
       // Broadcast to all in draft room
@@ -347,7 +347,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
   });
 
   /**
-   * CHARACTER:DRAFT:LOCK - DM locks a field
+   * CHARACTER:DRAFT:LOCK - GM locks a field
    */
   socket.on('character:draft:lock', async (data: LockFieldData) => {
     try {
@@ -364,7 +364,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Verify character and DM permission
+      // Verify character and GM permission
       const character = await prisma.character.findUnique({
         where: { id: characterId },
         select: { campaignId: true },
@@ -379,8 +379,8 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
-      if (membership?.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can lock fields' });
+      if (membership?.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can lock fields' });
         return;
       }
 
@@ -404,7 +404,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
   });
 
   /**
-   * CHARACTER:DRAFT:UNLOCK - DM unlocks a field
+   * CHARACTER:DRAFT:UNLOCK - GM unlocks a field
    */
   socket.on('character:draft:unlock', async (data: UnlockFieldData) => {
     try {
@@ -421,7 +421,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Verify character and DM permission
+      // Verify character and GM permission
       const character = await prisma.character.findUnique({
         where: { id: characterId },
         select: { campaignId: true },
@@ -436,8 +436,8 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
-      if (membership?.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can unlock fields' });
+      if (membership?.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can unlock fields' });
         return;
       }
 
@@ -461,7 +461,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
   });
 
   /**
-   * CHARACTER:DRAFT:SUGGEST - DM suggests a change
+   * CHARACTER:DRAFT:SUGGEST - GM suggests a change
    */
   socket.on('character:draft:suggest', async (data: SuggestChangeData) => {
     try {
@@ -478,7 +478,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Verify character and DM permission
+      // Verify character and GM permission
       const character = await prisma.character.findUnique({
         where: { id: characterId },
         select: { campaignId: true },
@@ -493,8 +493,8 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
-      if (membership?.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can suggest changes' });
+      if (membership?.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can suggest changes' });
         return;
       }
 
@@ -518,7 +518,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
   });
 
   /**
-   * CHARACTER:DRAFT:OVERRIDE - DM forces a change
+   * CHARACTER:DRAFT:OVERRIDE - GM forces a change
    */
   socket.on('character:draft:override', async (data: OverrideFieldData) => {
     try {
@@ -535,7 +535,7 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Verify character and DM permission
+      // Verify character and GM permission
       const character = await prisma.character.findUnique({
         where: { id: characterId },
         select: { campaignId: true },
@@ -550,8 +550,8 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
-      if (membership?.role !== 'DM') {
-        socket.emit('error', { message: 'Only DMs can override fields' });
+      if (membership?.role !== 'GM') {
+        socket.emit('error', { message: 'Only GMs can override fields' });
         return;
       }
 
@@ -603,16 +603,16 @@ export function registerCharacterDraftHandlers(io: Server, socket: Authenticated
         return;
       }
 
-      // Only character owner or DM can resolve conflicts
+      // Only character owner or GM can resolve conflicts
       const membership = await prisma.campaignMembership.findUnique({
         where: { userId_campaignId: { userId, campaignId: socket.campaignId } },
       });
 
       const isOwner = character.userId === userId;
-      const isDM = membership?.role === 'DM';
+      const isGM = membership?.role === 'GM';
 
-      if (!isOwner && !isDM) {
-        socket.emit('error', { message: 'Only the character owner or DM can resolve conflicts' });
+      if (!isOwner && !isGM) {
+        socket.emit('error', { message: 'Only the character owner or GM can resolve conflicts' });
         return;
       }
 

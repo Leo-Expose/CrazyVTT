@@ -8,3 +8,4 @@ export { default as Field, type FieldProps, type FieldControlProps } from './Fie
 export { default as Tooltip, type TooltipProps } from './Tooltip';
 
 export { Checkbox, Tabs, TabList, Tab, TabPanel } from './FeaturePrimitives';
+export { default as Switch, type SwitchProps } from './Switch';

@@ -265,7 +265,7 @@ export const ShopBuilder: React.FC<ShopBuilderProps> = ({ campaignId, shopId, on
     if (!shopId || !notesModalItem) return;
     try {
       await updateShopItem(shopId, notesModalItem.id, { notes: itemNotes.trim() || null });
-      showToast('DM Notes updated', 'success');
+      showToast('GM Notes updated', 'success');
       setNotesModalItem(null);
     } catch {
       showToast('Failed to save notes', 'error');
@@ -588,7 +588,7 @@ export const ShopBuilder: React.FC<ShopBuilderProps> = ({ campaignId, shopId, on
                                     setItemNotes(item.notes || '');
                                   }}
                                   className={item.notes ? 'text-brand-ink' : 'text-ink-muted hover:text-ink'}
-                                  title={item.notes ? 'Edit DM notes' : 'Add DM notes'}
+                                  title={item.notes ? 'Edit GM notes' : 'Add GM notes'}
                                 >
                                   <Lock className="w-3.5 h-3.5" />
                                 </button>
@@ -824,12 +824,12 @@ export const ShopBuilder: React.FC<ShopBuilderProps> = ({ campaignId, shopId, on
         </Modal>
       )}
 
-      {/* DM Notes Modal */}
+      {/* GM Notes Modal */}
       {notesModalItem && (
         <Modal
           open={true}
           onClose={() => setNotesModalItem(null)}
-          title={`DM Notes: ${notesModalItem.itemName}`}
+          title={`GM Notes: ${notesModalItem.itemName}`}
           icon={Lock}
           size="sm"
           footer={
@@ -845,7 +845,7 @@ export const ShopBuilder: React.FC<ShopBuilderProps> = ({ campaignId, shopId, on
         >
           <div className="space-y-3">
             <p className="text-xs text-ink-muted">
-              Private DM-only notes (e.g. haggling bounds, item provenance, hidden curses).
+              Private GM-only notes (e.g. haggling bounds, item provenance, hidden curses).
             </p>
             <Textarea
               value={itemNotes}

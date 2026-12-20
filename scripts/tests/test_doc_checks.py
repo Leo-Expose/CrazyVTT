@@ -11,11 +11,16 @@ read so the run fails.
 Run from the repository root. Standard library only.
 """
 
+import contextlib
+import gc
 import importlib.util
+import io
 import os
 import tempfile
 import textwrap
 import unittest
+import warnings
+from unittest import mock
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -119,6 +124,16 @@ class SpecCoverage(unittest.TestCase):
         sc = self.inventory(routes={'users': '', 'maps': ''}, server="app.get(`/${x}`, h);\n")
         self.assertTrue(any('server.ts:1' in p for p in sc.unreadable()), sc.unreadable())
 
+    def test_closes_every_file_it_reads(self):
+        # Each file was opened and never closed, so a run printed a
+        # ResourceWarning for every one it read.
+        sc = self.inventory(routes={'users': "router.get('/', h);\n", 'maps': ''})
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always', ResourceWarning)
+            sc.routed()
+            gc.collect()
+        self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [])
+
 
 class ClientCalls(unittest.TestCase):
     """The frontend's requests, read from its API client, against the OpenAPI file."""
@@ -172,6 +187,90 @@ class ClientCalls(unittest.TestCase):
         self.assertIn('api.ts:1', problems[0])
 
 
+KEY_TABLE = '''
+    export const ROUTE_RULES: readonly RouteRule[] = [
+      // { match: 'GET /api/commented', outcome: 'maps' },
+      { match: '/api/auth/**', outcome: EXCLUDED },
+      { match: 'DELETE /api/campaigns/:campaignId', outcome: EXCLUDED },
+      { match: '/api/campaigns/**', outcome: 'campaigns' },
+      { match: 'GET /api/campaigns/:campaignId', outcome: 'campaigns' },
+      { match: 'PUT /api/campaigns/:campaignId', outcome: 'campaigns' },
+      { match: 'POST /api/campaigns/import/preview', outcome: 'campaign-archives', readOnly: true },
+      { match: 'GET /api/auth/me', outcome: 'profile' },
+    ];
+'''
+
+KEY_SPEC = '''openapi: 3.0.3
+paths:
+  /api/campaigns/{campaignId}:
+    get:
+      security:
+        - cookieAuth: []
+        - apiKeyAuth: []
+      x-api-key-permission: campaigns
+      x-api-key-level: read
+      responses: {}
+    put:
+      security:
+        - cookieAuth: []
+        - apiKeyAuth: []
+      x-api-key-permission: campaigns
+      x-api-key-level: read
+    delete:
+      security:
+        - cookieAuth: []
+  /api/campaigns/import/preview:
+    post:
+      security:
+        - cookieAuth: []
+      x-api-key-permission: campaign-archives
+components: {}
+'''
+
+
+class KeyMarks(unittest.TestCase):
+    """The operations the OpenAPI file marks for API keys, against the permission table."""
+
+    def checker(self, table=KEY_TABLE, spec=KEY_SPEC):
+        src = Sources({'apiKeyPermissions.ts': table, 'spec.yaml': spec})
+        self.addCleanup(src.close)
+        sc = load('spec-coverage')
+        sc.KEY_RULES = src.path('apiKeyPermissions.ts')
+        sc.SPEC = src.path('spec.yaml')
+        return sc
+
+    def test_places_a_route_as_the_table_does(self):
+        sc = self.checker()
+        rules, problems = sc.key_rules()
+        self.assertEqual(problems, [])
+        self.assertEqual(len(rules), 7)
+        self.assertEqual(sc.key_access(rules, 'GET /api/campaigns/:x'), ('campaigns', 'read'))
+        self.assertEqual(sc.key_access(rules, 'PUT /api/campaigns/:x'), ('campaigns', 'write'))
+        self.assertEqual(sc.key_access(rules, 'POST /api/campaigns/import/preview'), ('campaign-archives', 'read'))
+        # Excluded, placed only by a rule naming many routes, an exclusion
+        # before the rule that would place it, and named by no rule.
+        self.assertIsNone(sc.key_access(rules, 'DELETE /api/campaigns/:x'))
+        self.assertIsNone(sc.key_access(rules, 'GET /api/campaigns/:x/maps'))
+        self.assertIsNone(sc.key_access(rules, 'GET /api/auth/me'))
+        self.assertIsNone(sc.key_access(rules, 'GET /api/commented'))
+
+    def test_names_each_operation_marked_unlike_the_table(self):
+        sc = self.checker()
+        problems = sc.key_marks_problems({
+            'GET /api/campaigns/:x', 'PUT /api/campaigns/:x', 'DELETE /api/campaigns/:x', 'POST /api/campaigns/import/preview',
+        })
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(any(p.startswith('POST /api/campaigns/import/preview: apiKeyAuth') for p in problems), problems)
+        self.assertIn('PUT /api/campaigns/:x: the permission table gives campaigns at write, the spec marks campaigns at read', problems)
+        self.assertIn('POST /api/campaigns/import/preview: the permission table gives campaign-archives at read, the spec marks no key', problems)
+
+    def test_names_an_entry_of_the_table_it_cannot_read(self):
+        sc = self.checker(table=KEY_TABLE.replace("outcome: 'maps' },\n      { match: '/api/auth/**'", "outcome: 'maps' },\n      { match: ADMIN, outcome: EXCLUDED },\n      { match: '/api/auth/**'"))
+        _rules, problems = sc.key_rules()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('read 7 of the 8 entries', problems[0])
+
+
 class WebsocketEvents(unittest.TestCase):
     def events(self, files):
         src = Sources(files)
@@ -202,6 +301,22 @@ class WebsocketEvents(unittest.TestCase):
         problems = we.unreadable()
         self.assertEqual(len(problems), 4, problems)
 
+    def test_closes_every_file_it_reads_and_writes(self):
+        # Each file was opened and never closed, so a run printed a
+        # ResourceWarning for every handler file and for the document.
+        we = self.events({'handlers/a.ts': 'socket.on("token:move", () => {});\n'})
+        doc = Sources({'doc.md': f'{we.BEGIN}\n{we.END}\n'})
+        self.addCleanup(doc.close)
+        we.DOC = doc.path('doc.md')
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always', ResourceWarning)
+            we.collect()
+            for flag in ('--write', '--check'):
+                with mock.patch('sys.argv', ['websocket-events.py', flag]), contextlib.redirect_stdout(io.StringIO()):
+                    we.main()
+            gc.collect()
+        self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [])
+
     def test_lets_the_broadcast_helpers_pass_on_the_event_they_were_given(self):
         we = self.events({'utils.ts': '''
             export function broadcastToCampaign(campaignId: string, event: string, data: unknown): void {
@@ -228,14 +343,14 @@ class WebsocketEvents(unittest.TestCase):
         inbound, _ = we.collect()
         self.assertEqual(
             we.who_may_send(inbound['wall:update']),
-            'DM; a player may toggle an unlocked door (on a lit map, one their tokens see; '
+            'GM; a player may toggle an unlocked door (on a lit map, one their tokens see; '
             'under manual fog, one beside a square revealed to them)')
-        self.assertEqual(we.who_may_send(inbound['door:plain']), 'DM; a player may toggle an unlocked door')
+        self.assertEqual(we.who_may_send(inbound['door:plain']), 'GM; a player may toggle an unlocked door')
 
     def test_says_when_a_player_may_roll_initiative(self):
         we = self.events({'handlers/initiative.ts': '''
             socket.on('initiative.roll', async (data) => {
-              if (socket.role !== 'DM') {
+              if (socket.role !== 'GM') {
                 if (!canControlToken(socket.role, token.controlledBy, socket.userId)) return;
                 if (existingIndex === -1) return;
                 if (state.active) return;
@@ -250,9 +365,9 @@ class WebsocketEvents(unittest.TestCase):
         inbound, _ = we.collect()
         self.assertEqual(
             we.who_may_send(inbound['initiative.roll']),
-            "DM, or the token's player: once the DM has put it in the order, before the fight starts, "
+            "GM, or the token's player: once the GM has put it in the order, before the fight starts, "
             'once each time it joins the order')
-        self.assertEqual(we.who_may_send(inbound['token.nudge']), "DM, or the token's player")
+        self.assertEqual(we.who_may_send(inbound['token.nudge']), "GM, or the token's player")
 
     def test_says_who_may_draw_and_who_may_erase(self):
         we = self.events({'handlers/drawings.ts': '''
@@ -270,9 +385,29 @@ class WebsocketEvents(unittest.TestCase):
         inbound, _ = we.collect()
         self.assertEqual(
             we.who_may_send(inbound['drawing:add']),
-            'DM, or a player while **Players may draw** is on and the session is live')
-        self.assertEqual(we.who_may_send(inbound['drawing:remove']), "DM, or the drawing's player")
+            'GM, or a player while **Players may draw** is on and the session is live')
+        self.assertEqual(we.who_may_send(inbound['drawing:remove']), "GM, or the drawing's player")
         self.assertEqual(we.who_may_send(inbound['drawing:other']), 'Any member')
+
+    def test_finds_the_body_of_a_helper_after_its_return_type(self):
+        signatures = {
+            'object literal': 'function guard(role: string): { ok: boolean } {',
+            'nested generic': 'async function guard(role: string): Promise<{ a: number; b: { c: string } }> {',
+            'multi-line': 'function guard(\n  role: string,\n  other: number,\n): {\n  ok: boolean;\n} {',
+            'union of literals': 'function guard(role: string): { ok: true } | { ok: false } {',
+            'arrow with object literal': 'const guard = (role: string): { ok: boolean } => {',
+            'arrow with generic': 'const guard = async (role: string): Promise<{ a: number }> => {',
+            'arrow over lines': 'const guard = (\n  role: string,\n): {\n  ok: boolean;\n} => {',
+            'plain': 'function guard(role: string): boolean {',
+        }
+        for label, signature in signatures.items():
+            with self.subTest(label):
+                we = self.events({'handlers/helper.ts': (
+                    "socket.on('token.nudge', async (data) => {\n  guard(socket.role);\n});\n"
+                    + signature + "\n  if (!canControlToken(role, token.controlledBy, userId)) return;\n}\n"
+                )})
+                inbound, _ = we.collect()
+                self.assertEqual(we.who_may_send(inbound['token.nudge']), "GM, or the token's player")
 
     def test_says_who_each_outbound_event_is_sent_to(self):
         we = self.events({
@@ -314,7 +449,9 @@ class WebsocketEvents(unittest.TestCase):
         })
         rows = we.table({}, outbound).split('\n')
         self.assertIn('| Event | Sent to | Emitted from |', rows)
-        self.assertIn('| `everyone` | The campaign; the sender | `a.ts` |', rows)
+        # Sent from both files, so both are named.
+        self.assertIn('| `everyone` | The campaign; the sender | `a.ts`, `b.ts` |', rows)
+        self.assertIn('| `answer` | The sender | `a.ts` |', rows)
 
 
 if __name__ == '__main__':

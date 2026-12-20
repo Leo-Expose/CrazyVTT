@@ -25,7 +25,7 @@ import Button from '@/components/ui/Button';
 
 interface ToolPaletteProps {
   mapId: string;
-  isDM: boolean;
+  isGM: boolean;
   activeLayerId: string | null;
   onLayerChange: (layerId: string) => void;
   onModeChange: (mode: DrawingMode) => void;
@@ -84,7 +84,7 @@ function ArrowIcon({ className }: { className?: string }) {
 
 export default function ToolPalette({
   mapId,
-  isDM,
+  isGM,
   activeLayerId,
   onLayerChange,
   onModeChange,
@@ -222,7 +222,7 @@ export default function ToolPalette({
       <div className="p-3 border-b border-border">
         <div className="flex items-center gap-1 mb-3">
           <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex-1">Tools</h3>
-          {isDM && (
+          {isGM && (
             <Button variant="ghost" size="sm" onClick={onImportImage} title="Import Image Map (I)">
               <Upload className="w-4 h-4" />
             </Button>
@@ -272,7 +272,7 @@ export default function ToolPalette({
             <Redo2 className="w-4 h-4" />
           </Button>
           <div className="flex-1" />
-          {isDM && (
+          {isGM && (
             <Button variant="ghost" size="sm" onClick={onExportMap} title="Export Map">
               <Download className="w-4 h-4" />
             </Button>
@@ -434,7 +434,7 @@ export default function ToolPalette({
           activeLayerId={activeLayerId}
           onLayerChange={onLayerChange}
           onClose={() => setShowLayerPanel(false)}
-          isDM={isDM}
+          isGM={isGM}
           mapId={mapId}
           socket={socket}
         />
@@ -820,12 +820,12 @@ interface LayerPanelDropdownProps {
   activeLayerId: string | null;
   onLayerChange: (layerId: string) => void;
   onClose: () => void;
-  isDM: boolean;
+  isGM: boolean;
   mapId: string;
   socket: ReturnType<typeof useWebSocket>['socket'];
 }
 
-function LayerPanelDropdown({ layers, activeLayerId, onLayerChange, onClose, isDM, mapId, socket }: LayerPanelDropdownProps) {
+function LayerPanelDropdown({ layers, activeLayerId, onLayerChange, onClose, isGM, mapId, socket }: LayerPanelDropdownProps) {
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [opacityValues, setOpacityValues] = useState<Record<string, number>>({});
@@ -854,7 +854,7 @@ function LayerPanelDropdown({ layers, activeLayerId, onLayerChange, onClose, isD
   };
 
   const startEdit = (layer: typeof layers[0]) => {
-    if (isDM && !layer.locked) {
+    if (isGM && !layer.locked) {
       setEditingLayerId(layer.id);
       setEditName(layer.name);
     }
@@ -898,12 +898,12 @@ function LayerPanelDropdown({ layers, activeLayerId, onLayerChange, onClose, isD
             onVisibilityChange={handleVisibilityChange}
             onLockChange={handleLockChange}
             onOpacityChange={handleOpacityChange}
-            isDM={isDM}
+            isGM={isGM}
           />
         ))}
       </ul>
 
-      {isDM && (
+      {isGM && (
         <Button variant="outline" size="sm" className="w-full mt-2" onClick={() => {
           // Create new layer
           if (socket) {
@@ -936,7 +936,7 @@ interface LayerDropdownItemProps {
   onVisibilityChange: (layerId: string, visible: boolean) => void;
   onLockChange: (layerId: string, locked: boolean) => void;
   onOpacityChange: (layerId: string, opacity: number) => void;
-  isDM: boolean;
+  isGM: boolean;
 }
 
 function LayerDropdownItem({
@@ -953,7 +953,7 @@ function LayerDropdownItem({
   onVisibilityChange,
   onLockChange,
   onOpacityChange,
-  isDM,
+  isGM,
 }: LayerDropdownItemProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') onSaveEdit(layer.id);
@@ -969,7 +969,7 @@ function LayerDropdownItem({
         className="w-4 h-4"
         title={layer.visible ? 'Hide' : 'Show'}
       />
-      {isDM && (
+      {isGM && (
         <input
           type="checkbox"
           checked={layer.locked}
@@ -993,7 +993,7 @@ function LayerDropdownItem({
           {layer.name}
         </span>
       )}
-      {isDM && (
+      {isGM && (
         <input
           type="range"
           min="0"

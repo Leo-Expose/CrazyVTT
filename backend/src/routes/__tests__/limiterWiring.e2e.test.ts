@@ -46,6 +46,8 @@ import {
   mfaLoginLimiter,
 } from '../auth';
 import { passwordCheckLimiter, accountLoginLimiter, mfaAccountLimiter } from '../../middleware/authLimiters';
+import { openidLimiter } from '../openid';
+import { discoveryLimiter } from '../adminSignIn';
 import { uploadLimiter } from '../assets';
 import { rulebookUploadLimiter } from '../rulebooks';
 import { shopTransactionLimiter } from '../../middleware/phaseFeatureLimiters';
@@ -68,6 +70,8 @@ const LIMITERS = new Map<RequestHandler, string>([
   [mfaSetupLimiter, 'mfaSetupLimiter'],
   [mfaLoginLimiter, 'mfaLoginLimiter'],
   [mfaAccountLimiter, 'mfaAccountLimiter'],
+  [openidLimiter, 'openidLimiter'],
+  [discoveryLimiter, 'discoveryLimiter'],
   [uploadLimiter, 'uploadLimiter'],
   [rulebookUploadLimiter, 'rulebookUploadLimiter'],
   [shopTransactionLimiter, 'shopTransactionLimiter'],
@@ -88,7 +92,7 @@ interface Context {
   /** A second sign-in of `user` left at the two-factor code step, from `address`; only with `mfa`. */
   pending: request.Agent;
   user: { id: string; email: string };
-  /** A campaign `user` is the DM of. */
+  /** A campaign `user` is the GM of. */
   campaignId: string;
   shopId?: string;
 }
@@ -129,13 +133,25 @@ const ROWS: Row[] = [
   { route: 'POST /api/auth/mfa/backup-codes', limiter: 'credentialLimiter', limit: 5, mfa: true, send: (c) => c.agent.post('/api/auth/mfa/backup-codes').send({ password: WRONG }) },
   { route: 'POST /api/auth/change-password', limiter: 'passwordCheckLimiter', limit: 10, send: (c) => c.agent.post('/api/auth/change-password').send({ currentPassword: WRONG, newPassword: 'Another1!Cozy' }) },
   { route: 'DELETE /api/auth/account', limiter: 'passwordCheckLimiter', limit: 10, send: (c) => c.agent.delete('/api/auth/account').send({ password: WRONG }) },
-  { route: 'PUT /api/users/:id', limiter: 'passwordCheckLimiter', limit: 10, send: (c) => c.agent.put(`/api/users/${c.user.id}`).send({ email: 'moved@test.invalid', currentPassword: WRONG }) },
+  // Ten wrong passwords through this route alone would meet the cap on
+  // changing one's own email first (emailChangeCap.e2e.test.ts).
+  { route: 'PUT /api/users/:id', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/passwordCheckLimiter.e2e.test.ts' },
+  { route: 'POST /api/api-keys', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/apiKeys.e2e.test.ts' },
+  { route: 'PATCH /api/api-keys/:id', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/apiKeys.e2e.test.ts' },
+  { route: 'POST /api/api-keys/:id/regenerate', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/apiKeys.e2e.test.ts' },
+  { route: 'PUT /api/admin/sign-in', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/openidSignIn.e2e.test.ts' },
+  { route: 'POST /api/auth/openid/connect', limiter: 'passwordCheckLimiter', limit: 10, testedIn: 'routes/__tests__/openidSignIn.e2e.test.ts' },
+  { route: 'POST /api/admin/sign-in/discover', limiter: 'discoveryLimiter', limit: 20, testedIn: 'routes/__tests__/openidSignIn.e2e.test.ts' },
+  { route: 'GET /api/auth/openid/login', limiter: 'openidLimiter', limit: 30, send: (c) => c.client.get('/api/auth/openid/login') },
+  { route: 'GET /api/auth/openid/confirm', limiter: 'openidLimiter', limit: 30, send: (c) => c.client.get('/api/auth/openid/confirm') },
+  { route: 'GET /api/auth/openid/callback', limiter: 'openidLimiter', limit: 30, send: (c) => c.client.get('/api/auth/openid/callback') },
   { route: 'POST /api/assets/upload', limiter: 'uploadLimiter', limit: 30, send: (c) => c.agent.post('/api/assets/upload') },
   { route: 'POST /api/assets/documents', limiter: 'uploadLimiter', limit: 30, send: (c) => c.agent.post('/api/assets/documents').send({}) },
   { route: 'PUT /api/assets/:id/picture', limiter: 'uploadLimiter', limit: 30, send: (c) => c.agent.put(`/api/assets/${c.campaignId}/picture`) },
   { route: 'POST /api/campaigns/:campaignId/maps/import-uvtt', limiter: 'uploadLimiter', limit: 30, send: (c) => c.agent.post(`/api/campaigns/${c.campaignId}/maps/import-uvtt`) },
   { route: 'GET /api/campaigns/:campaignId/export', limiter: 'campaignExportLimiter', limit: 20, testedIn: 'routes/__tests__/campaignArchiveLimits.e2e.test.ts' },
   { route: 'POST /api/campaigns/import/preview', limiter: 'campaignPreviewLimiter', limit: 20, testedIn: 'routes/__tests__/campaignArchiveLimits.e2e.test.ts' },
+  { route: 'POST /api/campaigns/import/game-system', limiter: 'campaignPreviewLimiter', limit: 20, testedIn: 'routes/__tests__/campaignImportGameSystem.e2e.test.ts' },
   { route: 'POST /api/campaigns/import', limiter: 'campaignImportLimiter', limit: 20, testedIn: 'routes/__tests__/campaignArchiveLimits.e2e.test.ts' },
   { route: 'POST /api/campaigns/:campaignId/invite', limiter: 'invitationEmailLimiter', limit: 20, testedIn: 'routes/__tests__/campaignInvite.e2e.test.ts' },
   { route: 'GET /api/campaigns/left/:campaignId/notes', limiter: 'leftNotesDownloadLimiter', limit: 60, send: (c) => c.agent.get(`/api/campaigns/left/${c.campaignId}/notes`) },
@@ -205,7 +221,7 @@ describe('each limited route', () => {
     created.push(user.id);
     const campaign = await createTestCampaign(user.id);
     campaigns.push(campaign.id);
-    await prisma.campaignMembership.create({ data: { userId: user.id, campaignId: campaign.id, role: 'DM', characterIds: [] } });
+    await prisma.campaignMembership.create({ data: { userId: user.id, campaignId: campaign.id, role: 'GM', characterIds: [] } });
 
     // Every request from this row carries the row's address.
     const agent = request.agent(proxied).set('X-Forwarded-For', address);

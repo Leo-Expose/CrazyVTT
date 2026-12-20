@@ -7,7 +7,7 @@
  * other's change away. Moving tokens to another map fired a create and a
  * delete per token all at once, so every request answered success while
  * some tokens ended on neither map and others on both, and a player moving a
- * token during a DM's add or delete could lose either write. Every write to
+ * token during a GM's add or delete could lose either write. Every write to
  * a map's tokens now runs under an advisory lock on that map, inside one
  * transaction, and reads the list fresh once it holds the lock.
  */
@@ -41,21 +41,34 @@ export function writersWaitingFor(mapId: string): number {
  * Writers in this process take their turn for each map first (mapTurns), so
  * only one of them per map holds a connection; the advisory lock still
  * covers any other process writing the same database.
+ *
+ * `first` runs in the transaction before any map is locked: a write of a
+ * stat block takes its package's row there (holdToPackage in
+ * services/statBlockInCampaign.ts), as a change of the package takes the
+ * row before the maps, so the two never wait on each other. It does not
+ * wait there: where a change holds the row it undoes the transaction, which
+ * gives the turn back, and the caller tries again from outside
+ * (untilPackageFree), so a write waiting for the package holds no map's
+ * turn and no connection. Such a transaction is given `timeout`
+ * milliseconds.
  */
 export async function withMapsLocked<T>(
   mapIds: string[],
-  fn: (tx: Prisma.TransactionClient) => Promise<T>
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  first?: (tx: Prisma.TransactionClient) => Promise<void>,
+  timeout?: number,
 ): Promise<T> {
   const ids = [...new Set(mapIds)].sort();
   const releases: Array<() => void> = [];
   try {
     for (const mapId of ids) releases.push(await mapTurns.turnFor(mapId));
     return await prisma.$transaction(async (tx) => {
+      if (first !== undefined) await first(tx);
       for (const mapId of ids) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${mapId}))`;
       }
       return fn(tx);
-    });
+    }, timeout === undefined ? undefined : { timeout });
   } finally {
     for (const release of releases.reverse()) release();
   }

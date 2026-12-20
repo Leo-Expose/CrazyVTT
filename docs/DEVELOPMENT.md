@@ -26,7 +26,7 @@ This guide covers everything you need to run CrazyVTT locally **for development 
 | Tool | Minimum Version | Notes |
 |------|----------------|-------|
 | Node.js | 26.x | Use `nvm` or `fnm` to manage versions |
-| PostgreSQL | 14+ | Or use the Docker Compose stack |
+| PostgreSQL | 13+ (15 recommended) | Or use the Docker Compose stack, which runs 15 |
 | npm | 11+ | Comes with Node.js 26 |
 | Docker + Docker Compose | Any recent | Optional — needed for the containerized setup |
 | Python | 3 | For the documentation checks; `pip install pyyaml` for the YAML and nginx checks |
@@ -40,7 +40,8 @@ crazyvtt/
 ├── backend/               Express API server
 │   ├── src/
 │   │   ├── config/        Configuration loading and validation
-│   │   ├── game-systems/  The GameSystem enum, re-exported from Prisma
+│   │   ├── game-systems/  GameSystem, the built-in systems by their stored values, and the registry of what the server knows of each system
+│   │   ├── legacy/        The one place the values older versions stored are read
 │   │   ├── middleware/     Auth and role guards, the sign-in and other limiters, upload checks
 │   │   ├── routes/        Express route handlers
 │   │   ├── scripts/       Scripts run by hand: data migrations, checks, the SRD creature seed
@@ -63,7 +64,9 @@ crazyvtt/
 │   │   ├── components/    Reusable UI components (incl. ui/ primitives)
 │   │   │   └── character-sheets/  Game system sheet components
 │   │   ├── constants/     Game system labels, and limits copied from the backend (keepInStep.test.ts compares them)
-│   │   ├── contexts/      React context providers (Auth, WebSocket, Campaign, Layout, Theme, Toast)
+│   │   ├── game-systems/  The registry of what the page knows of each game system, and each system's sheets, rolls and creature stat blocks
+│   │   ├── contexts/      React context providers (Auth, WebSocket, Campaign, Layout, Theme, Toast), and the bridges that keep the theme and the installed game systems in step with who is signed in
+│   │   ├── legacy/        The backend's file of the values older versions used, for a character file an older version exported
 │   │   ├── stores/        Zustand stores: live session state, and the Mapmaker's
 │   │   ├── hooks/         Custom React hooks (incl. queries/ for React Query)
 │   │   ├── lib/           React Query client setup
@@ -75,10 +78,10 @@ crazyvtt/
 │   ├── e2e/               Playwright smoke tests against a running instance
 │   └── public/            Static assets
 │
-├── .github/               The CI workflow, Dependabot's settings and the issue templates
+├── .github/               The CI and release workflows, the build and smoke steps they share, Dependabot's settings and the issue templates
 ├── assets/                The logo the README shows
 ├── docs/                  User and developer documentation
-├── Examples/              Example character sheets for each game system, as JSON
+├── Examples/              Example character sheets for each game system, and an example game system package with a newer version and a character, as JSON
 ├── nginx/                 The bundled reverse proxy's configuration
 ├── scripts/               The doc, nginx and coverage checks (Python)
 ├── docker-compose.yml     Production Docker stack (default)
@@ -110,6 +113,25 @@ Copy `backend/.env.example` to `backend/.env` and fill in the values.
 | `SMTP_SECURE` | No | `false` | Use TLS (`true`) or STARTTLS (`false`) |
 | `APP_URL` | No | `http://localhost:3000` | Public URL used in email links |
 | `FRONTEND_URL` | No | — | An older name for `APP_URL`, read only when `APP_URL` is not set |
+| `ALLOW_PASSWORD_AUTHENTICATION` | No | — | `true` or `false`: whether a password signs anyone in. `true` is the way back in if the provider stops working |
+| `OIDC_ENABLED` | No | — | `true` offers sign-in through the OpenID Connect provider, once the issuer, client ID and secret are set |
+| `OIDC_ISSUER_URL` | No | — | The provider's issuer URL. With `NODE_ENV=production` this and the four endpoints must be `https://` unless the host is loopback, private or a name without a dot (the authorization endpoint: loopback only); one that is not is ignored with a warning (`utils/providerAddress.ts`) |
+| `OIDC_TOKEN_ISSUER` | No | — | The `iss` the provider puts in its tokens, when it differs from its discovery document's |
+| `OIDC_AUTHORIZATION_ENDPOINT` | No | — | Read from the discovery document when not set |
+| `OIDC_TOKEN_ENDPOINT` | No | — | Read from the discovery document when not set |
+| `OIDC_USERINFO_ENDPOINT` | No | — | Read from the discovery document when not set |
+| `OIDC_JWKS_URI` | No | — | Read from the discovery document when not set |
+| `OIDC_CLIENT_ID` | No | — | The client ID the provider issued |
+| `OIDC_CLIENT_SECRET` | No | — | The client secret; set here, it is never in the database |
+| `OIDC_GROUPS_CLAIM` | No | — | The claim holding a person's groups, which then decide their role |
+| `OIDC_ADMIN_GROUP` | No | — | The group that makes an administrator; when not set, groups make nobody an administrator |
+| `OIDC_USER_GROUP` | No | — | The group that makes a user (`user` when not set) |
+| `OIDC_PERMISSIONS_CLAIM` | No | — | The claim holding a permissions object for accounts that are not administrators |
+| `OIDC_MATCH_BY` | No | — | `email` links an existing account by its verified email address; `none` links none |
+| `OIDC_AUTO_REGISTER` | No | — | `true` makes an account at a person's first sign-in |
+| `OIDC_AUTO_LAUNCH` | No | — | `true` sends the sign-in page straight to the provider |
+| `OIDC_SKIP_TWO_FACTOR` | No | — | `true` leaves two-factor authentication to the provider for people it signs in |
+| `OIDC_BUTTON_TEXT` | No | — | What the provider's button on the sign-in page says |
 | `INSTANCE_NAME` | No | — | The name emails use while the name in Admin > Settings is empty or still CrazyVTT |
 | `SETUP_TOKEN` | No | — | The token the setup wizard asks for; unset, the backend makes one and prints it in its log until setup has run |
 | `UPLOAD_DIR` | No | `uploads` | Where uploaded files are stored, relative to the backend folder |
@@ -321,6 +343,22 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
+**Put every statement of a new migration in one `DO $$` block** before you
+apply it: `DO $$`, `BEGIN`, the generated statements, `END $$;`, as
+`20261220030000_add_api_keys` does. Generate it without applying it
+(`npx prisma migrate dev --create-only --name describe_your_change`, or
+`migrate diff` as below), wrap it, then apply it. `prisma migrate deploy` may
+run a file's statements one at a time, so a generated file that fails part-way
+keeps its first statements, and the recovery in `docs/DEPLOYMENT.md` (mark it
+rolled back, start again) then fails on them. A DO block is one statement, undone as a
+whole. Do not use `BEGIN;` and `COMMIT;` instead: Prisma then reports a failure
+without the database's message or the migration's name.
+`migrationsUndoneAsWhole.test.ts` checks every migration after
+`20261220010000_name_systems_and_gm_role`, 1.7.0's last. (A file that holds
+a `DO $$` block is sent to the database whole by the current Prisma,
+and runs as one transaction; a file of plain statements is sent one statement
+at a time. The one block keeps that from depending on Prisma.)
+
 > ⚠️ **If `migrate dev` reports drift and offers a reset, answer no: a reset deletes everything in the database.** The sign-in session store makes a table named `session` the first time the backend starts. Until 1.5.3 no migration made it, so on a database the backend ran against before then, `migrate dev` finds a table its migrations do not account for and offers that reset. `npx prisma migrate deploy` applies the migration that describes the table, which finds it and changes nothing, and the backend container's start script runs that command each time the container starts; outside Docker, run it yourself. From then on the database matches the migrations. `migrate dev` also refuses to run where it cannot ask questions, such as from a script. Either way, a migration can be generated from the existing migrations into a scratch database instead. Prisma empties that database each time, so give it one of its own:
 >
 > ```bash
@@ -454,6 +492,52 @@ Tests live in `backend/src/**/__tests__/`, or beside the code as `name.test.ts`.
 > database was last pushed from an older branch: run the `db push` above
 > again.
 
+> **The game systems' rows come from the run.** A campaign or character names
+> its game system by the id of a row of `InstalledGameSystem`. The migrations
+> insert the rows of the built-in systems, and `db push` runs no migration,
+> so jest's global setup inserts them before any suite starts
+> (`ensureBuiltInSystems`, `src/services/builtInSystems.ts`), as the backend
+> does before it listens. A test that makes a schema of its own with
+> `createIsolatedSchema` and needs the rows calls it with its own client.
+
+> **A push that stops for data loss.** `db push` stops, changing nothing,
+> when the schema drops a column that holds values. It does on a test
+> database last pushed from a branch older than 1.8.0's migration, for
+> `SystemSettings.timezone` where the settings row is there, and for the
+> `gameSystem` column of any of `Campaign`, `Character`, `CharacterTemplate`
+> and `CreatureTemplate` that holds a row with a system: a push changes a
+> column's type by dropping the column and adding it again. With those
+> tables empty it goes through. The test database is a throwaway, so drop it
+> and push again:
+> `docker exec cozyvtt-test-pg psql -U cozyvtt -d postgres -c 'DROP DATABASE cozyvtt_test' -c 'CREATE DATABASE cozyvtt_test'`.
+> Never answer it with `--accept-data-loss` on a database you want to keep.
+
+> **Two suites make a scratch database or schema from the migrations.**
+> `migrationsMatchSchema.test.ts` has Prisma compare the migrations with
+> `schema.prisma` in a database it creates and drops beside the test one, so
+> the test database's role must be allowed to create a database (the
+> throwaway container's is). The migration tests
+> (`installedGameSystemsMigration.test.ts`, `storedNamesMigration.test.ts`)
+> run the earlier migrations into a schema of their own, and
+> `apiKeysMigration.test.ts` and `installedGameSystemsMigrationDeploy.test.ts`
+> have Prisma itself run them into one.
+
+> **One suite runs only when asked.** `packageLargestSheetsTiming.e2e.test.ts`
+> times a package update, restore and removal, and their previews, with the
+> largest sheets the limits allow: it writes about 100 MB into the test
+> database and takes minutes, so a plain run skips it. Run it with
+> `MEASURE_LARGEST_SHEETS=1`, and set `MEASURE_LARGEST_SHEETS_OUT` to a file
+> name to have the times written there in place of the test's output:
+> `MEASURE_LARGEST_SHEETS=1 DATABASE_URL=… npx jest packageLargestSheetsTiming`.
+
+> **A test that times work gives it `timeBudget(ms)`**
+> (`src/__tests__/helpers/timeBudget.ts`; the frontend holds the same file for
+> the tests both projects share). Write the budget for a developer's machine
+> running without coverage; on CI (`CI=true`) or with the backend's
+> `--coverage`, both slower, it is four times as long. A bound that must stay under a time
+> something else sets, such as a lock held for a known time or one of the
+> app's timeouts, keeps its plain number.
+
 ### Frontend Tests (Vitest)
 
 ```bash
@@ -560,8 +644,29 @@ Some of those deserve a note:
 
 - **No other company's product names a feature of ours.** Describe a tool in
   CrazyVTT's own words: `scripts/tests/test_product_names.py` fails on a tracked
-  file that names the commercial drawing program Mapmaker resembles, and keep
-  such names out of commit messages too.
+  file that names another company's drawing program, an animation studio or
+  another tabletop program, and keep such names out of commit messages too.
+- **The campaign's game master is the GM.** `scripts/tests/test_gm_wording.py`
+  reads the prose of every tracked Markdown file and fails on `DM` for
+  the role. The stored role is `GM` too; where a
+  page must name the value older versions stored, it goes in a code span,
+  and code spans and fenced blocks are not read.
+- **A game system goes by its CrazyVTT name.** `scripts/tests/test_system_names.py`
+  fails on a tracked line or path that names a game, its publisher or its
+  setting, outside the licence attribution lines, and on a game system value
+  older versions stored anywhere but where old values are read, or quoted in
+  a code span of the changelog. Both checks read the whole changelog.
+- **CrazyVTT is a self-hosted project.** `scripts/tests/test_self_hosted_wording.py`
+  holds the tracked text to that.
+- **A renamed heading or a moved file takes its links with it.**
+  `scripts/tests/test_doc_anchors.py` reads every link in tracked Markdown
+  files: inline links and pictures, such as `[Credits](USER_GUIDE.md#credits)`,
+  with a title in any quotes or in brackets or the path in angle brackets,
+  references (`[ref]: SECURITY.md`), and HTML `<a href>` and `<img src>`. It
+  fails on one whose file or folder git does not track, or whose anchor is
+  not a heading, an `id` or an `<a name>` in that file, so update every link
+  in the same change that renames a heading or moves a file. Links in code,
+  links to other sites and footnotes are not read.
 - **`npx vitest run`, not `npm test`.** The latter is watch mode and will sit
   there until you notice.
 - **The production build leaves out `console.log`, `info`, `debug` and
@@ -609,12 +714,18 @@ Some of those deserve a note:
   end. The file sets `DATABASE_URL` to that schema before it loads the app,
   with `require` (see TypeScript below), because the app's database client
   reads it once.
+- **A game system is named only by its registry.** `backend/src/__tests__/keepInStep.test.ts`
+  reads every source file of both projects and fails for one that writes a
+  system's identifier outside the two `game-systems/` folders,
+  `utils/rules/systemRules.ts`, the `legacy/` folders, a system's own files
+  and the few others its `ALLOWED` list gives a reason for. Code that needs
+  to know something about a system asks `systemEntry`
+  ([GAME_SYSTEMS.md](GAME_SYSTEMS.md#how-a-game-system-is-wired)).
 - **Facts written in more than one place are tested, not trusted.** `backend/src/__tests__/keepInStep.test.ts`
-  fails when a file the nginx service mounts on its own (`nginx/nginx.conf`,
-  `nginx/locations.conf`, `nginx/trusted-proxies.envsh`, read from the
-  service's volumes) changes without `NGINX_CONF_STAMP` in
-  `docker-compose.yml` being set to the value it prints (their hash, which
-  is what makes an upgrade recreate the web server), and when the PostgreSQL
+  fails when the proxy image's Dockerfile and its allow-list
+  (`nginx/Dockerfile`, `nginx/.dockerignore`) disagree about the three files
+  the image holds or where nginx reads them, when `docker-compose.yml` mounts
+  a file of the repository over one of them, and when the PostgreSQL
   client the backend image installs is older than the server image the compose
   files and CI pin, when any line in either Dockerfile that installs it names the
   unpinned `postgresql-client`, or when the stage that runs (the last one) does
@@ -727,6 +838,19 @@ Some of those deserve a note:
   fails when a test file sends a request to a route still listed in
   `UNTESTED`, so the list cannot go on claiming a gap that has closed. Add a
   new route's test, then its line in `TESTED`.
+- **Every route is placed for API keys.** `ROUTE_RULES` in
+  `backend/src/services/apiKeyPermissions.ts` names each route a key may use
+  by its method and path, with its permission; a route it does not name is
+  refused to every key. `backend/src/routes/__tests__/apiKeyRoutes.e2e.test.ts`
+  pins every route's permission and level, or its exclusion, in `PLACEMENTS`
+  and fails until a new route has both its rule and its line. Exclude
+  anything that signs in, sets credentials, changes the whole instance or
+  converts stored data.
+- **The API key gate rides on Express's route dispatch.**
+  `installApiKeyRouteGate` in `backend/src/middleware/apiKeys.ts` wraps
+  `Route.prototype.dispatch`. After upgrading `express` or `router`, run
+  `apiKeyRoutes.e2e.test.ts`: it sends a key to every route and fails if the
+  gate no longer runs.
 - **The route tests read Express's router stack through one helper.**
   `backend/src/__tests__/helpers/routeInventory.ts` walks `app.router.stack`
   for the route inventory, the limiter wiring, the campaign role guards, the
@@ -795,8 +919,12 @@ Some of those deserve a note:
   unnoticed; `python3 -m unittest discover -s scripts/tests` tests that, and
   tests `nginx-check.py` and `coverage-summary.py` too.
 
-`.github/workflows/ci.yml` runs the same commands on pushes to `dev` and `main`
-and on pull requests into them (a push to any other branch runs nothing). It
+`.github/workflows/ci.yml` runs the same commands once for each commit: on a
+push to `dev`, `main`, a `release/…` branch or a `hotfix/…` branch, and on a
+pull request into `dev` (a push to any other branch runs nothing). A pull
+request into `main` starts no run of its own. It comes from one of those
+branches, whose push has already run, and the checks `main` requires are read
+from that run. `scripts/tests/test_ci_workflow.py` holds the triggers. It
 also does what self-hosters run and a developer usually does not:
 
 - **Compares `schema.prisma` with the migrations** (`prisma migrate diff
@@ -808,18 +936,30 @@ also does what self-hosters run and a developer usually does not:
   `SHADOW_DATABASE_URL`.
 - **Collects test coverage** in both projects and shows it in the job
   summary, per folder under `src/`. A report only: no threshold fails yet.
-- **Builds both production images** with `docker compose build`, after
-  reading `docker-compose.yml` with the example settings, then starts the
-  stack and runs the browser smoke tests against it (see Browser smoke tests
-  above).
+- **Builds the three production images** with `docker compose build`, after
+  reading `docker-compose.yml` with the example settings and planting a file
+  in `nginx/certs` and in `nginx/conf.d`, which the proxy image must not
+  hold; then starts the stack from an empty folder holding only
+  `docker-compose.yml` and a `.env`, and runs the browser smoke tests against it (see Browser smoke tests
+  above). These steps live in `.github/actions/build-and-smoke/action.yml`,
+  which the release workflow runs too, so the images a release publishes are
+  tried exactly as a change is. Two jobs run them: one on a 64-bit Intel or
+  AMD machine and one on a 64-bit ARM machine (`Production images, nginx and
+  smoke tests (arm64)`, on `ubuntu-24.04-arm`), where the images are built
+  for that processor; `scripts/tests/test_ci_arm_job.py` holds the two to
+  the same steps.
 - **Checks the bundled nginx's configuration** with
-  `python3 scripts/nginx-check.py`: it renders `nginx/nginx.conf` with the
-  image's own entrypoint, the environment and mounts `docker-compose.yml`
-  gives the container and `nginx/trusted-proxies.envsh`, and has nginx check
-  it three ways: as shipped, with `NGINX_TRUSTED_PROXIES` set, and with the
+  `python3 scripts/nginx-check.py`: it starts the proxy image as built,
+  under the name Compose gives it, with the environment and mounts
+  `docker-compose.yml` gives the container, and has nginx check what it
+  rendered four ways: as shipped, with `NGINX_TRUSTED_PROXIES` set, with the
   HTTPS example from `docs/DEPLOYMENT.md` and a throwaway certificate whose
   key only the account running the check may read, as the guide's steps
-  leave a real one. The container gets the same capabilities,
+  leave a real one, and with copies of `nginx/nginx.conf` and
+  `nginx/locations.conf` mounted over the image's as
+  `docker-compose.override.example.yml` shows. Where this machine has no
+  proxy image it builds one first; `--build` builds it again, and an image
+  whose files are not the ones in `nginx/` is checked with a warning. The container gets the same capabilities,
   `no-new-privileges`, read-only filesystem and tmpfs folders as the
   service, so a capability the start needs and the file lacks fails here. It
   needs Docker, openssl and PyYAML, and runs locally too.
@@ -835,12 +975,18 @@ also does what self-hosters run and a developer usually does not:
   `package.json` holds the dependency at a fixed version under `overrides`,
   naming the package that asks for it. `keepInStep.test.ts`
   fails once an update of that package asks for the held version or a newer
-  one, which is when the override has to go.
+  one, which is when the override has to go. The frontend holds `ws` at
+  8.23.1 under `engine.io-client`, the socket library's client, which asks
+  for 8.21 and the advisory against it: remove that override once a release
+  of `engine.io-client` asks for 8.23 or newer.
 
 Every action the workflow uses is pinned to a commit, with its version in a
 comment, and `.github/dependabot.yml` asks for a weekly pull request into
 `dev` for each project's minor and patch updates (grouped), the actions and
-the Docker base images. Each major version of an npm package comes as a pull
+the Docker base images. For actions Dependabot reads `.github/workflows`
+only, so each folder under `.github/actions` is listed beside it, and a
+check in `keepInStep.test.ts` fails when a folder is missing or when one
+action is pinned at two commits. Each major version of an npm package comes as a pull
 request of its own, since it can change behaviour. The packages and versions
 that wait are named under `ignore`, each with a comment giving the reason and
 when to remove the entry: TypeScript 7 and TypeScript 6.1 (until
@@ -858,7 +1004,85 @@ turned on in the repository's settings, are opened against `main` whatever
 A pull request into `main` cannot merge until the Frontend, Backend, Docs,
 Dependency advisories, and Production images, nginx and smoke tests jobs pass
 (a ruleset in the repository's settings). Pushes to `dev` are not blocked: CI
-reports there.
+reports there. Two things follow from a pull request into `main` starting no
+run. Its branch must be this repository's `dev`, or be named `release/…` or
+`hotfix/…` here, or no checks are reported and it cannot merge: a fork's
+branch of any name runs in the fork and reports nothing here. And one of Dependabot's security pull
+requests, which targets `main` from a branch of its own, cannot merge as it
+is: make its change on a `hotfix/…` branch and close it.
+
+### Publishing the images
+
+`.github/workflows/release.yml` publishes the backend, frontend and proxy
+images to the GitHub Container Registry
+(`ghcr.io/cheekychinchilla/cozyvtt-backend`, `cozyvtt-frontend` and
+`cozyvtt-proxy`), each for `linux/amd64` and `linux/arm64`. Only the maintainer publishes. The
+workflow starts on one thing, a pushed tag shaped like a version, and a
+ruleset lets only the repository's administrator create one; it has no
+branch, pull request, schedule or manual trigger, so no push to `dev` or
+`main`, no pull request and no fork publishes anything.
+
+What a tag publishes is decided by `scripts/release-guard.py` before anything
+is built:
+
+| Tag | Where its commit must be | What is published |
+|---|---|---|
+| A release, `v1.8.1` | On `main` | `1.8.1`; `1.8` when it is the newest 1.8 release; `latest` when it is the newest release of all |
+| A release candidate, `v1.8.1-rc.1` | On `main` or `dev` | `1.8.1-rc.1` alone |
+| Anything else | | Nothing: the run fails |
+
+The tag's version must be the one in `backend/package.json` at that commit,
+and a candidate of a version already released is refused. So `latest` is
+only ever a release on `main`, and a fix to an older line never takes it.
+The guard's rules, and the workflow's own locks (its trigger, its three
+jobs and what each may do, the repository and environment it runs in, the
+actions each job uses, pinned), are held by
+`scripts/tests/test_release_guard.py`, part of the documentation checks
+above, so a refusal is proved without pushing a bad tag. A change to the
+workflow's shape changes that test first.
+
+After the guard, the workflow has two more jobs:
+
+| Job | Runs on | What it does | What it may do |
+|---|---|---|---|
+| `build`, once for each architecture | `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) | Stops if the registry already has the version. Runs the shared build and smoke steps with the images named for the version, checks each image's commit label and architecture, saves each through `zstd` with its image id beside it, and uploads them as `images-amd64` or `images-arm64`, kept one day | Read the code. It never signs in to the registry |
+| `publish` | `ubuntu-24.04` | Waits in the `release` environment for the maintainer's approval. Downloads both sets, loads all of them, and then checks every image against the id its build job saved, the commit and the architecture. Only then signs in, pushes each image as `<version>-amd64` and `<version>-arm64`, tries the join with nothing written, joins the two under every tag the guard allowed (`docker buildx imagetools create`), the version's own tag first for all three images, reads each joined tag back, and attaches a signed record of the build (`actions/attest`) to the joined image and to each architecture's | Publish packages and make build records, with the run's own `GITHUB_TOKEN`; the repository stores no registry credential |
+
+So the approval comes after both architectures have built and passed, and
+nothing is in the registry before it. A release is both architectures or
+none: if either build fails, `publish` does not run. Every tag people pull
+(`1.8.2`, `1.8`, `latest`) is made by the join; the two architecture tags
+are its parts and are not meant to be run by name.
+
+A version is never pushed twice. A `build` job stops when the registry has
+the version's tag. `publish` stops too, unless that tag lists exactly the two
+architecture images it has just checked: then an earlier try of this same
+job made it, and the job goes on to finish. `publish` also stops when an
+architecture tag holds any other image, and when the registry gives any
+answer but "not found" for a tag, so an outage is never read as "not
+published".
+
+If `publish` fails part way:
+
+| What to know | Why |
+|---|---|
+| Run that job again with **Re-run failed jobs**. Never rebuild under the same version | The rerun pushes the same images, joins the same tags and makes the build records again. A rebuild has other bytes and is refused |
+| Do it within a day of the builds, and approve within a day too | The saved images are kept one day. Without them the job fails at its download |
+| Do it before a higher release is tagged | The rerun uses the guard's first answer, so it would move `latest` back |
+| Until it finishes, the version can be part published | A failure after the join began can leave the version's tag on some images and not others, or an image without its build record. Nothing moves `latest` or the line's tag for an image before all three have the version's tag |
+
+If the day has passed and some images were already pushed, the version
+cannot be finished: its architecture tags hold images no later build
+matches. Delete those package versions on GitHub by hand, or release the
+next version.
+
+`docker-compose.yml` names the three images at the version in
+`backend/package.json` (`versionParity.test.ts` holds them together), behind
+`COZYVTT_IMAGE_TAG`. A build on your machine is given that same name, so
+between releases a local image on `dev` carries the last release's tag: it
+is your build, not the published one, and its `org.opencontainers.image.revision`
+label is empty where a published image names its commit. CI never pulls
+these images; it builds them and starts the stack with `--pull never`.
 
 ### Before a release: rehearse the upgrade
 
@@ -886,13 +1110,50 @@ tagged, rehearse exactly that:
    `docker compose up -d --build`, as a self-hoster would.
 5. Check that the migrations applied (`docker compose logs backend`), the
    fingerprints are unchanged, `/health` answers through the bundled nginx,
-   the old passwords still sign in, the player is sent nothing the DM hid,
+   the old passwords still sign in, the player is sent nothing the GM hid,
    a backup from the previous release's Admin Panel restores on the new code, a new
    backup downloads and restores, and `backup.sh` then `restore.sh` work.
-6. Open the campaign in a browser as the DM and as the player.
+6. Open the campaign in a browser as the GM and as the player.
 
 Take the rehearsal down afterwards with `docker compose down -v` in that
 checkout, which deletes its database, and `git worktree remove`.
+
+### Changing the package format
+
+An installed game system package is kept in its row as the reader accepted
+it, and read again (`readStoredPackage`) every time the server starts. A row
+the reader refuses leaves its package out of the registry, and every
+character and template on it is sent empty to everyone but the GM until an
+administrator updates or removes it. Both go ahead without the old
+definition: an update moves each value the new version has no place for to
+the sheet's values no longer on the sheet under its stored key, and a
+removal converts by the sheets alone. That keeps nobody stuck, but labels
+and the GM's parts are lost to the comparison, so a release must never make
+the reader refuse what an earlier release stored.
+
+Two fixtures in `backend/src/validators/systemPackage/__fixtures__/` hold
+the stored forms, each in canonical form: `storedPackage-1.8.0.json`, the
+example package as development builds of 1.8.0 stored it before the reader
+wrote `integer` in (its numbers that say nothing of `integer` take
+fractions, as they did then), and `storedPackage-as-imported.json`, the
+example as an import stores it now, with `integer` written into every number
+and `starts` where the example says it: the form released servers hold.
+`readStored.test.ts` reads each, builds its registry entry and checks what
+it means. A change to the format, a new `cozyVttPackage` number, or a check
+the reader makes more strictly keeps both passing: the reader goes on
+accepting the older forms (writing a missing key's old default into a stored
+definition as it reads it, as `validators/systemPackage/defaults.ts` does),
+or a migration rewrites the stored rows into the new form in the same
+release. Never edit a fixture to make a test pass; add one for the new format
+beside them when the format number changes.
+
+A stored definition can be larger than the file it came from (defaults
+written in, numbers written out in full). What leaves the server is held to
+a file's size by one rule: a campaign archive carries the definition in the
+shortest form an import reads back to the same package
+(`archivedPackageText`: defaults a file's import would write left out,
+numbers in their shortest form). For a package this version imported it is
+never longer than the file that was imported.
 
 ---
 
@@ -1014,8 +1275,9 @@ There is no enforced code formatter (Prettier), but follow the existing style in
 - `test/<name>` — tests and CI only
 - `chore/<name>` — version bumps and other housekeeping
 - `release/<version>` — a release being tested, cut from `dev`
+- `hotfix/<version>` — a fix to a shipped release, cut from its tag
 
-CI runs on pushes to `dev` and `main` and on pull requests into them; a branch of your own runs nothing until it is pushed as a pull request.
+CI runs on a push to `dev`, `main`, a `release/…` branch or a `hotfix/…` branch, and on a pull request into `dev`; any other branch of your own runs nothing until it is opened as a pull request into `dev`.
 
 ### Commit Messages
 

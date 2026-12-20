@@ -31,7 +31,7 @@ vi.mock('react-resizable-panels', () => {
     usePanelRef: () => ({ current: null }),
   };
 });
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'dm', displayName: 'DM' } }) }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'dm', displayName: 'GM' } }) }));
 vi.mock('@/components/campaign/ReactionPrompt', () => ({ default: () => null }));
 vi.mock('@/contexts/CampaignContext', () => ({
   CampaignProvider: ({ children }: { children?: unknown }) => <>{children as never}</>,
@@ -41,7 +41,7 @@ vi.mock('@/contexts/CampaignContext', () => ({
     viewedMap: { id: 'map-1', name: 'Map', tokens: [] },
     loading: false,
     error: null,
-    userRole: 'DM',
+    userRole: 'GM',
     updateCampaignStatus: vi.fn(),
     setActiveSession: vi.fn(),
     refreshCurrentMap: vi.fn(),
@@ -54,6 +54,7 @@ vi.mock('@/contexts/WebSocketContext', () => ({
 }));
 vi.mock('@/hooks/useInitiativeSync', () => ({ useInitiativeSync: () => undefined }));
 vi.mock('@/hooks/useOnRejoin', () => ({ useOnRejoin: () => undefined }));
+vi.mock('@/hooks/useCampaignSystem', () => ({ useCampaignSystem: () => undefined }));
 vi.mock('@/hooks/useAccessRevoked', () => ({ useAccessRevoked: () => undefined }));
 
 const nothing = vi.hoisted(() => () => ({ default: () => null }));

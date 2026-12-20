@@ -7,7 +7,7 @@ import { prisma } from '../../config/database';
 jest.mock('../../middleware/auth', () => ({ requireAuth: (_req: unknown, _res: unknown, next: () => void) => next() }));
 jest.mock('../../middleware/compose', () => ({
   campaignMember: [(_req: unknown, _res: unknown, next: () => void) => next()],
-  campaignDM: [(_req: unknown, _res: unknown, next: () => void) => next()],
+  campaignGM: [(_req: unknown, _res: unknown, next: () => void) => next()],
 }));
 jest.mock('../../config/database', () => ({ prisma: {
   character: { findUnique: jest.fn(), update: jest.fn() },
@@ -34,7 +34,7 @@ describe('inventory and shop campaign boundaries', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('passes bulk XP awards through to the advancement router', async () => {
-    const server = app('DM');
+    const server = app('GM');
     server.post('/api/campaigns/:campaignId/characters/advancement/xp/bulk', (_req, res) => res.sendStatus(204));
     await request(server).post('/api/campaigns/campaign-1/characters/advancement/xp/bulk').expect(204);
     expect(prisma.character.findUnique).not.toHaveBeenCalled();

@@ -39,7 +39,7 @@ export const ROLLABLE_TABLES: Record<string, RollableTable> = {
     entries: [
       { min: 1, max: 2, result: 'Roll on this table at the start of each of your turns for the next minute.' },
       { min: 3, max: 4, result: 'For the next minute, you can see any invisible creature if you have line of sight.' },
-      { min: 5, max: 6, result: 'A modron chosen and controlled by the DM appears in an unoccupied space within 5 feet.' },
+      { min: 5, max: 6, result: 'A modron chosen and controlled by the GM appears in an unoccupied space within 5 feet.' },
       { min: 7, max: 8, result: 'You cast Fireball as a 3rd-level spell centered on yourself.' },
       { min: 9, max: 10, result: 'You cast Magic Missile as a 5th-level spell.' },
       { min: 11, max: 12, result: 'Roll a d10. Your height changes by a number of inches equal to the roll.' },

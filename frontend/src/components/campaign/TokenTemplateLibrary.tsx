@@ -1,6 +1,6 @@
 /**
  * TokenTemplateLibrary
- * DM slide-over panel for browsing, creating, editing, and placing saved token templates.
+ * GM slide-over panel for browsing, creating, editing, and placing saved token templates.
  * Tokens saved here can be reused across maps and copied to other campaigns.
  */
 
@@ -29,10 +29,16 @@ import type { TokenTemplate, NpcStatBlock, Campaign } from '@/types';
 import { TokenType, TokenDisposition, AssetType, AssetScope, CampaignRole } from '@/types';
 import type { TokenDisplayMode } from '@/types';
 import StatBlockEditor from './npc-stat-blocks/StatBlockEditor';
+import {
+  LIST_REFRESHED, StatBlockReloaded, drawnFields, placedDrawnOn, readAgainAfterUpdate, readListed, statBlockDrawnWith, statBlockListedWith, unsavedStatBlockLines,
+} from './npc-stat-blocks/statBlockReload';
+import { queryClient } from '@/lib/queryClient';
+import { isGameSystemChanged } from '@/utils/staleCharacter';
+import { blankStatBlock, statBlockEditing } from './npc-stat-blocks/creatureModel';
 import Button from '@/components/ui/Button';
 import SlideOver, { SlideOverClose, SlideOverTitle } from '@/components/ui/SlideOver';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
-import { useServerConfigQuery } from '@/hooks/queries';
+import { refetchGameSystems, useServerConfigQuery } from '@/hooks/queries';
 import { getUploadLimit, formatUploadLimit } from '@/utils/uploadLimits';
 import { assetNameFrom } from '@/utils/assetName';
 import { cn } from '@/utils/cn';
@@ -40,13 +46,10 @@ import { BackToList, useLibraryFormStep } from './libraryFormStep';
 import { BatchTokenImportModal } from './BatchTokenImportModal';
 import { Download } from 'lucide-react';
 
-function defaultStatBlockForNpc(): NpcStatBlock {
-  return {
-    ac: 10,
-    speed: '30 ft.',
-    abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
-  };
-}
+import { autoPlacement } from './map/viewCentre';
+import { useInstalledSystems } from '@/hooks/useInstalledSystems';
+import { systemEntry } from '@/game-systems/registry';
+import { creatureHitPointWords } from '@/game-systems/hitPointWords';
 
 // ============================================
 // Props
@@ -90,7 +93,7 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
   const [copyingId, setCopyingId] = useState<string | null>(null);
   // What the last copy did, named for the campaign it went to.
   const [notice, setNotice] = useState<string | null>(null);
-  const [dmCampaigns, setDmCampaigns] = useState<Campaign[]>([]);
+  const [gmCampaigns, setGmCampaigns] = useState<Campaign[]>([]);
   // On a narrow screen the form is a step of its own, in place of the list.
   const {
     asStep: formAsStep,
@@ -114,7 +117,7 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
         limit: 100,
         offset: 0,
       });
-      setTemplates(result.templates);
+      setTemplates(readListed(result.templates));
       setTotal(result.total);
     } catch {
       setError('Failed to load token templates');
@@ -123,11 +126,18 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
     }
   }, [campaign, searchQuery, typeFilter]);
 
+  // The checksum the list of game systems names the campaign's package by.
+  // A new one, an update the page was told of, reads the list again, whose
+  // templates the update may have written into.
+  useInstalledSystems();
+  const campaignEntry = systemEntry(campaign?.gameSystem);
+  const packageChecksum = campaignEntry.kind === 'package' ? campaignEntry.checksum : null;
+
   useEffect(() => {
     if (!isOpen || !campaign) return;
     fetchTemplates();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- fetches on opening and on a type change; typing searches through the debounce below
-  }, [isOpen, campaign?.id, typeFilter]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- fetches on opening, on a type change and on an update of the campaign's package; typing searches through the debounce below
+  }, [isOpen, campaign?.id, typeFilter, packageChecksum]);
 
   // Debounced search, once the text has changed: opening loads the list
   // already, and a second load would clear a message just shown.
@@ -140,13 +150,13 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
   // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the search text changes, after a pause in typing
   }, [searchQuery]);
 
-  // Fetch campaigns user is DM of (for copy-to feature)
+  // Fetch campaigns user is GM of (for copy-to feature)
   useEffect(() => {
     if (!isOpen) return;
     api.listCampaigns().then(({ campaigns }) => {
-      setDmCampaigns(
+      setGmCampaigns(
         campaigns.filter(
-          (c) => c.userRole === CampaignRole.DM && c.id !== campaign?.id
+          (c) => c.userRole === CampaignRole.GM && c.id !== campaign?.id
         )
       );
     }).catch(() => {});
@@ -157,16 +167,12 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
     if (!campaign || !viewedMap) return;
     setPlacingId(template.id);
 
-    const position = {
-      x: Math.floor(viewedMap.width / 2),
-      y: Math.floor(viewedMap.height / 2),
-    };
 
     try {
       const tokenPayload = {
         name: template.name,
         imageUrl: template.imageUrl || '',
-        position,
+        ...autoPlacement(viewedMap),
         size: template.size || { width: 1, height: 1 },
         type: template.type || TokenType.OBJECT,
         displayMode: template.displayMode || 'pog',
@@ -180,6 +186,7 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
         initiative: null,
         statBlock: template.statBlock || null,
         sightRadius: template.sightRadius ?? 0,
+        ...placedDrawnOn(template),
       };
 
       const result = await api.addToken(
@@ -189,11 +196,16 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
       );
       useGameStore.getState().addToken(result.token, viewedMap.id);
     } catch (err) {
+      // Placed from a list read before an update of the game system: the list is read again, as the update left it.
+      if (await readAgainAfterUpdate(err, template.statBlock?.gameSystem, fetchTemplates)) {
+        setNotice(LIST_REFRESHED);
+        return;
+      }
       setError(apiErrorMessage(err) || 'Failed to place token on map');
     } finally {
       setPlacingId(null);
     }
-  }, [campaign, viewedMap]);
+  }, [campaign, viewedMap, fetchTemplates]);
 
   // ── Delete template ──
   const handleDelete = useCallback(async (id: string) => {
@@ -347,7 +359,7 @@ export default function TokenTemplateLibrary({ isOpen, onClose }: TokenTemplateL
                 isExpanded={expandedId === template.id}
                 isPlacing={placingId === template.id}
                 showCopyMenu={copyMenuId === template.id}
-                dmCampaigns={dmCampaigns}
+                gmCampaigns={gmCampaigns}
                 onToggle={() => setExpandedId(expandedId === template.id ? null : template.id)}
                 onPlace={() => handlePlace(template)}
                 onEdit={(opener) => handleEdit(template, opener)}
@@ -480,7 +492,7 @@ interface TemplateRowProps {
   showCopyMenu: boolean;
   /** A copy of this template is on its way. */
   isCopying: boolean;
-  dmCampaigns: Campaign[];
+  gmCampaigns: Campaign[];
   onToggle: () => void;
   onPlace: () => void;
   /** Called with the Edit button, which takes focus back when the form's step closes. */
@@ -496,7 +508,7 @@ function TemplateRow({
   isPlacing,
   showCopyMenu,
   isCopying,
-  dmCampaigns,
+  gmCampaigns,
   onToggle,
   onPlace,
   onEdit,
@@ -504,6 +516,7 @@ function TemplateRow({
   onToggleCopyMenu,
   onCopyToCampaign,
 }: TemplateRowProps) {
+  const { campaign } = useCampaign();
   const typeColors: Record<string, string> = {
     object: 'bg-warning/10 text-warning-ink',
     npc: 'bg-danger/10 text-danger-ink',
@@ -574,12 +587,12 @@ function TemplateRow({
               >
                 <Copy className="w-3 h-3" /> Copy
               </button>
-              {showCopyMenu && dmCampaigns.length > 0 && (
+              {showCopyMenu && gmCampaigns.length > 0 && (
                 <div className="absolute left-0 top-full mt-1 z-20 bg-paper-white border border-moss-green/20 rounded-cozy shadow-lg py-1 min-w-[180px] max-h-48 overflow-y-auto">
                   <div className="px-2 py-1 text-[9px] text-stone-gray/60 uppercase tracking-wide font-semibold">
                     Copy to campaign
                   </div>
-                  {dmCampaigns.map((c) => (
+                  {gmCampaigns.map((c) => (
                     <button
                       key={c.id}
                       onClick={() => onCopyToCampaign(c)}
@@ -591,9 +604,9 @@ function TemplateRow({
                   ))}
                 </div>
               )}
-              {showCopyMenu && dmCampaigns.length === 0 && (
+              {showCopyMenu && gmCampaigns.length === 0 && (
                 <div className="absolute left-0 top-full mt-1 z-20 bg-paper-white border border-moss-green/20 rounded-cozy shadow-lg p-3 min-w-[180px]">
-                  <p className="text-[10px] text-stone-gray/60">No other campaigns where you are DM.</p>
+                  <p className="text-[10px] text-stone-gray/60">No other campaigns where you are GM.</p>
                 </div>
               )}
             </div>
@@ -606,15 +619,15 @@ function TemplateRow({
             </button>
           </div>
 
-          {/* Details */}
-          {template.statBlock && (
+          {/* Details: a package creature keeps AC and speed only at values it never shows. */}
+          {template.statBlock && statBlockEditing(campaign?.gameSystem, template.statBlock as NpcStatBlock).kind === 'system' && (
             <div className="glass-panel p-2 text-[10px] text-stone-gray space-y-0.5">
               <div>AC {(template.statBlock as NpcStatBlock).ac} &middot; Speed {(template.statBlock as NpcStatBlock).speed}</div>
             </div>
           )}
           {template.hp && (
-            <div className="text-[10px] text-stone-gray/60">
-              HP: {template.hp.current}/{template.hp.max}{template.hp.temp > 0 && ` (+${template.hp.temp} temp)`}
+            <div className="text-[10px] text-stone-gray/60 wrap-anywhere">
+              {creatureHitPointWords(campaign?.gameSystem).short}: {template.hp.current}/{template.hp.max}{template.hp.temp > 0 && ` (+${template.hp.temp} temp)`}
             </div>
           )}
         </div>
@@ -644,7 +657,7 @@ function readTemplateHpMax(text: string): number | null | undefined {
 
 /**
  * The fields of an edited template that differ from what is stored, so an
- * update sends only what the DM changed and leaves the rest as it is: a
+ * update sends only what the GM changed and leaves the rest as it is: a
  * template's current hit points, a stat block on a template that is not an
  * NPC, and anything the form does not show.
  */
@@ -728,6 +741,16 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
   const [statBlock, setStatBlock] = useState<NpcStatBlock | null>(
     (editingTemplate?.statBlock as NpcStatBlock | null) ?? null
   );
+  // What the template's hit points are called on this campaign's table.
+  const hpWords = creatureHitPointWords(campaign?.gameSystem);
+  // The stat block as the form took it, and the definition of its package it was drawn with, which a save names
+  // (statBlockReload.tsx); once the form has read the stat block again, the version the list then names.
+  const [openedBlock, setOpenedBlock] = useState<NpcStatBlock | null>((editingTemplate?.statBlock as NpcStatBlock | null) ?? null);
+  const [drawnWith, setDrawnWith] = useState<string | undefined>(() => statBlockDrawnWith(editingTemplate?.statBlock as NpcStatBlock | null));
+  // What the GM had changed when a save was refused for an update of the game system, to copy back;
+  // and how many times the stat block was read again, which opens the editor afresh, nothing typed left in a box.
+  const [reloadedLines, setReloadedLines] = useState<string[] | null>(null);
+  const [reloads, setReloads] = useState(0);
   const [showStatBlock, setShowStatBlock] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -766,7 +789,7 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
     if (!name.trim()) { setFormError('Name is required'); return; }
     const hpMax = readTemplateHpMax(hpMaxText);
     if (hpMax === undefined) {
-      setFormError(`Max HP must be a whole number from 1 to ${MAX_TEMPLATE_HP.toLocaleString()}, or empty for no hit points`);
+      setFormError(`Max ${hpWords.short} must be a whole number from 1 to ${MAX_TEMPLATE_HP.toLocaleString()}, or empty for no ${hpWords.text}`);
       return;
     }
     setIsSubmitting(true);
@@ -793,13 +816,30 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
           onEdited(editingTemplate);
           return;
         }
-        const updated = await api.updateTokenTemplate(campaignId, editingTemplate.id, changes);
+        const updated = await api.updateTokenTemplate(campaignId, editingTemplate.id, changes, changes.statBlock !== undefined ? drawnFields(openedBlock, drawnWith) : {});
         onEdited(updated);
       } else {
         const created = await api.createTokenTemplate(campaignId, payload);
         onCreated(created);
       }
     } catch (err) {
+      if (isEdit && editingTemplate && isGameSystemChanged(err)) {
+        // Drawn on a version an update has replaced: the stat block is read again as stored now, and what was changed is listed.
+        setReloadedLines(unsavedStatBlockLines(openedBlock, statBlock));
+        try {
+          // The list first: the stat block read after it was brought to the version it names, which the next save names.
+          await refetchGameSystems(queryClient, statBlock?.gameSystem ?? null);
+          const fresh = await api.getTokenTemplate(campaignId, editingTemplate.id);
+          const stored = (fresh.statBlock as NpcStatBlock | null | undefined) ?? null;
+          setStatBlock(stored);
+          setOpenedBlock(stored);
+          setDrawnWith(statBlockListedWith(stored));
+          setReloads((count) => count + 1);
+        } catch (readErr) {
+          setFormError(apiErrorMessage(readErr) || 'Failed to read the template again');
+        }
+        return;
+      }
       setFormError(apiErrorMessage(err) || (isEdit ? 'Failed to update template' : 'Failed to create template'));
     } finally {
       setIsSubmitting(false);
@@ -901,7 +941,7 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
 
       {/* Hit points, and whether players see them */}
       <div className="flex items-center gap-2">
-        <label htmlFor="template-hp-max" className="text-[10px] text-stone-gray">Max HP</label>
+        <label htmlFor="template-hp-max" className="min-w-0 text-[10px] text-stone-gray wrap-anywhere">Max {hpWords.short}</label>
         <input
           id="template-hp-max"
           type="number"
@@ -924,7 +964,7 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
           }}
           className="rounded-sm border-moss-green/30 ml-2"
         />
-        <label htmlFor="template-hp" className="text-[10px] text-stone-gray">Show HP Bar</label>
+        <label htmlFor="template-hp" className="min-w-0 text-[10px] text-stone-gray wrap-anywhere">Show {hpWords.short} Bar</label>
       </div>
 
       {/* Stat Block (NPC only) */}
@@ -933,7 +973,7 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
           <button
             type="button"
             onClick={() => {
-              if (!statBlock) setStatBlock(defaultStatBlockForNpc());
+              if (!statBlock) setStatBlock(blankStatBlock(campaign?.gameSystem));
               setShowStatBlock((prev) => !prev);
             }}
             className="flex items-center gap-1 w-full text-left py-1 text-[10px] font-semibold text-brand-ink uppercase tracking-wide hover:text-brand-ink/80 transition-colors"
@@ -942,9 +982,11 @@ function TemplateForm({ campaignId, editingTemplate, asStep, headingRef, onCreat
             Stat Block
             {!statBlock && <span className="ml-1 text-stone-gray/60 normal-case font-normal">(none)</span>}
           </button>
+          {reloadedLines !== null && <StatBlockReloaded lines={reloadedLines} onDismiss={() => setReloadedLines(null)} />}
           {showStatBlock && statBlock && (
             <div className="pl-1 pt-1">
               <StatBlockEditor
+                key={reloads}
                 statBlock={statBlock}
                 onChange={setStatBlock}
                 gameSystem={campaign?.gameSystem ?? null}

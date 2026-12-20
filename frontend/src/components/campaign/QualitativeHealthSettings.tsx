@@ -54,7 +54,7 @@ export const QualitativeHealthSettings: React.FC<QualitativeHealthSettingsProps>
           Enemy Health Representation
         </h3>
         <p className="text-xs text-ink-muted">
-          Choose what players see when viewing enemy and NPC health bars and tooltips. DMs always see exact numbers.
+          Choose what players see when viewing enemy and NPC health bars and tooltips. GMs always see exact numbers.
         </p>
       </div>
 

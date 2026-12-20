@@ -22,13 +22,13 @@ export interface UseAoEToolOptions {
 }
 
 export function useAoETool({
-  gameSystem = 'DND_5E',
+  gameSystem = 'FIFTH_EDITION',
   tokens,
   onConfirmCast,
 }: UseAoEToolOptions) {
   const [active, setActive] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<AoETemplateDefinition>(() => {
-    const list = DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.DND_5E;
+    const list = DEFAULT_SPELL_TEMPLATES[gameSystem] || DEFAULT_SPELL_TEMPLATES.FIFTH_EDITION;
     return list[0];
   });
   const [originGrid, setOriginGrid] = useState<Point | null>(null);

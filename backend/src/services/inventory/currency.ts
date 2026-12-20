@@ -3,7 +3,8 @@
  * Handles auto-conversion, container tracking, and transactions
  */
 
-import { CurrencyContainer, TransactionType, GameSystem, Prisma } from '@prisma/client';
+import { GameSystem } from '../../game-systems';
+import { CurrencyContainer, TransactionType, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
 
@@ -234,7 +235,7 @@ export async function transferCurrency(data: z.infer<typeof transferCurrencySche
 export async function autoConvertCurrency(
   containerId: string,
   characterId: string,
-  gameSystem: GameSystem = GameSystem.DND_5E,
+  gameSystem: string = GameSystem.FIFTH_EDITION,
   createdById?: string,
   tx: Prisma.TransactionClient = prisma
 ) {
@@ -257,7 +258,7 @@ export async function autoConvertCurrency(
   }
 
   // Convert SP to EP (D&D only)
-  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && rates.EP && rates.SP && sp >= rates.EP / rates.SP) {
+  if (gameSystem === GameSystem.FIFTH_EDITION && rates.EP && rates.SP && sp >= rates.EP / rates.SP) {
     const step = rates.EP / rates.SP;
     const epGained = Math.floor(sp / step);
     sp -= epGained * step;
@@ -276,7 +277,7 @@ export async function autoConvertCurrency(
     }
   }
 
-  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && rates.GP && rates.EP) {
+  if (gameSystem === GameSystem.FIFTH_EDITION && rates.GP && rates.EP) {
     const step = rates.GP / rates.EP;
     const gpFromEp = Math.floor(ep / step);
     if (gpFromEp > 0) {
@@ -350,14 +351,14 @@ export async function convertCurrency(data: z.infer<typeof convertCurrencySchema
 /**
  * Format currency for display
  */
-export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = GameSystem.DND_5E): FormattedCurrency {
+export function formatCurrency(amount: CurrencyAmount, gameSystem: string = GameSystem.FIFTH_EDITION): FormattedCurrency {
   const rates = getConversionRates(gameSystem);
   
   let totalInLowest = 0;
   const parts: string[] = [];
   const shortParts: string[] = [];
 
-  if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) || gameSystem === GameSystem.PATHFINDER_2E) {
+  if (gameSystem === GameSystem.FIFTH_EDITION || gameSystem === GameSystem.FANTASY_D20) {
     // D&D 5e / PF2e format
     if (amount.pp > 0) {
       parts.push(`${amount.pp.toLocaleString()} pp`);
@@ -369,7 +370,7 @@ export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = 
       shortParts.push(`${amount.gp}gp`);
       totalInLowest += amount.gp * rates.GP;
     }
-    if ((gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) && amount.ep > 0) {
+    if (gameSystem === GameSystem.FIFTH_EDITION && amount.ep > 0) {
       parts.push(`${amount.ep.toLocaleString()} ep`);
       shortParts.push(`${amount.ep}ep`);
       totalInLowest += amount.ep * rates.EP;
@@ -384,14 +385,14 @@ export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = 
       shortParts.push(`${amount.cp}cp`);
       totalInLowest += amount.cp;
     }
-  } else if (gameSystem === GameSystem.SHADOWRUN_6E) {
+  } else if (gameSystem === 'SHADOWRUN_6E') {
     // Shadowrun format
     if (amount.nuyen > 0) {
       parts.push(`¥${amount.nuyen.toLocaleString()}`);
       shortParts.push(`¥${amount.nuyen}`);
       totalInLowest += amount.nuyen;
     }
-  } else if (gameSystem === GameSystem.CALL_OF_CTHULHU_7E) {
+  } else if (gameSystem === GameSystem.HORROR_D100) {
     // CoC format
     if (amount.cash > 0) {
       parts.push(`$${amount.cash.toLocaleString()}`);
@@ -424,7 +425,7 @@ export function formatCurrency(amount: CurrencyAmount, gameSystem: GameSystem = 
 export function formatCurrencyWithContainer(
   amount: CurrencyAmount, 
   containerName: string,
-  gameSystem: GameSystem = GameSystem.DND_5E
+  gameSystem: string = GameSystem.FIFTH_EDITION
 ): string {
   const formatted = formatCurrency(amount, gameSystem);
   return `${formatted.display} (in ${containerName})`;
@@ -436,7 +437,7 @@ export function formatCurrencyWithContainer(
 export async function splitCurrencyEvenly(
   characterIds: string[],
   totalAmount: CurrencyAmount,
-  gameSystem: GameSystem = GameSystem.DND_5E,
+  gameSystem: string = GameSystem.FIFTH_EDITION,
   createdById: string
 ): Promise<{ characterId: string; amount: CurrencyAmount; remainder: CurrencyAmount }[]> {
   const count = characterIds.length;
@@ -463,7 +464,7 @@ export async function splitCurrencyEvenly(
     const characterId = characterIds[i];
     let share = shareInLowest;
     
-    // Give remainder to first few characters (or DM)
+    // Give remainder to first few characters (or GM)
     if (i < remainderInLowest) {
       share += 1;
     }
@@ -530,27 +531,26 @@ export async function createCurrencyContainer(
 /**
  * Get character's game system
  */
-async function getCharacterGameSystem(characterId: string, tx: Prisma.TransactionClient): Promise<GameSystem> {
+async function getCharacterGameSystem(characterId: string, tx: Prisma.TransactionClient): Promise<string> {
   const character = await tx.character.findUnique({
     where: { id: characterId },
     select: { gameSystem: true },
   });
-  return character?.gameSystem || GameSystem.DND_5E;
+  return character?.gameSystem || GameSystem.FIFTH_EDITION;
 }
 
 /**
  * Get conversion rates for a game system
  */
-export function getConversionRates(gameSystem: GameSystem): Record<string, number> {
+export function getConversionRates(gameSystem: string): Record<string, number> {
   switch (gameSystem) {
-    case GameSystem.DND_5E_2024:
-    case GameSystem.DND_5E:
+    case GameSystem.FIFTH_EDITION:
       return DND_CONVERSION_RATES;
-    case GameSystem.PATHFINDER_2E:
+    case GameSystem.FANTASY_D20:
       return PF2E_CONVERSION_RATES;
-    case GameSystem.SHADOWRUN_6E:
+    case 'SHADOWRUN_6E':
       return SHADOWRUN_RATES;
-    case GameSystem.CALL_OF_CTHULHU_7E:
+    case GameSystem.HORROR_D100:
       return COC_RATES;
     default:
       return DND_CONVERSION_RATES;
@@ -563,12 +563,12 @@ export function getConversionRates(gameSystem: GameSystem): Record<string, numbe
 export function convertFromLowest(
   totalInLowest: number, 
   rates: Record<string, number>, 
-  gameSystem: GameSystem
+  gameSystem: string
 ): CurrencyAmount {
   let remaining = totalInLowest;
   const result: CurrencyAmount = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0, nuyen: 0, cash: 0 };
 
-  if (gameSystem === GameSystem.DND_5E || gameSystem === GameSystem.DND_5E_2024) {
+  if (gameSystem === GameSystem.FIFTH_EDITION) {
     result.pp = Math.floor(remaining / rates.PP);
     remaining %= rates.PP;
     result.gp = Math.floor(remaining / rates.GP);
@@ -578,7 +578,7 @@ export function convertFromLowest(
     result.sp = Math.floor(remaining / rates.SP);
     remaining %= rates.SP;
     result.cp = remaining;
-  } else if (gameSystem === GameSystem.PATHFINDER_2E) {
+  } else if (gameSystem === GameSystem.FANTASY_D20) {
     result.pp = Math.floor(remaining / rates.PP);
     remaining %= rates.PP;
     result.gp = Math.floor(remaining / rates.GP);
@@ -586,9 +586,9 @@ export function convertFromLowest(
     result.sp = Math.floor(remaining / rates.SP);
     remaining %= rates.SP;
     result.cp = remaining;
-  } else if (gameSystem === GameSystem.SHADOWRUN_6E) {
+  } else if (gameSystem === 'SHADOWRUN_6E') {
     result.nuyen = remaining;
-  } else if (gameSystem === GameSystem.CALL_OF_CTHULHU_7E) {
+  } else if (gameSystem === GameSystem.HORROR_D100) {
     result.cash = remaining;
   }
 

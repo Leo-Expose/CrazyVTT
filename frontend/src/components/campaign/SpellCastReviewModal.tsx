@@ -66,13 +66,13 @@ export const SpellCastReviewModal: React.FC<SpellCastReviewModalProps> = ({
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-edge flex items-center justify-between bg-surface-light/40">
           <div>
-            <h2 className="text-lg font-bold">DM Review: {spellName}</h2>
+            <h2 className="text-lg font-bold">GM Review: {spellName}</h2>
             {casterName && (
               <p className="text-xs text-ink-muted">Caster: {casterName}</p>
             )}
           </div>
           <span className="text-xs px-2.5 py-1 rounded-full bg-brand/10 text-brand-ink font-medium">
-            DM Oversight
+            GM Oversight
           </span>
         </div>
 

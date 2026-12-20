@@ -1,6 +1,6 @@
 /**
  * Party Pool Settings Modal
- * DM-only settings for pool name, description, default status, withdrawal permissions
+ * GM-only settings for pool name, description, default status, withdrawal permissions
  */
 
 import { useEffect, useState } from 'react';
@@ -122,7 +122,7 @@ export default function PartyPoolSettingsModal({ isOpen, onClose, pool, onSaved 
           <div className="flex items-center justify-between">
             <div>
               <label className="block text-sm font-medium text-brand-ink">Allow Player Withdrawals</label>
-              <p className="text-xs text-warm-gray">Players can withdraw from this pool (DMs always can)</p>
+              <p className="text-xs text-warm-gray">Players can withdraw from this pool (GMs always can)</p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input

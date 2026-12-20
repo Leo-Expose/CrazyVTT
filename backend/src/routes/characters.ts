@@ -7,10 +7,13 @@ import { holdCharacter, addToMemberCharacters, removeFromMemberCharacters, remov
 import type { Prisma } from '@prisma/client';
 import { normalizeAssetUrl } from '../utils/asset-urls';
 import { canReferenceAsset, isTokenPicture } from '../services/permissions';
-import { GameSystem } from '../game-systems';
+import {
+  GAME_SYSTEM_NOT_AVAILABLE, GAME_SYSTEM_NOT_SUPPORTED, isSupportedGameSystem,
+} from '../game-systems';
 import {
   validateCharacterData,
   validateFlexibleSheet,
+  validateStoredSheet,
   sheetIssues,
   applyIdentityToSheet,
   sheetNameFor,
@@ -19,10 +22,12 @@ import { CreateCharacterSchema, UpdateCharacterSchema } from '../validators/char
 import { TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE } from '../validators/tokens';
 import { broadcastToCampaign, emitCharacterUpdated } from '../websocket/utils';
 import {
-  characterForReader, clearKeeperNotes, hasKeeperNotes, isKeeperOf, sheetKeepingKeeperNotes, sheetWithoutKeeperNotes,
-} from '../utils/keeperNotes';
+  characterForReader, clearGmNotes, hasGmNotes, isGmOf, sheetKeepingGmNotes, sheetUnavailable, sheetWithGmDefaults, sheetWithoutGmNotes,
+} from '../utils/gmNotes';
 import { resendInitiative } from '../websocket/handlers/initiative';
 import logger from '../utils/logger';
+import { unknownGameSystemRefusal } from '../game-systems/unknownSystem';
+import { flexibleKeepingRecord, flexibleWithoutRecord } from '../game-systems/packageConversion';
 import { cutText } from '../utils/cutText';
 import { readTokens, toJson, readJsonObject } from '../utils/prisma-json';
 import { extractCharacterHp, sameCharacterHp } from '../utils/characterHp';
@@ -46,6 +51,14 @@ import {
 } from '../services/characterDraft';
 import { JsonPatch } from '../utils/jsonPatch';
 import { FLEXIBLE_TEMPLATES } from '../utils/character-templates/flexible-templates';
+import { initialSheetData } from '../game-systems/fifthEditionCreation';
+import { normaliseGameSystem } from '../legacy/gameSystemAliases';
+import { heldPackage, systemEntry, systemIsOffered } from '../game-systems/registry';
+import { DRAWN_ON_AN_EARLIER_SYSTEM, GAME_SYSTEM_CHANGED, GameSystemChanged, drawnOn, holdToLoadedPackage, mayReadPackage } from '../services/gameSystemAccess';
+import { sheetKeepingRetired, sheetWithoutRetiredEntry } from '../game-systems/retiredValues';
+import { TOO_MUCH_WITHOUT_PLACE, sheetToCreate } from '../game-systems/createdSheet';
+import { PACKAGE_RETIRED_KEY } from '../utils/rules/packageRetired';
+import { PACKAGE_FIELD_ID_PATTERN } from '../validators/game-systems/sheetLimits';
 
 const router = Router();
 
@@ -68,12 +81,30 @@ function announceCharacter(
   }
 }
 
+/**
+ * The answer for a sheet of an installed game system the server cannot read
+ * at the moment: it can neither check the sheet nor tell which of its keys
+ * are the GM's alone, so nothing changes, copies or moves it into a campaign.
+ */
+function systemNotAvailable(res: Response): Response {
+  return res.status(503).json({ error: 'Service Unavailable', message: GAME_SYSTEM_NOT_AVAILABLE });
+}
+
+/** What a save of a version of a character that has changed since it was loaded answers. */
+function characterChanged(res: Response): Response {
+  return res.status(409).json({
+    error: 'Conflict',
+    code: 'CHARACTER_CHANGED',
+    message: 'This character was changed after you loaded it. Load it again and make your change on the new version.',
+  });
+}
+
 /** What a refused Flexible sheet answers, beside the list of its problems. */
 const FLEXIBLE_SHEET_REFUSED = 'Character data does not match the Flexible sheet layout';
 
 /**
  * The most characters one account may own, copies included. Each one can be
- * up to the 1 MB body limit. A player keeps a handful and a DM who builds
+ * up to the 1 MB body limit. A player keeps a handful and a GM who builds
  * sheets for a table in advance a few dozen; 1,000 is far above either.
  */
 export const MAX_CHARACTERS_PER_USER = 1000;
@@ -150,10 +181,10 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
         message: parsed.error.issues[0]?.message ?? 'Invalid character data',
       });
     }
-    const { name, data, tokenImageUrl, gameSystem, campaignId } = parsed.data;
+    const { name, data, tokenImageUrl, gameSystem, campaignId, packageVersion } = parsed.data;
 
     // Determine final gameSystem value
-    let finalGameSystem = gameSystem;
+    let finalGameSystem: string | null | undefined = gameSystem;
 
     // Creating straight into a campaign. The membership has to be checked here
     // and updated below, because campaign membership is recorded in two places:
@@ -191,15 +222,63 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
         });
       }
 
+      const campaignSystem = campaign.gameSystem;
       if (!gameSystem) {
-        finalGameSystem = campaign.gameSystem;
+        finalGameSystem = campaignSystem;
+      }
+
+      // A package that is not offered may be named only for the campaign
+      // that is on it already; anywhere else it is answered as a package
+      // that is not installed, before the two systems are compared.
+      if (gameSystem && gameSystem !== campaignSystem && !systemIsOffered(gameSystem)) {
+        return res.status(400).json({ error: 'Validation Error', message: GAME_SYSTEM_NOT_SUPPORTED });
       }
 
       // Created into a campaign, it joins it, so it is held to the rule that
       // assigning and accepting an invitation apply.
-      if (!systemsCompatible(finalGameSystem, campaign.gameSystem)) {
-        return res.status(400).json(gameSystemMismatch(finalGameSystem, campaign.gameSystem));
+      if (!systemsCompatible(finalGameSystem, campaignSystem)) {
+        return res.status(400).json(gameSystemMismatch(finalGameSystem, campaignSystem));
       }
+    }
+
+    // In no campaign, a character takes only a system that is offered: one
+    // CrazyVTT ships, or an enabled package.
+    if (!campaignId && gameSystem && !systemIsOffered(gameSystem)) {
+      return res.status(400).json({ error: 'Validation Error', message: GAME_SYSTEM_NOT_SUPPORTED });
+    }
+
+    if (sheetUnavailable(finalGameSystem)) return systemNotAvailable(res);
+
+    const entry = systemEntry(finalGameSystem);
+    // A package's sheet is an object keyed by the ids of its parts. Anything
+    // else is refused here: the identity step below would make an object of it.
+    if (entry.kind === 'package' && data !== undefined && (typeof data !== 'object' || data === null || Array.isArray(data))) {
+      return res.status(400).json({
+        error: 'Validation Error',
+        message: 'Character data does not match game system schema',
+        validationErrors: [{ path: '', message: 'A sheet is an object', code: 'custom' }],
+      });
+    }
+
+    // GM's Notes, and a package's parts for the GM alone, are written only by
+    // the GM of the campaign the character is created in.
+    const isGm = await isGmOf(userId, campaignId || null);
+
+    // A create from a character file, which names the version of the package
+    // it was exported under (`packageVersion`), keeps what the installed
+    // version has no place for in the sheet's record of values no longer on
+    // the sheet, so it loses nothing. Any other create is held to the schema,
+    // as a save is.
+    let retired: Record<string, unknown> | null = null;
+    let received = initialSheetData(finalGameSystem, req.body.gameSystem, data);
+    const fromFile = entry.kind === 'package' && data !== undefined && packageVersion !== undefined;
+    if (entry.kind === 'package' && data !== undefined && packageVersion !== undefined) {
+      const created = sheetToCreate({
+        definition: entry.definition, sent: data, version: packageVersion, kind: 'character', mayWriteGmOnly: isGm, now: new Date().toISOString(),
+      });
+      if (!created.ok) return res.status(400).json({ error: 'Validation Error', message: TOO_MUCH_WITHOUT_PLACE });
+      received = created.sheet;
+      retired = created.retired;
     }
 
     // Put the name the user typed, and their display name, into the sheet
@@ -212,11 +291,14 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
       where: { id: userId },
       select: { displayName: true },
     });
+    // A Horror d100 sheet in the shape before 1.7.0, a character file an
+    // older version exported among them, is converted to the rebuilt sheet.
     // A sheet in the shape of a version before 1.3.0 has its older fields
     // moved where the sheet reads them first, since validation drops them.
+    const sent = entry.sheetConversion?.asSent(received) ?? received;
     const dataWithIdentity = applyIdentityToSheet(
       finalGameSystem,
-      migrateLegacySheetFields(finalGameSystem, data) as Record<string, unknown> | undefined,
+      migrateLegacySheetFields(finalGameSystem, sent) as Record<string, unknown> | undefined,
       name,
       owner?.displayName ?? ''
     );
@@ -239,11 +321,16 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
           })),
         });
       }
+      // A conversion record is kept as validated: the one this conversion
+      // wrote, or the one the request carries, as a character file exported
+      // from 1.7.0 does (legacy/sheetConversion.ts).
       sheetData = validationResult.data;
     } else if (data !== undefined) {
       // A Flexible sheet, checked as sent: the identity step above would turn
-      // a string or a list into an object before it could be refused.
-      const flexible = validateFlexibleSheet(data);
+      // a string or a list into an object before it could be refused. A
+      // record of a conversion is written by the server alone, so what the
+      // request holds there is left out before it is checked.
+      const flexible = validateFlexibleSheet(flexibleWithoutRecord(data));
       if (!flexible.success) {
         return res.status(400).json({
           error: 'Validation Error',
@@ -268,10 +355,11 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
       return res.status(400).json({ error: 'Validation Error', message: TOKEN_IMAGE_NOT_A_TOKEN_PICTURE_MESSAGE });
     }
 
-    // Keeper's Notes are written only by the Keeper: the DM of the campaign
-    // the character is created in. Anyone else's are not stored.
-    const keeper = await isKeeperOf(userId, campaignId || null);
-    if (!keeper) sheetData = sheetWithoutKeeperNotes(finalGameSystem ?? null, sheetData);
+    // Anyone else's GM's Notes are not stored. A package's GM-only numbers
+    // start at its defaults, whoever makes the character and from whatever.
+    if (!isGm) sheetData = sheetWithoutGmNotes(finalGameSystem ?? null, sheetData);
+    sheetData = sheetWithGmDefaults(entry, sheetData);
+    if (retired !== null && typeof sheetData === 'object' && sheetData !== null) sheetData = { ...sheetData, [PACKAGE_RETIRED_KEY]: retired };
 
     // Both halves in one transaction. Written separately, a failure between
     // them would produce exactly the state this fixes: a character carrying a
@@ -290,6 +378,8 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
       });
 
       if (campaignId && membershipToJoin) await addToMemberCharacters(tx, userId, campaignId, created.id);
+      // A package replaced while this was checked against it: nothing is created.
+      await holdToLoadedPackage(tx, entry);
 
       return created;
     });
@@ -299,12 +389,17 @@ router.post('/', authenticated, async (req: AuthenticatedRequest, res: Response)
 
     return res.status(201).json({
       message: 'Character created successfully',
-      character: characterForReader(character, keeper),
+      character: characterForReader(character, isGm),
+      // How many values of a character file went to the record.
+      ...(fromFile ? { valuesMoved: retired === null ? 0 : Object.keys(retired).length } : {}),
     });
   } catch (error) {
     if (error instanceof CharacterLimitReached) {
       return res.status(400).json({ error: 'Validation Error', message: CHARACTER_LIMIT_REACHED });
     }
+    if (error instanceof GameSystemChanged) return res.status(409).json(GAME_SYSTEM_CHANGED);
+    const unknownSystem = unknownGameSystemRefusal(error);
+    if (unknownSystem) return res.status(400).json(unknownSystem);
     logger.error('Error creating character', { err: error });
     return res.status(500).json({
       error: 'Internal Server Error',
@@ -352,7 +447,9 @@ router.get(
   authenticated,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { gameSystem, templateName } = req.params;
+      const { templateName } = req.params;
+      // A system's value from an older version is read as its new one.
+      const gameSystem = normaliseGameSystem(req.params.gameSystem) ?? req.params.gameSystem;
 
       // Handle flexible templates (no game system)
       if (!gameSystem || gameSystem === 'null' || gameSystem === 'undefined') {
@@ -375,16 +472,37 @@ router.get(
         });
       }
 
-      // Validate game system
-      if (!Object.values(GameSystem).includes(gameSystem as GameSystem)) {
-        return res.status(400).json({
-          error: 'Validation Error',
-          message: `Invalid game system: ${gameSystem}`,
+      // A package's starting sheets: the blank one and its presets. A
+      // disabled package is answered as one that is not installed, but for
+      // those whose sheets are on it.
+      const held = heldPackage(gameSystem);
+      if (held !== undefined) {
+        if (!(await mayReadPackage({ userId: req.session.userId!, platformRole: req.session.platformRole }, held))) {
+          return res.status(400).json({ error: 'Validation Error', message: GAME_SYSTEM_NOT_SUPPORTED });
+        }
+        const starting = held.entry.templates.all().find((template) => template.key === templateName);
+        if (starting === undefined) {
+          return res.status(404).json({
+            error: 'Template Not Found',
+            message: 'This game system has no starting sheet of that name',
+          });
+        }
+        return res.status(200).json({
+          message: 'Template retrieved successfully',
+          name: starting.name,
+          description: starting.description,
+          gameSystem: starting.gameSystem,
+          data: starting.data,
         });
       }
 
+      // Validate game system
+      if (!isSupportedGameSystem(gameSystem)) {
+        return res.status(400).json({ error: 'Validation Error', message: GAME_SYSTEM_NOT_SUPPORTED });
+      }
+
       // Get the template
-      const template = getCharacterTemplate(gameSystem as GameSystem, templateName);
+      const template = getCharacterTemplate(gameSystem, templateName);
 
       return res.status(200).json({
         message: 'Template retrieved successfully',
@@ -404,7 +522,7 @@ router.get(
  * GET /api/characters/:id
  * Get a specific character
  * Requires: Authentication
- * Authorization: Character owner OR campaign DM (if character is in a campaign)
+ * Authorization: Character owner OR campaign GM (if character is in a campaign)
  */
 router.get('/:id', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -440,8 +558,8 @@ router.get('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
     }
 
     // The reader's place in the character's campaign: whether they may read
-    // it there, and whether they are its Keeper (its DM), who alone is sent
-    // the Keeper's Notes.
+    // it there, and whether they are its GM, who alone is sent
+    // the GM's Notes.
     const membership = character.campaignId
       ? await prisma.campaignMembership.findUnique({
           where: {
@@ -452,19 +570,19 @@ router.get('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
           },
         })
       : null;
-    const keeper = membership?.role === 'DM';
+    const isGm = membership?.role === 'GM';
 
     // Check authorization: owner can always view
     if (character.userId === userId) {
-      return res.status(200).json({ character: characterForReader(character, keeper) });
+      return res.status(200).json({ character: characterForReader(character, isGm) });
     }
 
     // If character is in a campaign, check if requester is a campaign member
-    // All campaign members can VIEW characters, but only owner/DM can EDIT
-    // Any campaign member (DM, PLAYER, SPECTATOR) can view characters in
+    // All campaign members can VIEW characters, but only owner/GM can EDIT
+    // Any campaign member (GM, player or spectator) can view characters in
     // the campaign, while the owner is still a member of it.
     if (character.campaignId && membership && (await ownerStillIn(character.userId, character.campaignId))) {
-      return res.status(200).json({ character: characterForReader(character, keeper) });
+      return res.status(200).json({ character: characterForReader(character, isGm) });
     }
 
     // Anyone else is answered as if it were not there.
@@ -525,17 +643,20 @@ router.get('/:id/validate', authenticated, async (req: AuthenticatedRequest, res
       });
     }
 
+    if (sheetUnavailable(character.gameSystem)) return systemNotAvailable(res);
+
     // The validator reports rather than throws; a bad sheet is a 200 with
     // the reasons, as documented, since asking is not an error.
-    // Judged on the sheet as its owner is sent it: a report on the Keeper's
-    // Notes would tell a player something of what is written there. A
-    // Flexible character (no game system) is held to the Flexible layout.
-    const ownSheet = (await isKeeperOf(userId, character.campaignId))
-      ? character.data
-      : sheetWithoutKeeperNotes(character.gameSystem, character.data);
-    const result = character.gameSystem
-      ? validateCharacterData(character.gameSystem, ownSheet)
-      : validateFlexibleSheet(ownSheet);
+    const system = character.gameSystem;
+    // Judged on the sheet as its owner is sent it: a report on the GM's
+    // Notes would tell a player something of what is written there, and a
+    // Horror d100 sheet still in the shape before 1.7.0 is judged converted.
+    // A Flexible character (no game system) is held to the Flexible layout.
+    const sentSheet = systemEntry(system).sheetConversion?.asRead(character.data) ?? character.data;
+    const ownSheet = (await isGmOf(userId, character.campaignId))
+      ? sentSheet
+      : sheetWithoutGmNotes(system, sentSheet);
+    const result = validateStoredSheet(system, ownSheet);
     if (result.success) {
       return res.status(200).json({ isValid: true });
     }
@@ -560,7 +681,7 @@ router.get('/:id/validate', authenticated, async (req: AuthenticatedRequest, res
  * PUT /api/characters/:id
  * Update a character
  * Requires: Authentication
- * Authorization: Character owner OR campaign DM (if character is in a campaign)
+ * Authorization: Character owner OR campaign GM (if character is in a campaign)
  */
 router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -574,7 +695,7 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
         message: parsed.error.issues[0]?.message ?? 'Invalid character data',
       });
     }
-    const { name, data, tokenImageUrl, gameSystem, updatedAt: loadedAt } = parsed.data;
+    const { name, data, tokenImageUrl, gameSystem, systemChecksum, updatedAt: loadedAt } = parsed.data;
 
     // Find character first to check authorization
     const character = await prisma.character.findUnique({
@@ -595,7 +716,7 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
       });
     }
 
-    // Check authorization: the owner, or the DM of the character's campaign.
+    // Check authorization: the owner, or the GM of the character's campaign.
     // A spectator in that campaign may not edit even their own character: a
     // token bound to it follows the sheet on every screen (its bar, its
     // downed fade, its picture), and spectators change nothing at the table.
@@ -612,10 +733,10 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
     }
     const isAuthorized =
       character.userId === userId ||
-      (membership?.role === 'DM' && character.campaignId !== null && (await ownerStillIn(character.userId, character.campaignId)));
-    // The Keeper (the DM of the character's campaign) alone reads and writes
-    // the Keeper's Notes.
-    const keeper = membership?.role === 'DM';
+      (membership?.role === 'GM' && character.campaignId !== null && (await ownerStillIn(character.userId, character.campaignId)));
+    // The GM of the character's campaign alone reads and writes
+    // the GM's Notes.
+    const isGm = membership?.role === 'GM';
 
     if (!isAuthorized) {
       return res.status(403).json({
@@ -624,14 +745,40 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
       });
     }
 
-    // Prevent changing gameSystem after creation. Checked after the permission
-    // check, so the answer tells a stranger nothing about the character.
-    if (gameSystem !== undefined && gameSystem !== character.gameSystem) {
+    // A save names the game system its sheet was drawn on, and for a package
+    // the version of the definition. Checked after the permission check, so
+    // the answer tells a stranger nothing about the character. A sheet drawn
+    // before an administrator removed or updated its package is answered as
+    // such, for the page to carry its changes over or open the sheet again;
+    // naming a system the character was never on is a change of system,
+    // which no save makes. The version matters only to a sheet sent.
+    const drawn = drawnOn(character, gameSystem, data === undefined ? undefined : systemChecksum);
+    if (drawn === 'anotherSystem') {
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Cannot change game system after character creation. Create a new character instead.',
       });
     }
+    if (drawn === 'earlier') return res.status(409).json(DRAWN_ON_AN_EARLIER_SYSTEM);
+
+    // A sheet the server cannot read is not replaced, by the GM either. The
+    // name and the picture are the row's own and may still change.
+    if (data !== undefined && sheetUnavailable(character.gameSystem)) return systemNotAvailable(res);
+
+    // A save of a version that has changed since it was loaded is answered
+    // as one before its sheet is checked: an update of its package may have
+    // moved a value it still holds, and the page carries its own changes
+    // onto the newest version. The write checks the version again.
+    if (loadedAt !== undefined && character.updatedAt.getTime() !== new Date(loadedAt).getTime()) return characterChanged(res);
+
+    const sheetSystem = character.gameSystem;
+    const entry = systemEntry(sheetSystem);
+    const conversion = entry.sheetConversion;
+    // A package's sheet keeps the record of values no longer on the sheet as
+    // stored when the write is made, and is written only under the package it
+    // was checked by: an update brings every sheet to its new version in its
+    // transaction, and a sheet checked by the one it replaced is not stored.
+    const isPackageSheet = data !== undefined && entry.kind === 'package';
 
     // Validate the sheet against its game system's schema, or the Flexible
     // layout when it has none. What gets stored is the schema's parsed output,
@@ -639,34 +786,23 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
     // still carrying fields from before 1.3.0 has them moved where the sheet
     // reads them first, or that would drop their content before
     // `migrate:sheet-fields` could move it.
+    // A Horror d100 sheet in the shape before 1.7.0, from a tab opened
+    // before the upgrade or a script, is converted to the rebuilt sheet first.
     let sheetData: unknown = data;
-    if (character.gameSystem && data !== undefined) {
-      const validationResult = validateCharacterData(
-        character.gameSystem,
-        migrateLegacySheetFields(character.gameSystem, data)
-      );
+    // A Flexible sheet's record of a conversion is the server's: what the
+    // request holds there is left out before the sheet is checked, and the
+    // stored one put back below.
+    const sent = conversion?.asSent(data) ?? (sheetSystem === null ? flexibleWithoutRecord(data) : data);
+    if (data !== undefined) {
+      const validationResult = validateStoredSheet(sheetSystem, migrateLegacySheetFields(sheetSystem, sent));
       if (!validationResult.success) {
         return res.status(400).json({
           error: 'Validation Error',
-          message: 'Character data does not match game system schema',
-          validationErrors: validationResult.errors.issues.map((issue) => ({
-            path: issue.path.join('.'),
-            message: issue.message,
-            code: issue.code,
-          })),
+          message: sheetSystem ? 'Character data does not match game system schema' : FLEXIBLE_SHEET_REFUSED,
+          validationErrors: sheetIssues(validationResult.errors),
         });
       }
       sheetData = validationResult.data;
-    } else if (data !== undefined) {
-      const flexible = validateFlexibleSheet(data);
-      if (!flexible.success) {
-        return res.status(400).json({
-          error: 'Validation Error',
-          message: FLEXIBLE_SHEET_REFUSED,
-          validationErrors: sheetIssues(flexible.errors),
-        });
-      }
-      sheetData = flexible.data;
     }
 
     // Build update data
@@ -676,13 +812,23 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
       tokenImageUrl?: string | null;
     } = {};
     if (name !== undefined) updateData.name = name;
-    // A save by anyone but the Keeper keeps the Keeper's Notes as stored,
+    // A save by anyone but the GM keeps the GM's Notes as stored,
     // whatever it sent for them.
-    const keepsKeeperNotes = data !== undefined && !keeper && hasKeeperNotes(character.gameSystem);
+    const keepsGmNotes = data !== undefined && !isGm && hasGmNotes(character.gameSystem);
+    // Every save keeps the stored conversion record (an older version's,
+    // legacy/sheetConversion.ts, or a Flexible sheet's from a removed game
+    // system package, game-systems/packageConversion.ts), and a package
+    // sheet's record of values no longer on the sheet, whoever saves and
+    // whatever the request sent for it, and writes none the stored sheet does
+    // not have.
+    const sheetToStore = (storedData: Prisma.JsonValue) => {
+      const withRecord = conversion?.keepingRecord(sheetData, storedData)
+        ?? (sheetSystem === null ? flexibleKeepingRecord(sheetData, storedData) : sheetData);
+      const withNotes = keepsGmNotes ? sheetKeepingGmNotes(character.gameSystem, withRecord, storedData) : withRecord;
+      return isPackageSheet ? sheetKeepingRetired(withNotes, storedData) : withNotes;
+    };
     if (data !== undefined) {
-      updateData.data = toJson(
-        keepsKeeperNotes ? sheetKeepingKeeperNotes(character.gameSystem, sheetData, character.data) : sheetData
-      );
+      updateData.data = toJson(sheetToStore(character.data));
     }
 
     // Keep the `name` column in step with the name typed on the sheet.
@@ -713,56 +859,60 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
     }
 
     const withCampaign = { campaign: { select: { id: true, name: true } } } as const;
+    // Each write is made only while the character is on the game system its
+    // sheet was checked against: an administrator removing the system
+    // converts it to a Flexible sheet, and a save of the old sheet that
+    // reached the write after that is refused, as a stale one is.
+    const stillOnSystem = { id, gameSystem: character.gameSystem };
     let updatedCharacter;
     if (loadedAt !== undefined) {
       // Saved only if the character is still the version the caller loaded.
       // Checked in the write itself, so a change landing after the read above
-      // is caught too. Without it, a sheet open while the DM took hit points
+      // is caught too. Without it, a sheet open while the GM took hit points
       // put the old number back on its next save.
-      const { count } = await prisma.character.updateMany({
-        where: { id, updatedAt: new Date(loadedAt) },
-        data: updateData,
-      });
-      if (count === 0) {
-        return res.status(409).json({
-          error: 'Conflict',
-          code: 'CHARACTER_CHANGED',
-          message: 'This character was changed after you loaded it. Load it again and make your change on the new version.',
+      const count = await prisma.$transaction(async (tx) => {
+        const written = await tx.character.updateMany({
+          where: { ...stillOnSystem, updatedAt: new Date(loadedAt) },
+          data: updateData,
         });
-      }
-      updatedCharacter = await prisma.character.findUniqueOrThrow({ where: { id }, include: withCampaign });
-    } else if (keepsKeeperNotes) {
-      // Saved whatever changed in between, so the notes kept are the ones
-      // stored at the moment of the write, under the row's lock: a Keeper's
-      // edit landing after the read above is not put back.
+        if (written.count > 0 && isPackageSheet) await holdToLoadedPackage(tx, entry);
+        return written.count;
+      });
+      updatedCharacter = count === 0 ? null : await prisma.character.findUniqueOrThrow({ where: { id }, include: withCampaign });
+    } else if (keepsGmNotes || isPackageSheet || (data !== undefined && conversion !== null)) {
+      // Saved whatever changed in between, so the GM's notes and the records
+      // kept are the ones stored at the moment of the write, under the row's
+      // lock: a GM's edit, the conversion of the stored sheet or an update of
+      // its package landing after the read above is not put back.
       updatedCharacter = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${id} FOR UPDATE`;
-        const fresh = await tx.character.findUniqueOrThrow({ where: { id }, select: { data: true } });
-        return tx.character.update({
+        const fresh = await tx.character.findUniqueOrThrow({ where: { id }, select: { data: true, gameSystem: true } });
+        if (fresh.gameSystem !== character.gameSystem) return null;
+        const written = await tx.character.update({
           where: { id },
-          data: { ...updateData, data: toJson(sheetKeepingKeeperNotes(character.gameSystem, sheetData, fresh.data)) },
+          data: data === undefined ? updateData : { ...updateData, data: toJson(sheetToStore(fresh.data)) },
           include: withCampaign,
         });
+        if (isPackageSheet) await holdToLoadedPackage(tx, entry);
+        return written;
       });
     } else {
-      updatedCharacter = await prisma.character.update({
-        where: { id },
-        data: updateData,
-        include: withCampaign,
-      });
+      const { count } = await prisma.character.updateMany({ where: stillOnSystem, data: updateData });
+      updatedCharacter = count === 0 ? null : await prisma.character.findUniqueOrThrow({ where: { id }, include: withCampaign });
     }
+    if (updatedCharacter === null) return characterChanged(res);
 
     // A map token stores its own COPY of the character's image, taken when it
     // was placed — there is no Token table, tokens live as JSON on the map. So
     // changing the sheet's token image left every placed token showing the old
-    // picture until the DM removed and re-added it.
+    // picture until the GM removed and re-added it.
     //
     // This has to happen here rather than from the client: `imageUrl` is a
-    // DM-only field on PUT /maps/:id/tokens/:tokenId, so a player editing their
+    // GM-only field on PUT /maps/:id/tokens/:tokenId, so a player editing their
     // own character would be refused.
     //
     // Only the image is synced. A token's NAME is deliberately left alone: the
-    // DM may have renamed it ("Aldra (charmed)", or A/B for duplicates) and
+    // GM may have renamed it ("Aldra (charmed)", or A/B for duplicates) and
     // silently overwriting that on the player's next save would be its own bug.
     let tokensChanged = false;
     const campaignsWithChangedTokens = new Set<string>();
@@ -778,7 +928,7 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
         // cover, because a character reaches a mismatched state easily:
         // unassigning it nulls `campaignId` and leaves its tokens where they
         // were, a character with tokens in two campaigns can only point at one
-        // of them, and a DM placing a player's character writes the token's
+        // of them, and a GM placing a player's character writes the token's
         // `characterId` without touching the character. In every one of those
         // the player saw their new picture on the sheet while the token kept the
         // old one, and only removing and re-adding the token helped.
@@ -796,9 +946,9 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
         // Whose tokens this edit may repaint. The owner's: every campaign
         // bound to the character, except one where the owner is only a
         // spectator, since spectators change nothing at the table and this is
-        // the one write of theirs that would otherwise reach it. A DM editing
-        // a player's character: only the campaigns that DM runs. The tokens a
-        // character left in another campaign are that campaign's, and its DM
+        // the one write of theirs that would otherwise reach it. A GM editing
+        // a player's character: only the campaigns that GM runs. The tokens a
+        // character left in another campaign are that campaign's, and its GM
         // did not choose the picture.
         const editorRoles = new Map(
           (await prisma.campaignMembership.findMany({
@@ -808,7 +958,7 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
         );
         const isOwner = character.userId === userId;
         const mayRepaint = (campaignId: string) =>
-          isOwner ? editorRoles.get(campaignId) !== 'SPECTATOR' : editorRoles.get(campaignId) === 'DM';
+          isOwner ? editorRoles.get(campaignId) !== 'SPECTATOR' : editorRoles.get(campaignId) === 'GM';
 
         for (const map of boundMaps) {
           if (!mayRepaint(map.campaignId)) continue;
@@ -874,14 +1024,9 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
         //
         // Sent only when the value really moved: every roster card and token bar
         // re-renders on this, and most sheet saves do not touch hit points.
-        const previousHp = extractCharacterHp(
-          updatedCharacter.gameSystem,
-          readJsonObject(character.data)
-        );
-        const currentHp = extractCharacterHp(
-          updatedCharacter.gameSystem,
-          readJsonObject(updatedCharacter.data)
-        );
+        const { rules } = systemEntry(updatedCharacter.gameSystem);
+        const previousHp = extractCharacterHp(rules, readJsonObject(character.data));
+        const currentHp = extractCharacterHp(rules, readJsonObject(updatedCharacter.data));
         if (currentHp && !sameCharacterHp(previousHp, currentHp)) {
           broadcastToCampaign(sheetCampaignId, 'character.hp.updated', {
             characterId: updatedCharacter.id,
@@ -917,14 +1062,81 @@ router.put('/:id', authenticated, async (req: AuthenticatedRequest, res: Respons
 
     return res.status(200).json({
       message: 'Character updated successfully',
-      character: characterForReader(updatedCharacter, keeper),
+      character: characterForReader(updatedCharacter, isGm),
     });
   } catch (error) {
+    if (error instanceof GameSystemChanged) return res.status(409).json(GAME_SYSTEM_CHANGED);
     logger.error('Error updating character', { err: error });
     return res.status(500).json({
       error: 'Internal Server Error',
       message: 'Failed to update character',
     });
+  }
+});
+
+/** What a discard answers for an entry that is not kept, and for one the caller may not discard: alike, so nothing tells that it is there. */
+export const RETIRED_NOT_KEPT = { error: 'Not Found', message: 'No such value is kept on this sheet.' } as const;
+
+/** What a discard answers for a part id that cannot be a part's. */
+export const RETIRED_PART_REFUSED = { error: 'Validation Error', message: 'That is not the id of a part of a sheet.' } as const;
+
+/**
+ * DELETE /api/characters/:id/retired/:partId
+ * Discards an entry of a package character's values no longer on the sheet
+ * (game-systems/retiredValues.ts). Authorization: the character's owner, or
+ * the GM of its campaign, as for a save; a value of a part only the GM read
+ * is the GM's alone to discard, and the owner's discard leaves it. Anyone
+ * else, and an entry not kept, is answered as one that is not there. Made
+ * under the row's lock; the answer is the sheet as the reader reads it,
+ * with its new version, and the campaign is told as for a save.
+ */
+router.delete('/:id/retired/:partId', authenticated, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.session.userId!;
+    const { id, partId } = req.params;
+    if (typeof partId !== 'string' || !PACKAGE_FIELD_ID_PATTERN.test(partId)) return res.status(400).json(RETIRED_PART_REFUSED);
+
+    const character = await prisma.character.findUnique({ where: { id } });
+    if (!character || !(await mayReadCharacter(character, userId))) {
+      return res.status(404).json({ error: 'Not Found', message: 'Character not found' });
+    }
+    const membership = character.campaignId
+      ? await prisma.campaignMembership.findUnique({ where: { userId_campaignId: { userId, campaignId: character.campaignId } } })
+      : null;
+    const isGm = membership?.role === 'GM';
+    // Who may save the sheet may discard from it: not a spectator, not another player.
+    const mayDiscard = membership?.role !== 'SPECTATOR' && (character.userId === userId
+      || (isGm && character.campaignId !== null && (await ownerStillIn(character.userId, character.campaignId))));
+    if (!mayDiscard) return res.status(404).json(RETIRED_NOT_KEPT);
+    if (sheetUnavailable(character.gameSystem)) return systemNotAvailable(res);
+    // Only a package's sheet keeps values no longer on it. A Flexible sheet,
+    // one converted from a removed package among them, may hold a key of the
+    // same name as a key of its own, which is not discarded here.
+    if (systemEntry(character.gameSystem).kind !== 'package') return res.status(404).json(RETIRED_NOT_KEPT);
+
+    const withCampaign = { campaign: { select: { id: true, name: true } } } as const;
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${id} FOR UPDATE`;
+      const fresh = await tx.character.findUniqueOrThrow({ where: { id }, select: { data: true, gameSystem: true } });
+      // Converted meanwhile by the removal of its package: nothing is kept any more.
+      if (fresh.gameSystem !== character.gameSystem) return null;
+      const discarded = sheetWithoutRetiredEntry(fresh.data, partId, isGm);
+      if (!discarded.found) return null;
+      return tx.character.update({ where: { id }, data: { data: toJson(discarded.sheet) }, include: withCampaign });
+    });
+    if (updated === null) return res.status(404).json(RETIRED_NOT_KEPT);
+
+    if (updated.campaignId && (await ownerStillIn(updated.userId, updated.campaignId))) {
+      try {
+        await emitCharacterUpdated(updated.campaignId, updated, { characterId: updated.id, userId, tokensChanged: false });
+      } catch (error) {
+        logger.error('Failed to broadcast character update', { err: error });
+      }
+    }
+    return res.status(200).json({ message: 'Value discarded', character: characterForReader(updated, isGm) });
+  } catch (error) {
+    logger.error('Error discarding a value no longer on the sheet', { err: error });
+    return res.status(500).json({ error: 'Internal Server Error', message: 'Failed to discard the value' });
   }
 });
 
@@ -1028,8 +1240,8 @@ router.post('/:id/assign', authenticated, async (req: AuthenticatedRequest, res:
 
     const unassigning = !campaignId || campaignId === '';
 
-    // The owner assigns and unassigns their character. The DM of the
-    // campaign it is in may also take it out of that campaign, as the DM
+    // The owner assigns and unassigns their character. The GM of the
+    // campaign it is in may also take it out of that campaign, as the GM
     // guide says; it stays with its owner. A character still naming a
     // campaign its owner has left is the owner's alone, as for reading and
     // editing it. Nobody else may do either.
@@ -1038,13 +1250,13 @@ router.post('/:id/assign', authenticated, async (req: AuthenticatedRequest, res:
         && (await prisma.campaignMembership.findUnique({
           where: { userId_campaignId: { userId, campaignId: character.campaignId } },
           select: { role: true },
-        }))?.role === 'DM'
+        }))?.role === 'GM'
         && (await ownerStillIn(character.userId, character.campaignId));
       if (!runsItsCampaign) {
         return res.status(403).json({
           error: 'Forbidden',
           message: unassigning
-            ? 'Only the character owner, or the DM of its campaign, can take it out of a campaign'
+            ? 'Only the character owner, or the GM of its campaign, can take it out of a campaign'
             : 'Only the character owner can assign this character to a campaign',
         });
       }
@@ -1128,18 +1340,22 @@ router.post('/:id/assign', authenticated, async (req: AuthenticatedRequest, res:
       return res.status(400).json(gameSystemMismatch(charSystem, campSystem));
     }
 
+    // Entering a campaign clears what was the last GM's, which cannot be
+    // told from the rest of a sheet the server cannot read.
+    if (sheetUnavailable(charSystem)) return systemNotAvailable(res);
+
     // Moved under the character's lock, from the campaign it is in as it
     // stands then: off the owner's list there, onto the new one's. Read
     // before the lock, a move made meanwhile left it listed in both. Coming
-    // from another campaign, or from none, it leaves the Keeper's Notes
-    // behind: they are the last Keeper's, and the owner may be this
-    // campaign's DM.
+    // from another campaign, or from none, it leaves the GM's Notes
+    // behind: they are the last GM's, and the owner may be this
+    // campaign's GM.
     const { updatedCharacter, fromCampaignId } = await prisma.$transaction(async (tx) => {
       const held = await holdCharacter(tx, id);
       const fromCampaignId = held?.campaignId ?? null;
       if (fromCampaignId && fromCampaignId !== campaignId) await removeFromMemberCharacters(tx, userId, fromCampaignId, id);
       await addToMemberCharacters(tx, userId, campaignId, id);
-      if (fromCampaignId !== campaignId) await clearKeeperNotes(tx, id);
+      if (fromCampaignId !== campaignId) await clearGmNotes(tx, id);
       const updatedCharacter = await tx.character.update({
         where: { id },
         data: { campaignId },
@@ -1162,7 +1378,7 @@ router.post('/:id/assign', authenticated, async (req: AuthenticatedRequest, res:
 
     return res.status(200).json({
       message: 'Character assigned to campaign successfully',
-      character: characterForReader(updatedCharacter, membership.role === 'DM'),
+      character: characterForReader(updatedCharacter, membership.role === 'GM'),
     });
   } catch (error) {
     logger.error('Error assigning character to campaign', { err: error });
@@ -1211,18 +1427,25 @@ router.post('/:id/copy', authenticated, async (req: AuthenticatedRequest, res: R
       });
     }
 
-    // Create a copy with modified name. Not the Keeper's Notes: they are the
-    // Keeper's, and the copy is in no campaign. The copy's name goes into the
+    // A copy leaves out what is the GM's, which cannot be told from the rest
+    // of a sheet the server cannot read.
+    if (sheetUnavailable(originalCharacter.gameSystem)) return systemNotAvailable(res);
+
+    // Create a copy with modified name. Not the GM's Notes: they are the
+    // GM's, and the copy is in no campaign. The copy's name goes into the
     // sheet too: a save takes the sheet's name for the record.
+    // A Horror d100 sheet still in the shape before 1.7.0 is copied converted.
     const name = copyName(originalCharacter.name);
-    const sheet = sheetWithoutKeeperNotes(originalCharacter.gameSystem, originalCharacter.data);
+    const readSheet = systemEntry(originalCharacter.gameSystem).sheetConversion?.asRead(originalCharacter.data) ?? originalCharacter.data;
+    const sheet = sheetWithGmDefaults(originalCharacter.gameSystem, sheetWithoutGmNotes(originalCharacter.gameSystem, readSheet));
     const stored = readJsonObject(sheet);
     const copiedSheet = originalCharacter.gameSystem && stored
       ? applyIdentityToSheet(originalCharacter.gameSystem, stored, name, '')
       : sheet;
+    const copiedEntry = systemEntry(originalCharacter.gameSystem);
     const copiedCharacter = await prisma.$transaction(async (tx) => {
       await roomForCharacter(tx, userId);
-      return tx.character.create({
+      const copy = await tx.character.create({
         data: {
           userId,
           name,
@@ -1232,16 +1455,23 @@ router.post('/:id/copy', authenticated, async (req: AuthenticatedRequest, res: R
           campaignId: null, // Copies are unassigned by default
         },
       });
+      // The GM's parts were left out by the package as it was loaded.
+      await holdToLoadedPackage(tx, copiedEntry);
+      return copy;
     });
 
     return res.status(201).json({
       message: 'Character copied successfully',
-      character: copiedCharacter,
+      // In no campaign, nobody is its GM: a package's GM-only defaults stay stored.
+      character: characterForReader(copiedCharacter, false, copiedEntry),
     });
   } catch (error) {
     if (error instanceof CharacterLimitReached) {
       return res.status(400).json({ error: 'Validation Error', message: CHARACTER_LIMIT_REACHED });
     }
+    if (error instanceof GameSystemChanged) return res.status(409).json(GAME_SYSTEM_CHANGED);
+    const unknownSystem = unknownGameSystemRefusal(error);
+    if (unknownSystem) return res.status(400).json(unknownSystem);
     logger.error('Error copying character', { err: error });
     return res.status(500).json({
       error: 'Internal Server Error',
@@ -1304,7 +1534,7 @@ router.get('/:id/draft', authenticated, async (req: AuthenticatedRequest, res: R
  * POST /api/characters/:id/draft/patch
  * Apply JSON Patch to character draft
  * Requires: Authentication
- * Authorization: Character owner OR campaign DM
+ * Authorization: Character owner OR campaign GM
  */
 router.post('/:id/draft/patch', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1338,8 +1568,8 @@ router.post('/:id/draft/patch', authenticated, async (req: AuthenticatedRequest,
       : null;
 
     const isOwner = character.userId === userId;
-    const isDM = membership?.role === 'DM';
-    const canEdit = isOwner || isDM;
+    const isGM = membership?.role === 'GM';
+    const canEdit = isOwner || isGM;
 
     if (!canEdit) {
       return res.status(403).json({
@@ -1348,7 +1578,7 @@ router.post('/:id/draft/patch', authenticated, async (req: AuthenticatedRequest,
       });
     }
 
-    const changeType = isDM ? ChangeType.DM_OVERRIDE : ChangeType.PLAYER_EDIT;
+    const changeType = isGM ? ChangeType.DM_OVERRIDE : ChangeType.PLAYER_EDIT;
     const result = await applyPatchToDraft(id, patches as JsonPatch[], version, userId, changeType, note);
 
     return res.status(200).json({
@@ -1371,7 +1601,7 @@ router.post('/:id/draft/patch', authenticated, async (req: AuthenticatedRequest,
 
 /**
  * POST /api/characters/:id/draft/lock
- * Lock a field (DM only)
+ * Lock a field (GM only)
  */
 router.post('/:id/draft/lock', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1401,8 +1631,8 @@ router.post('/:id/draft/lock', authenticated, async (req: AuthenticatedRequest, 
         })
       : null;
 
-    if (membership?.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can lock fields' });
+    if (membership?.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can lock fields' });
     }
 
     const result = await lockField(id, fieldPath, userId, reason);
@@ -1421,7 +1651,7 @@ router.post('/:id/draft/lock', authenticated, async (req: AuthenticatedRequest, 
 
 /**
  * POST /api/characters/:id/draft/unlock
- * Unlock a field (DM only)
+ * Unlock a field (GM only)
  */
 router.post('/:id/draft/unlock', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1451,8 +1681,8 @@ router.post('/:id/draft/unlock', authenticated, async (req: AuthenticatedRequest
         })
       : null;
 
-    if (membership?.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can unlock fields' });
+    if (membership?.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can unlock fields' });
     }
 
     const result = await unlockField(id, fieldPath, userId);
@@ -1471,7 +1701,7 @@ router.post('/:id/draft/unlock', authenticated, async (req: AuthenticatedRequest
 
 /**
  * POST /api/characters/:id/draft/suggest
- * DM suggests a change
+ * GM suggests a change
  */
 router.post('/:id/draft/suggest', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1501,8 +1731,8 @@ router.post('/:id/draft/suggest', authenticated, async (req: AuthenticatedReques
         })
       : null;
 
-    if (membership?.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can suggest changes' });
+    if (membership?.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can suggest changes' });
     }
 
     const result = await suggestChange(id, fieldPath, suggestedValue, userId, note);
@@ -1521,7 +1751,7 @@ router.post('/:id/draft/suggest', authenticated, async (req: AuthenticatedReques
 
 /**
  * POST /api/characters/:id/draft/override
- * DM overrides a field value
+ * GM overrides a field value
  */
 router.post('/:id/draft/override', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1551,8 +1781,8 @@ router.post('/:id/draft/override', authenticated, async (req: AuthenticatedReque
         })
       : null;
 
-    if (membership?.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can override fields' });
+    if (membership?.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can override fields' });
     }
 
     const result = await overrideField(id, fieldPath, value, userId, note);
@@ -1605,12 +1835,12 @@ router.post('/:id/draft/resolve', authenticated, async (req: AuthenticatedReques
       : null;
 
     const isOwner = character.userId === userId;
-    const isDM = membership?.role === 'DM';
+    const isGM = membership?.role === 'GM';
 
-    if (!isOwner && !isDM) {
+    if (!isOwner && !isGM) {
       return res.status(403).json({
         error: 'Forbidden',
-        message: 'Only the character owner or DM can resolve conflicts',
+        message: 'Only the character owner or GM can resolve conflicts',
       });
     }
 

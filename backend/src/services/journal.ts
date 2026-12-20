@@ -60,8 +60,8 @@ export interface JournalTree {
 /**
  * Get journal folder tree for a campaign
  */
-function visibleEntries(userId: string, userRole: 'DM' | 'PLAYER' | 'SPECTATOR'): Prisma.JournalEntryWhereInput {
-  if (userRole === 'DM') return {};
+function visibleEntries(userId: string, userRole: 'GM' | 'PLAYER' | 'SPECTATOR'): Prisma.JournalEntryWhereInput {
+  if (userRole === 'GM') return {};
   return {
     OR: [
       { visibility: 'PUBLIC' },
@@ -70,7 +70,7 @@ function visibleEntries(userId: string, userRole: 'DM' | 'PLAYER' | 'SPECTATOR')
   };
 }
 
-export async function getJournalFolders(campaignId: string, userId: string, userRole: 'DM' | 'PLAYER' | 'SPECTATOR'): Promise<JournalFolderWithChildren[]> {
+export async function getJournalFolders(campaignId: string, userId: string, userRole: 'GM' | 'PLAYER' | 'SPECTATOR'): Promise<JournalFolderWithChildren[]> {
   const folders = await prisma.journalFolder.findMany({
     where: { campaignId },
     orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],
@@ -118,7 +118,7 @@ export async function getJournalEntries(
   options: {
     folderId?: string | null;
     userId: string;
-    userRole: 'DM' | 'PLAYER' | 'SPECTATOR';
+    userRole: 'GM' | 'PLAYER' | 'SPECTATOR';
     visibility?: JournalVisibility;
   }
 ): Promise<JournalEntryWithRelations[]> {
@@ -154,7 +154,7 @@ export async function getJournalEntries(
 export async function getJournalEntry(
   entryId: string,
   userId: string,
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR'
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR'
 ): Promise<JournalEntryWithRelations | null> {
   const entry = await prisma.journalEntry.findUnique({
     where: { id: entryId },
@@ -174,8 +174,8 @@ export async function getJournalEntry(
   if (!entry) return null;
 
   // Visibility check
-  if (entry.visibility === 'DM_ONLY' && userRole !== 'DM') return null;
-  if (entry.visibility === 'PLAYER_SPECIFIC' && !entry.allowedPlayerIds.includes(userId) && userRole !== 'DM') return null;
+  if (entry.visibility === 'DM_ONLY' && userRole !== 'GM') return null;
+  if (entry.visibility === 'PLAYER_SPECIFIC' && !entry.allowedPlayerIds.includes(userId) && userRole !== 'GM') return null;
 
   return entry as JournalEntryWithRelations;
 }
@@ -222,13 +222,13 @@ export async function createJournalEntry(data: z.infer<typeof createEntrySchema>
 }
 
 /**
- * Update a journal entry (author or DM only)
+ * Update a journal entry (author or GM only)
  */
 export async function updateJournalEntry(
   entryId: string,
   data: z.infer<typeof updateEntrySchema>,
   userId: string,
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR'
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR'
 ): Promise<JournalEntryWithRelations | null> {
   const validated = updateEntrySchema.parse(data);
 
@@ -241,9 +241,9 @@ export async function updateJournalEntry(
   if (!entry) return null;
 
   const isAuthor = entry.createdById === userId;
-  const isDM = userRole === 'DM';
+  const isGM = userRole === 'GM';
 
-  if (!isAuthor && !isDM) return null;
+  if (!isAuthor && !isGM) return null;
 
   // Verify folder belongs to campaign if specified
   if (validated.folderId !== undefined && validated.folderId !== null) {
@@ -281,12 +281,12 @@ export async function updateJournalEntry(
 }
 
 /**
- * Delete a journal entry (author or DM only)
+ * Delete a journal entry (author or GM only)
  */
 export async function deleteJournalEntry(
   entryId: string,
   userId: string,
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR'
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR'
 ): Promise<boolean> {
   const entry = await prisma.journalEntry.findUnique({
     where: { id: entryId },
@@ -296,16 +296,16 @@ export async function deleteJournalEntry(
   if (!entry) return false;
 
   const isAuthor = entry.createdById === userId;
-  const isDM = userRole === 'DM';
+  const isGM = userRole === 'GM';
 
-  if (!isAuthor && !isDM) return false;
+  if (!isAuthor && !isGM) return false;
 
   await prisma.journalEntry.delete({ where: { id: entryId } });
   return true;
 }
 
 /**
- * Create a journal folder (DM only)
+ * Create a journal folder (GM only)
  */
 export async function createJournalFolder(data: z.infer<typeof createFolderSchema>): Promise<JournalFolder> {
   const validated = createFolderSchema.parse(data);
@@ -329,7 +329,7 @@ export async function createJournalFolder(data: z.infer<typeof createFolderSchem
 }
 
 /**
- * Update a journal folder (DM only)
+ * Update a journal folder (GM only)
  */
 export async function updateJournalFolder(
   campaignId: string,
@@ -361,7 +361,7 @@ export async function updateJournalFolder(
 }
 
 /**
- * Delete a journal folder (DM only)
+ * Delete a journal folder (GM only)
  */
 export async function deleteJournalFolder(
   campaignId: string,
@@ -431,7 +431,7 @@ export async function removeJournalImage(entryId: string, imageId: string): Prom
 export async function getJournalTree(
   campaignId: string,
   userId: string,
-  userRole: 'DM' | 'PLAYER' | 'SPECTATOR'
+  userRole: 'GM' | 'PLAYER' | 'SPECTATOR'
 ): Promise<JournalTree> {
   const [folders, unassignedEntries] = await Promise.all([
     getJournalFolders(campaignId, userId, userRole),

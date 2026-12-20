@@ -34,7 +34,7 @@ const REROLL_LABEL: Record<string, string> = {
   BLESS: 'Bless',
   BANE: 'Bane',
   PORTENT: 'Portent',
-  DM_FORCED: 'DM',
+  DM_FORCED: 'GM',
   PLAYER_CHOICE: 'Player',
   REROLL_FEATURE: 'Reroll',
   OTHER: 'Other',
@@ -43,7 +43,7 @@ const REROLL_LABEL: Record<string, string> = {
 export { REROLL_LABEL };
 
 /**
- * DM-only dropdown that changes the campaign's dice rolling mode.
+ * GM-only dropdown that changes the campaign's dice rolling mode.
  * Emits `dice.setMode` via socket and shows the current mode as a badge.
  */
 export default function DiceModeSelector({ currentMode }: DiceModeSelectorProps) {
@@ -60,7 +60,7 @@ export default function DiceModeSelector({ currentMode }: DiceModeSelectorProps)
     return () => clearTimeout(t);
   }, [error]);
 
-  if (role !== 'DM') return null;
+  if (role !== 'GM') return null;
 
   const current = MODE_OPTIONS.find((m) => m.value === currentMode) ?? MODE_OPTIONS[0];
 

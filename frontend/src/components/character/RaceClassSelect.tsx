@@ -7,7 +7,7 @@ import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { ChevronDown, Sparkles, Loader2 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { DND5E_RACES, DND5E_CLASSES, getRaceById, getClassById, getSubclassById, applyRaceToSheet, applyClassToSheet, applyClassLevelFeatures } from '@/data/dnd5e';
-import type { DnD5eCharacterData } from '@/types/game-systems';
+import type { FifthEditionCharacterData } from '@/types/game-systems';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -38,7 +38,7 @@ interface SubclassSelectProps {
 }
 
 interface RaceClassManagerProps {
-  formData: DnD5eCharacterData;
+  formData: FifthEditionCharacterData;
   updateField: (path: string, value: unknown) => void;
   clearErrorsAt: (path: string) => void;
   fieldError: (key: string) => React.ReactNode;
@@ -400,7 +400,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
       const raceData = raceObj;
       if (raceData) {
         // Apply race effects
-        const updates = applyRaceToSheet(formData as DnD5eCharacterData, raceData);
+        const updates = applyRaceToSheet(formData as FifthEditionCharacterData, raceData);
         
         // Update form fields
         for (const [key, value] of Object.entries(updates)) {
@@ -428,7 +428,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
       const classData = classObj;
       if (classData) {
         // Apply class level 1 features
-        const updates = applyClassToSheet(formData as DnD5eCharacterData, classData);
+        const updates = applyClassToSheet(formData as FifthEditionCharacterData, classData);
         
         // Update form fields
         for (const [key, value] of Object.entries(updates)) {
@@ -466,7 +466,7 @@ export function RaceClassManager({ formData, updateField, clearErrorsAt, fieldEr
         // Apply subclass features for level 1 (or the level at which subclass is chosen)
         const subclassLevel = subclassData.level || 3;
         if (subclassLevel <= (formData.level || 1)) {
-          const updates = applyClassLevelFeatures(formData as DnD5eCharacterData, classData, subclassLevel, subclassData);
+          const updates = applyClassLevelFeatures(formData as FifthEditionCharacterData, classData, subclassLevel, subclassData);
           
           for (const [key, value] of Object.entries(updates)) {
             updateField(key, value);

@@ -43,7 +43,7 @@ export const rulebookUploadLimiter = rateLimit({
 /**
  * POST /api/rulebooks/upload
  * Upload a rulebook PDF/EPUB file
- * Requires: Authentication, DM role in campaign
+ * Requires: Authentication, GM role in campaign
  * Body: multipart/form-data with file and metadata (title, sourceId, edition, campaignId)
  */
 router.post(
@@ -73,15 +73,15 @@ router.post(
 
       const { title, sourceId, edition, campaignId } = metadataResult.data;
 
-      // Verify user is DM of the campaign
+      // Verify user is GM of the campaign
       const membership = await prisma.campaignMembership.findUnique({
         where: { userId_campaignId: { userId, campaignId } },
         select: { role: true },
       });
 
-      if (!membership || membership.role !== 'DM') {
+      if (!membership || membership.role !== 'GM') {
         await fs.unlink(file.path).catch(() => {});
-        return res.status(403).json({ error: 'Forbidden', message: 'Only DMs can upload rulebooks to this campaign' });
+        return res.status(403).json({ error: 'Forbidden', message: 'Only GMs can upload rulebooks to this campaign' });
       }
 
       // Validate file type
@@ -336,8 +336,8 @@ router.post('/:id/process', authenticated, async (req: AuthenticatedRequest, res
     const membership = await prisma.campaignMembership.findUnique({
       where: { userId_campaignId: { userId, campaignId: rulebook.campaignId } },
     });
-    if (!membership || membership.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'DM access required' });
+    if (!membership || membership.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'GM access required' });
     }
 
     if (rulebook.status === 'PROCESSING') {
@@ -408,7 +408,7 @@ router.post('/:id/activate', authenticated, async (req: AuthenticatedRequest, re
 
     const { rulebookId, contentType, sourceIds } = activationResult.data;
 
-    // Verify rulebook exists and user is DM
+    // Verify rulebook exists and user is GM
     const rulebook = await prisma.rulebook.findUnique({
       where: { id: rulebookId },
       select: { campaignId: true },
@@ -421,8 +421,8 @@ router.post('/:id/activate', authenticated, async (req: AuthenticatedRequest, re
     const membership = await prisma.campaignMembership.findUnique({
       where: { userId_campaignId: { userId, campaignId: rulebook.campaignId } },
     });
-    if (!membership || membership.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'DM access required' });
+    if (!membership || membership.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'GM access required' });
     }
 
     // Check if activation already exists
@@ -528,8 +528,8 @@ router.delete('/:id/activations/:activationId', authenticated, async (req: Authe
     const membership = await prisma.campaignMembership.findUnique({
       where: { userId_campaignId: { userId, campaignId: activation.campaignId } },
     });
-    if (!membership || membership.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'DM access required' });
+    if (!membership || membership.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'GM access required' });
     }
 
     await prisma.rulebookActivation.delete({ where: { id: activationId } });
@@ -543,7 +543,7 @@ router.delete('/:id/activations/:activationId', authenticated, async (req: Authe
 
 /**
  * DELETE /api/rulebooks/:id
- * Delete a rulebook (DM only)
+ * Delete a rulebook (GM only)
  */
 router.delete('/:id', authenticated, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -562,8 +562,8 @@ router.delete('/:id', authenticated, async (req: AuthenticatedRequest, res: Resp
     const membership = await prisma.campaignMembership.findUnique({
       where: { userId_campaignId: { userId, campaignId: rulebook.campaignId } },
     });
-    if (!membership || membership.role !== 'DM') {
-      return res.status(403).json({ error: 'Forbidden', message: 'DM access required' });
+    if (!membership || membership.role !== 'GM') {
+      return res.status(403).json({ error: 'Forbidden', message: 'GM access required' });
     }
 
     // Delete file

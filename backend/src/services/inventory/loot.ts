@@ -3,7 +3,8 @@
  * Handles loot drops, party splitting, and distribution workflows
  */
 
-import { Prisma, LootDistribution, LootAssignment, LootStatus, GameSystem } from '@prisma/client';
+import { GameSystem } from '../../game-systems';
+import { Prisma, LootDistribution, LootAssignment, LootStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
 import { readCharacterInventory, toPrismaJson } from './characterData';
@@ -360,7 +361,7 @@ export async function assignLoot(data: z.infer<typeof assignLootSchema>) {
 }
 
 /**
- * Confirm loot assignment (by character or DM)
+ * Confirm loot assignment (by character or GM)
  */
 export async function confirmAssignment(data: z.infer<typeof confirmAssignmentSchema>) {
   const validated = confirmAssignmentSchema.parse(data);
@@ -436,7 +437,7 @@ async function distributeEvenly(
   currency: LootCurrency,
   characters: Array<{ id: string }>,
   suggestions: Record<string, { items: LootItem[]; currency: LootCurrency }>,
-  gameSystem: GameSystem | null
+  gameSystem: string | null
 ) {
   // Sort items by value (highest first)
   const sortedItems = [...items].sort((a, b) => {
@@ -485,7 +486,7 @@ async function distributeByValue(
   currency: LootCurrency,
   characters: Array<{ id: string }>,
   suggestions: Record<string, { items: LootItem[]; currency: LootCurrency }>,
-  gameSystem: GameSystem | null
+  gameSystem: string | null
 ) {
   // Same as even for items, but currency goes to lowest value character
   await distributeEvenly(items, currency, characters, suggestions, gameSystem);
@@ -525,7 +526,7 @@ async function distributeByWeight(
   }
 
   // Distribute currency evenly
-  await distributeEvenly([], currency, characters, suggestions, GameSystem.DND_5E);
+  await distributeEvenly([], currency, characters, suggestions, GameSystem.FIFTH_EDITION);
 }
 
 /**
@@ -558,7 +559,7 @@ async function distributeByNeed(
   }
 
   // Distribute other items evenly
-  await distributeEvenly(otherItems, currency, characters, suggestions, GameSystem.DND_5E);
+  await distributeEvenly(otherItems, currency, characters, suggestions, GameSystem.FIFTH_EDITION);
 }
 
 /**
@@ -566,7 +567,7 @@ async function distributeByNeed(
  */
 function calculateSuggestionValue(
   suggestion: { items: LootItem[]; currency: LootCurrency },
-  gameSystem: GameSystem | null
+  gameSystem: string | null
 ): number {
   let value = 0;
   
@@ -574,7 +575,7 @@ function calculateSuggestionValue(
     value += convertToCP(item.value, item.valueCurrency, gameSystem) * (item.assignedQuantity || item.quantity);
   }
 
-  const rates = getConversionRates(gameSystem || GameSystem.DND_5E);
+  const rates = getConversionRates(gameSystem || GameSystem.FIFTH_EDITION);
   value += suggestion.currency.cp * (rates.CP || 1);
   value += suggestion.currency.sp * (rates.SP || 1);
   value += suggestion.currency.ep * (rates.EP || 1);
@@ -589,8 +590,8 @@ function calculateSuggestionValue(
 /**
  * Convert value to copper pieces for comparison
  */
-function convertToCP(value: number, currency: string | undefined, gameSystem: GameSystem | null): number {
-  const rates = getConversionRates(gameSystem || GameSystem.DND_5E);
+function convertToCP(value: number, currency: string | undefined, gameSystem: string | null): number {
+  const rates = getConversionRates(gameSystem || GameSystem.FIFTH_EDITION);
   const rate = rates[currency as keyof typeof rates] || rates.GP || 100;
   return value * rate;
 }
@@ -598,11 +599,11 @@ function convertToCP(value: number, currency: string | undefined, gameSystem: Ga
 /**
  * Get conversion rates
  */
-function getConversionRates(gameSystem: GameSystem) {
+function getConversionRates(gameSystem: string) {
   switch (gameSystem) {
-    case GameSystem.DND_5E:
+    case GameSystem.FIFTH_EDITION:
       return { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };
-    case GameSystem.PATHFINDER_2E:
+    case GameSystem.FANTASY_D20:
       return { CP: 1, SP: 10, GP: 100, PP: 1000 };
     default:
       return { CP: 1, SP: 10, EP: 50, GP: 100, PP: 1000 };

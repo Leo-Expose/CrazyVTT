@@ -1,93 +1,115 @@
+// This file holds material under the ORC License, beside CrazyVTT's own code under the AGPL-3.0.
+// See GAME_CONTENT_NOTICES.md for the notice and credits.
+
 // ============================================
 // Character handlers: character.hp.update, character.hp.temporary,
 // character.hitdice.spend
-// Players act on their own characters; the DM may act on any of them.
+// Players act on their own characters; the GM may act on any of them.
 // ============================================
 
 import { Server } from 'socket.io';
-import type { Character } from '@prisma/client';
+import type { Character, Prisma } from '@prisma/client';
 import { AuthenticatedSocket } from '../auth';
 import { prisma } from '../../config/database';
 import logger from '../../utils/logger';
 import { toJson } from '../../utils/prisma-json';
-import type { DnD5eCharacterData } from '../../validators/game-systems/dnd5e.schema';
+import { systemEntry } from '../../game-systems/registry';
+import { PACKAGE_SHEET_NUMBER_MAX } from '../../utils/rules/packageSheet';
+import { GAME_SYSTEM_NOT_AVAILABLE } from '../../game-systems';
+import { sheetUnavailable } from '../../utils/gmNotes';
+import type { FifthEditionCharacterData } from '../../validators/game-systems/fifthEdition.schema';
 import { withinCeiling } from '../shared';
 import { emitCharacterUpdated } from '../utils';
 import { characterInCampaign } from '../../utils/characterCampaign';
-import { applyHitPointChange, grantTemporaryHitPoints } from '../../utils/rules/hitPoints';
+import { applyHitPointChange, currentOrMaximum, grantTemporaryHitPoints } from '../../utils/rules/hitPoints';
+import type { SystemRules } from '../../utils/rules/systemRules';
 import { CharacterTemporaryHpSchema, TEMPORARY_HP_PAYLOAD_REFUSAL } from '../../validators/characters';
+import { GAME_SYSTEM_CHANGED, GameSystemChanged, holdToLoadedPackage } from '../../services/gameSystemAccess';
 
 /** The largest change of hit points one event may make, either way. */
 const MAX_HP_DELTA = 100_000;
 
-/** The parts of a character blob this handler touches — see `charData` below. */
+/** The hit point block of a character blob, the part these handlers touch. */
 interface HpBlock {
   current?: unknown;
-  maximum?: unknown;
   temporary?: unknown;
 }
 /** One hit dice pool as it sits in the blob, read loosely: only `remaining` is touched. */
-type HitDiceEntry = Partial<Record<keyof NonNullable<DnD5eCharacterData['hitDice']>[number], unknown>>;
+type HitDiceEntry = Partial<Record<keyof NonNullable<FifthEditionCharacterData['hitDice']>[number], unknown>>;
 interface CharacterHitDiceData {
   hitDice?: unknown;
   [key: string]: unknown;
 }
-interface CharacterHpData {
-  /** D&D 5e and Pathfinder 2e keep HP at the top level. */
-  hp?: HpBlock;
-  /** Call of Cthulhu 7e keeps it under derived stats. */
-  derivedStats?: { hp?: HpBlock };
-  [key: string]: unknown;
-}
+/** A sheet, of which only the block its system keeps hit points in is read. */
+type CharacterHpData = Record<string, unknown>;
 
 type Refusal = { error: string };
 
+/** Whether a stored value is a sheet at all: an object, not a list. */
+function isSheet(stored: unknown): stored is CharacterHpData {
+  return typeof stored === 'object' && stored !== null && !Array.isArray(stored);
+}
+
+/** The hit point block a sheet keeps under `field`, read loosely; null when it keeps none there. */
+function hpBlockOf(sheet: CharacterHpData, field: string): HpBlock | null {
+  const block = sheet[field];
+  return typeof block === 'object' && block !== null ? block : null;
+}
+
+/** What a grant is answered for a character whose game system has hit points and no temporary ones. */
+const NO_TEMPORARY_HIT_POINTS = 'This game system keeps no temporary hit points';
+
+/** A sheet with `hp` as the live table sends it: `{ current, max, temp }`. */
+type HpChange = { data: CharacterHpData; hp: { current: number; max: number; temp: number } };
+
 /**
- * The sheet with `delta` applied to its current hit points, clamped to 0 and
- * the maximum, or why it cannot be. In D&D 5e and Pathfinder 2e damage takes
- * temporary hit points first and only the rest comes off current hit points;
- * healing does not restore them (both rulebooks say so).
- *
- * Only the HP-bearing corners of the sheet are described: the blob is a full
- * character in one of several systems, and nothing else is read or written.
- * The values stay `unknown` until the checks below establish they are numbers.
+ * The most hit points the sheet says its character has, by its system's
+ * rules; null when it says none, or is no sheet. A system CrazyVTT ships
+ * writes the maximum in the hit point block; a package gives its own number,
+ * works it out by a formula or reads the one the sheet stores, and only the
+ * last is in the block.
  */
-function applyHpDelta(
-  gameSystem: string | null,
-  stored: unknown,
-  delta: number
-): { data: CharacterHpData; hp: { current: number; max: number; temp: number } } | Refusal {
-  const charData = stored as CharacterHpData;
-  switch (gameSystem) {
-    case 'DND_5E':
-    case 'DND_5E_2024':
-    case 'PATHFINDER_2E': {
-      if (!charData?.hp || typeof charData.hp.maximum !== 'number') {
-        return { error: 'Character does not have HP tracking' };
-      }
-      const max = charData.hp.maximum;
-      const heldTemp = typeof charData.hp.temporary === 'number' ? Math.max(0, charData.hp.temporary) : 0;
-      const { current, temp } = applyHitPointChange(
-        { current: typeof charData.hp.current === 'number' ? charData.hp.current : max, max, temp: heldTemp },
-        delta,
-      );
-      const hp = temp !== heldTemp ? { ...charData.hp, current, temporary: temp } : { ...charData.hp, current };
-      return { data: { ...charData, hp }, hp: { current, max, temp } };
-    }
-    case 'CALL_OF_CTHULHU_7E': {
-      if (!charData?.derivedStats?.hp || typeof charData.derivedStats.hp.maximum !== 'number') {
-        return { error: 'Character does not have HP tracking' };
-      }
-      const max = charData.derivedStats.hp.maximum;
-      const current = Math.max(0, Math.min(max, (typeof charData.derivedStats.hp.current === 'number' ? charData.derivedStats.hp.current : max) + delta));
-      return {
-        data: { ...charData, derivedStats: { ...charData.derivedStats, hp: { ...charData.derivedStats.hp, current } } },
-        hp: { current, max, temp: 0 },
-      };
-    }
-    default:
-      return { error: 'HP tracking not supported for this game system' };
-  }
+function maximumOf(rules: SystemRules, stored: unknown): number | null {
+  return isSheet(stored) ? rules.hitPointMaximum(stored) : null;
+}
+
+/**
+ * The sheet with `delta` applied to its current hit points, or why it cannot
+ * be. Where the sheet keeps hit points, and how they change, its system's
+ * rules say: utils/rules/systemRules.ts for a system CrazyVTT ships, and for
+ * an installed package the resource its table names (packageEntry.ts). In
+ * 5E and Fantasy d20, and for a package, damage takes temporary hit points
+ * first and only the rest comes off current hit points, which stay between 0
+ * and the maximum; healing does not restore temporary ones (both rulebooks
+ * say so). A Horror d100 character's hit points, and a package's that say
+ * belowZero, stop at the maximum alone: damage takes them below 0, a
+ * package's no further than `lowest`, the most its sheet may hold.
+ *
+ * Only the HP-bearing corner of the sheet is written, and in it only current
+ * hit points and, where the system has them, temporary ones: a maximum the
+ * system gives or works out is not stored. The values stay `unknown` until
+ * the checks below establish they are numbers.
+ */
+function applyHpDelta(rules: SystemRules, stored: unknown, delta: number, lowest: number): HpChange | Refusal {
+  const rule = rules.hitPoints;
+  if (!rule) return { error: 'HP tracking not supported for this game system' };
+  const max = maximumOf(rules, stored);
+  if (!isSheet(stored) || max === null) return { error: 'Character does not have HP tracking' };
+  // A package's resource may not be written yet: its maximum is the
+  // package's, and its current value reads as full until a change is made.
+  const block = hpBlockOf(stored, rule.field) ?? {};
+  const held = currentOrMaximum(block.current, max);
+  // A sheet with no temporary hit points has none to take damage first,
+  // whatever its block holds under that name.
+  const heldTemp = rule.temporary && typeof block.temporary === 'number' ? Math.max(0, block.temporary) : 0;
+  const changed = applyHitPointChange({ current: held, max, temp: heldTemp }, delta);
+  const temp = changed.temp;
+  // Where hit points do not stop at 0, a character can lose more than they
+  // have and the number below 0 is kept track of (open d100 rules, p. 14,
+  // Hit Points). Healing stops at the maximum everywhere.
+  const current = rule.stopsAtZero ? changed.current : Math.max(lowest, Math.min(max, held + delta + (heldTemp - temp)));
+  const hp = temp !== heldTemp ? { ...block, current, temporary: temp } : { ...block, current };
+  return { data: { ...stored, [rule.field]: hp }, hp: { current, max, temp } };
 }
 
 /** The sheet with one die spent from the pool at `index`, or why it cannot be. */
@@ -105,29 +127,27 @@ function spendHitDie(stored: unknown, index: number): { data: CharacterHitDiceDa
  * The sheet with `temporary` temporary hit points in place of any it had, or
  * why it cannot be. They never add together (grantTemporaryHitPoints): the
  * character keeps the ones it has, which changes nothing, or takes these.
+ * Only the temporary part of the block is written.
  */
-function takeTemporaryHp(
-  gameSystem: string | null,
-  stored: unknown,
-  temporary: number
-): { data: CharacterHpData; hp: { current: number; max: number; temp: number } } | Refusal {
-  if (gameSystem === 'CALL_OF_CTHULHU_7E') return { error: 'Call of Cthulhu sheets keep no temporary hit points' };
-  const charData = stored as CharacterHpData;
-  const heldTemp = typeof charData?.hp?.temporary === 'number' ? charData.hp.temporary : 0;
-  const grant = grantTemporaryHitPoints(heldTemp, temporary, gameSystem);
-  if (!grant) return { error: 'Temporary hit points are not tracked for this game system' };
-  if (!charData?.hp || typeof charData.hp.maximum !== 'number') {
-    return { error: 'Character does not have HP tracking' };
-  }
-  const max = charData.hp.maximum;
-  const current = typeof charData.hp.current === 'number' ? charData.hp.current : max;
-  return { data: { ...charData, hp: { ...charData.hp, temporary: grant.take } }, hp: { current, max, temp: grant.take } };
+function takeTemporaryHp(rules: SystemRules, stored: unknown, temporary: number): HpChange | Refusal {
+  const rule = rules.hitPoints;
+  // A sheet with hit points and no temporary ones: the Horror d100 sheet,
+  // and a package's whose resource has no temporary part.
+  if (rule && !rule.temporary) return { error: NO_TEMPORARY_HIT_POINTS };
+  const block = rule && isSheet(stored) ? hpBlockOf(stored, rule.field) : null;
+  const heldTemp = typeof block?.temporary === 'number' ? block.temporary : 0;
+  const grant = grantTemporaryHitPoints(heldTemp, temporary, rules);
+  if (!rule || !grant) return { error: 'Temporary hit points are not tracked for this game system' };
+  const max = maximumOf(rules, stored);
+  if (!isSheet(stored) || max === null) return { error: 'Character does not have HP tracking' };
+  const current = currentOrMaximum(block?.current, max);
+  return { data: { ...stored, [rule.field]: { ...block, temporary: grant.take } }, hp: { current, max, temp: grant.take } };
 }
 
 /**
  * The character `characterId` names, when this socket may change it: one of
  * its campaign's, as the REST routes judge it, and the socket's own unless
- * it is the DM's; a spectator changes none. Otherwise the refusal is sent,
+ * it is the GM's; a spectator changes none. Otherwise the refusal is sent,
  * `notYours` to a player on someone else's character, and the answer is null.
  */
 async function characterToChange(socket: AuthenticatedSocket, campaignId: string, characterId: string, notYours: string): Promise<Character | null> {
@@ -141,17 +161,38 @@ async function characterToChange(socket: AuthenticatedSocket, campaignId: string
     return null;
   }
   // A spectator is watching, not playing: not even a character they own,
-  // since a token bound to it follows the sheet on every screen. The DM
+  // since a token bound to it follows the sheet on every screen. The GM
   // can still cover for them.
   if (socket.role === 'SPECTATOR') {
     socket.emit('error', { message: 'Spectators cannot change a character' });
     return null;
   }
-  if (character.userId !== socket.userId && socket.role !== 'DM') {
+  if (character.userId !== socket.userId && socket.role !== 'GM') {
     socket.emit('error', { message: notYours });
     return null;
   }
+  // A sheet of an installed game system the server cannot read is not changed.
+  if (sheetUnavailable(character.gameSystem)) {
+    socket.emit('error', { message: GAME_SYSTEM_NOT_AVAILABLE });
+    return null;
+  }
   return character;
+}
+
+/**
+ * Inside a change's transaction: takes the character's row lock and reads
+ * its sheet afresh, for a change made by the game system `character` was
+ * read on before the lock. Throws GameSystemChanged, which undoes the
+ * transaction, when the character is on another system now: the removal of
+ * its package converted it to a Flexible sheet, which the change would
+ * otherwise write a package's key into. Null when the character is gone.
+ */
+async function lockedOnSystem(tx: Prisma.TransactionClient, character: Character): Promise<{ data: Prisma.JsonValue } | null> {
+  await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${character.id} FOR UPDATE`;
+  const fresh = await tx.character.findUnique({ where: { id: character.id }, select: { data: true, gameSystem: true } });
+  if (fresh === null) return null;
+  if (fresh.gameSystem !== character.gameSystem) throw new GameSystemChanged();
+  return fresh;
 }
 
 export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocket): void {
@@ -179,7 +220,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         return;
       }
 
-      // The character's owner, or the DM.
+      // The character's owner, or the GM.
       const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to update this character\'s HP');
       if (!character) return;
 
@@ -187,12 +228,18 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // lock and writing the whole sheet back undid any save that landed in
       // between; a save arriving now waits for this one instead.
       const outcome = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
-        const fresh = await tx.character.findUnique({ where: { id: characterId }, select: { data: true } });
+        const fresh = await lockedOnSystem(tx, character);
         if (!fresh) return { error: 'Character not found' } as const;
-        const applied = applyHpDelta(character.gameSystem, fresh.data, delta);
+        // A Horror d100 sheet still in the shape before 1.7.0 is converted,
+        // and stored converted with its hit points changed.
+        const entry = systemEntry(character.gameSystem);
+        const read = entry.sheetConversion?.asRead(fresh.data) ?? fresh.data;
+        // A package's sheet holds no number further below zero than its limit; a Horror d100 sheet's hit points have no lowest.
+        const applied = applyHpDelta(entry.rules, read, delta, entry.kind === 'package' ? -PACKAGE_SHEET_NUMBER_MAX : -Infinity);
         if ('error' in applied) return applied;
         await tx.character.update({ where: { id: characterId }, data: { data: toJson(applied.data) } });
+        // Written by the package as the registry holds it: one an update has just replaced is not stored.
+        await holdToLoadedPackage(tx, entry);
         return applied;
       });
       if ('error' in outcome) {
@@ -208,6 +255,10 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       });
 
     } catch (error) {
+      if (error instanceof GameSystemChanged) {
+        socket.emit('error', { message: GAME_SYSTEM_CHANGED.message });
+        return;
+      }
       logger.error('character.hp.update failed', { err: error });
       socket.emit('error', { message: 'Failed to update character HP' });
     }
@@ -242,12 +293,13 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // Under the row's lock and read afresh, for the reason given for hit
       // points above.
       const outcome = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
-        const fresh = await tx.character.findUnique({ where: { id: characterId }, select: { data: true } });
+        const fresh = await lockedOnSystem(tx, character);
         if (!fresh) return { error: 'Character not found' } as const;
-        const taken = takeTemporaryHp(character.gameSystem, fresh.data, temporary);
+        const entry = systemEntry(character.gameSystem);
+        const taken = takeTemporaryHp(entry.rules, fresh.data, temporary);
         if ('error' in taken) return taken;
         await tx.character.update({ where: { id: characterId }, data: { data: toJson(taken.data) } });
+        await holdToLoadedPackage(tx, entry);
         return taken;
       });
       if ('error' in outcome) {
@@ -257,18 +309,22 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
 
       io.to(socket.campaignId).emit('character.hp.updated', { characterId, hp: outcome.hp });
     } catch (error) {
+      if (error instanceof GameSystemChanged) {
+        socket.emit('error', { message: GAME_SYSTEM_CHANGED.message });
+        return;
+      }
       logger.error('character.hp.temporary failed', { err: error });
       socket.emit('error', { message: 'Failed to update character HP' });
     }
   });
 
   /**
-   * CHARACTER.HITDICE.SPEND — spend one D&D 5e hit die.
+   * CHARACTER.HITDICE.SPEND — spend one 5E hit die.
    *
    * The roll itself goes through `dice.roll` like every other roll; this only
    * decrements the pool, so the count cannot be inflated by a client that
    * simply declines to send it. Same permission rule as HP: the character's
-   * owner, or the DM covering for an absent player.
+   * owner, or the GM covering for an absent player.
    */
   socket.on('character.hitdice.spend', async (data: { characterId: string; index: number }) => {
     try {
@@ -286,11 +342,11 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
         return;
       }
 
-      // As for hit points: the character's owner, or the DM.
+      // As for hit points: the character's owner, or the GM.
       const character = await characterToChange(socket, socket.campaignId, characterId, 'You do not have permission to spend this character\'s hit dice');
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
+      if (!systemEntry(character.gameSystem).rules.hitDice) {
         socket.emit('error', { message: 'Hit dice are not tracked for this game system' });
         return;
       }
@@ -298,8 +354,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // Under the row's lock and read afresh, for the reason given for hit
       // points above.
       const outcome = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Character" WHERE id = ${characterId} FOR UPDATE`;
-        const fresh = await tx.character.findUnique({ where: { id: characterId }, select: { data: true } });
+        const fresh = await lockedOnSystem(tx, character);
         if (!fresh) return { error: 'Character not found' } as const;
         const spent = spendHitDie(fresh.data, index);
         if ('error' in spent) return spent;
@@ -315,7 +370,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       // event an open character sheet already refreshes on — rather than a
       // narrow one of its own that nothing would listen to. No token art or
       // name changed, so nothing needs to repaint the map.
-      // The sheet as each member may read it: the Keeper's Notes to the DM alone.
+      // The sheet as each member may read it: the GM's Notes to the GM alone.
       await emitCharacterUpdated(socket.campaignId, updated, {
         characterId,
         userId: socket.userId,
@@ -323,6 +378,10 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       });
 
     } catch (error) {
+      if (error instanceof GameSystemChanged) {
+        socket.emit('error', { message: GAME_SYSTEM_CHANGED.message });
+        return;
+      }
       logger.error('character.hitdice.spend failed', { err: error });
       socket.emit('error', { message: 'Failed to spend hit die' });
     }
@@ -356,7 +415,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       );
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
+      if (character.gameSystem !== 'FIFTH_EDITION') {
         socket.emit('error', { message: 'Automated rest recovery is only supported for D&D 5e characters' });
         return;
       }
@@ -400,7 +459,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
             sheetData.hitDice = sheetData.hitDice.map((hd: { maximum?: unknown; remaining?: unknown; class?: string; total?: string; die?: string }) => {
               const max = typeof hd.maximum === 'number' && Number.isFinite(hd.maximum) && hd.maximum > 0 ? hd.maximum : 1;
               const rem = typeof hd.remaining === 'number' && Number.isFinite(hd.remaining) && hd.remaining >= 0 ? hd.remaining : 0;
-              const regained = character.gameSystem === 'DND_5E_2024' ? max : Math.max(1, Math.floor(max / 2));
+              const regained = sheetData.rulesetVersion === '2024' ? max : Math.max(1, Math.floor(max / 2));
               return { ...hd, remaining: Math.min(max, rem + regained) };
             });
           }
@@ -466,7 +525,7 @@ export function registerCharacterHandlers(io: Server, socket: AuthenticatedSocke
       );
       if (!character) return;
 
-      if (character.gameSystem !== 'DND_5E' && character.gameSystem !== 'DND_5E_2024') {
+      if (character.gameSystem !== 'FIFTH_EDITION') {
         socket.emit('error', { message: 'Spell slot tracking is only supported for D&D 5e characters' });
         return;
       }
