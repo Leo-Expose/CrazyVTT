@@ -750,10 +750,10 @@ Brine & Bellows is a game invented for this guide: harbour smiths who mend ships
   "id": "brine-and-bellows",
   "name": "Brine & Bellows",
   "version": "1.0.0",
-  "authors": ["The CrazyVTT project"],
+  "authors": ["The CozyVTT project"],
   "licence": {
     "name": "AGPL-3.0",
-    "notice": "Brine & Bellows is an invented game that shows the package format. It is part of CrazyVTT's documentation, under CrazyVTT's own licence."
+    "notice": "Brine & Bellows is an invented game that shows the package format. It is part of CozyVTT's documentation, under CozyVTT's own licence."
   },
   "description": "A small game of harbour smiths who mend ships between storms.",
   "tint": "blue",

@@ -120,9 +120,9 @@ describe('readSystemPackage', () => {
       ok: false,
       issues: [{ path: '', reason: 'The file is not readable JSON. The first mistake is on line 4 at column 11: "name": \u201cBrine & Bellows...' }],
     });
-    expect(refusal(text.replace('"The CrazyVTT project"]', '"The CrazyVTT project",]'))).toEqual({
+    expect(refusal(text.replace('"The CozyVTT project"]', '"The CozyVTT project",]'))).toEqual({
       ok: false,
-      issues: [{ path: '', reason: 'The file is not readable JSON. The first mistake is on line 6 at column 37: ...["The CrazyVTT project",],' }],
+      issues: [{ path: '', reason: 'The file is not readable JSON. The first mistake is on line 6 at column 37: ...["The CozyVTT project",],' }],
     });
     expect(refusal('{"cozyVttPackage": 1,\n  "id": "half"')).toEqual({
       ok: false,

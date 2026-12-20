@@ -193,7 +193,7 @@ describe('a row naming a game system that is none of the three', () => {
   it('stops the migration with a message that counts them by table, and leaves the database as it was', async () => {
     const before = { rows: await everything(GUARD_SCHEMA), layout: await layout(GUARD_SCHEMA) };
     await expect(inSchema(sqlOf(MIGRATION), undefined, GUARD_SCHEMA)).rejects.toThrow(
-      'Rows name a game system CrazyVTT does not know. Character: 2. CreatureTemplate: 1. Nothing was changed.'
+      'Rows name a game system CozyVTT does not know. Character: 2. CreatureTemplate: 1. Nothing was changed.'
     );
     expect({ rows: await everything(GUARD_SCHEMA), layout: await layout(GUARD_SCHEMA) }).toEqual(before);
     expect(await rows(`SELECT timezone FROM "SystemSettings"`, GUARD_SCHEMA)).toEqual([{ timezone: 'Europe/Lisbon' }]);

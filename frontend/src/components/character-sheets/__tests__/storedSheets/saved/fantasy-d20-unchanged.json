@@ -267,7 +267,17 @@
     "cp": 161,
     "sp": 162,
     "gp": 163,
-    "pp": 164
+    "pp": 164,
+    "containers": [
+      {
+        "id": "purse-1",
+        "name": "Leather purse",
+        "cp": 1,
+        "sp": 2,
+        "gp": 3,
+        "pp": 4
+      }
+    ]
   },
   "inventory": [
     {
@@ -279,8 +289,24 @@
       "requiresAttunement": true,
       "attuned": false,
       "invested": true,
-      "value": 168,
-      "notes": "notes 6175"
+      "value": {
+        "amount": 168,
+        "currency": "GP"
+      },
+      "notes": "notes 6175",
+      "valueLegacy": 168,
+      "containerId": "pack-1",
+      "location": "CARRIED",
+      "capacity": 12,
+      "capacityUnit": "BULK",
+      "attunementNotes": "Attuned at dawn",
+      "magical": true,
+      "charges": {
+        "current": 2,
+        "max": 3,
+        "recharge": "Each morning"
+      },
+      "investedNotes": "Invested at dusk"
     }
   ],
   "bulk": {

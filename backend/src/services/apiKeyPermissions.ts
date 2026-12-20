@@ -141,6 +141,17 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // ── Never with a key ──
   // Health and the client configuration are public; a key adds nothing.
   { match: '/health', outcome: EXCLUDED },
+  // These fork features require a signed-in session. A key grants no access.
+  { match: '/api/campaigns/:campaignId/shops/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/pool/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/loot/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/journal/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/maps/:id/layers/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/maps/tiles/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/characters/:characterId/**', outcome: EXCLUDED },
+  { match: '/api/campaigns/:campaignId/characters/advancement/**', outcome: EXCLUDED },
+  { match: '/api/characters/:id/draft/**', outcome: EXCLUDED },
+  { match: '/api/rulebooks/**', outcome: EXCLUDED },
   { match: '/api/config', outcome: EXCLUDED },
   // The setup wizard, and every sign-in, session and credential flow of the
   // account itself: password, email by reset link, MFA, account deletion.

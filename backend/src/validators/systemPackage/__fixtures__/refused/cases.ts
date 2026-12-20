@@ -122,8 +122,8 @@ const FORBIDDEN_KEY = 'A key cannot be named __proto__, constructor or prototype
 const UNKNOWN_KEY = 'The format has no key of this name.';
 const BAD_ID = 'An id holds up to 40 lowercase letters, digits and underscores, and starts with a letter.';
 const BAD_PACKAGE_ID = 'A package id holds 3 to 40 lowercase letters, digits and hyphens, and starts with a letter or digit.';
-const BUILT_IN_ID = 'That id belongs to a game system CozyVTT has built in.';
-const RESERVED_ID = 'CozyVTT keeps that id for its own use.';
+const BUILT_IN_ID = 'That id belongs to a game system CrazyVTT has built in.';
+const RESERVED_ID = 'CrazyVTT keeps that id for its own use.';
 const FORMAT_CHARACTER = 'Text cannot hold invisible format characters, such as marks that change the direction of text, or invisible line breaks.';
 const CONTROL = 'Text cannot hold control characters, apart from line breaks and tabs.';
 const NO_PART = 'The sheet has no part with this id.';
@@ -251,7 +251,7 @@ export const REFUSED: RefusedCase[] = [
 
   // ── The format ─────────────────────────────────────────────────────────
   changed('unknown format number', (pkg) => put(pkg, 'cozyVttPackage', 2), [
-    ['cozyVttPackage', 'This version of CozyVTT reads package format 1.'],
+    ['cozyVttPackage', 'This version of CrazyVTT reads package format 1.'],
   ]),
   changed('format number as text', (pkg) => put(pkg, 'cozyVttPackage', '1'), [['cozyVttPackage', 'This must be the number 1.']]),
   changed('format number as a list', (pkg) => put(pkg, 'cozyVttPackage', [1]), [['cozyVttPackage', 'This must be the number 1.']]),

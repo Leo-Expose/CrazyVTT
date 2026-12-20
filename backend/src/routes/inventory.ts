@@ -65,14 +65,15 @@ const router = Router();
 // UUID validation schema (Zod v4 compatible)
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 
+// Apply these guards on each route, after the API-key gate and campaign
+// membership check. Use Express's matched route and decoded parameters so
+// mixed-case requests and IDs named like static routes get the same checks.
 // All character resources in these routes are scoped to the campaign in the
 // URL. Mutations belong to the character owner or a campaign GM.
-router.use('/:campaignId/characters/:characterId', campaignMember, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+async function authorizeInventory(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
-    const parts = req.path.split('/').filter(Boolean).map(decodeURIComponent);
-    parts[0] = parts[0]?.toLowerCase();
-    if (!['inventory', 'containers', 'weight-breakdown', 'encumbrance', 'currency', 'attunement'].includes(parts[0])) return next();
-    const { campaignId, characterId } = req.params;
+    const route: string = req.route.path;
+    const { campaignId, characterId, containerId, slotId } = req.params;
     const character = await prisma.character.findUnique({ where: { id: characterId }, select: { campaignId: true, userId: true } });
     if (!character || character.campaignId !== campaignId) return res.status(404).json({ error: 'Character not found' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
@@ -83,15 +84,14 @@ router.use('/:campaignId/characters/:characterId', campaignMember, async (req: A
     const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
     const inventoryIds: unknown[] = [];
     const currencyIds: unknown[] = [];
-    if (parts[0] === 'containers') {
-      if (parts[1] && !['tree', 'defaults'].includes(parts[1])) inventoryIds.push(parts[1]);
-      inventoryIds.push(body.parentId);
-    }
-    if (parts[0] === 'inventory') inventoryIds.push(body.containerId, body.fromContainerId, body.toContainerId);
-    if (parts[0] === 'currency') {
-      if (parts[1] === 'containers' && parts[2]) currencyIds.push(parts[2]);
-      if (parts[1] === 'containers' && req.method === 'POST') inventoryIds.push(body.containerId);
+    if (route.includes('/currency/')) {
+      currencyIds.push(containerId);
+      if (route.endsWith('/currency/containers') && req.method === 'POST') inventoryIds.push(body.containerId);
       else currencyIds.push(body.containerId, body.fromContainerId, body.toContainerId);
+    } else if (route.includes('/containers')) {
+      inventoryIds.push(containerId, body.parentId);
+    } else if (route.includes('/inventory')) {
+      inventoryIds.push(body.containerId, body.fromContainerId, body.toContainerId);
     }
     for (const id of inventoryIds) {
       if (id == null) continue;
@@ -105,8 +105,8 @@ router.use('/:campaignId/characters/:characterId', campaignMember, async (req: A
         return res.status(404).json({ error: 'Currency container not found' });
       }
     }
-    if (parts[0] === 'attunement' && parts[1] && !['warnings', 'slots', 'short-rest'].includes(parts[1])) {
-      const slot = await prisma.attunementSlot.findFirst({ where: { id: parts[1], characterId }, select: { id: true } });
+    if (slotId) {
+      const slot = await prisma.attunementSlot.findFirst({ where: { id: slotId, characterId }, select: { id: true } });
       if (!slot) return res.status(404).json({ error: 'Attunement slot not found' });
     }
     return next();
@@ -114,9 +114,9 @@ router.use('/:campaignId/characters/:characterId', campaignMember, async (req: A
     console.error('Character inventory authorization error:', error);
     return res.status(500).json({ error: 'Failed to authorize character inventory' });
   }
-});
+}
 
-router.use('/:campaignId/loot/assignments/:assignmentId', campaignMember, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+async function authorizeAssignment(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const assignment = await prisma.lootAssignment.findFirst({
       where: { id: req.params.assignmentId, distribution: { campaignId: req.params.campaignId } },
@@ -132,7 +132,7 @@ router.use('/:campaignId/loot/assignments/:assignmentId', campaignMember, async 
     console.error('Loot assignment authorization error:', error);
     return res.status(500).json({ error: 'Failed to authorize loot assignment' });
   }
-});
+}
 
 async function requireDistribution(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
@@ -319,7 +319,7 @@ function characterInventory(value: Prisma.JsonValue): { data: Prisma.JsonObject;
 // ============================================
 
 // Get inventory items (from character data)
-router.get('/:campaignId/characters/:characterId/inventory', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/inventory', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const character = await prisma.character.findUnique({
       where: { id: req.params.characterId! },
@@ -360,7 +360,7 @@ const createInventoryItemSchema = z.object({
 const updateInventoryItemSchema = patchSchema(createInventoryItemSchema);
 
 // Add inventory item
-router.post('/:campaignId/characters/:characterId/inventory', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/inventory', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const role = req.campaignMembership?.role;
     const userId = req.session.userId!;
@@ -408,7 +408,7 @@ router.post('/:campaignId/characters/:characterId/inventory', campaignMember, as
 });
 
 // Update inventory item
-router.patch('/:campaignId/characters/:characterId/inventory/:itemId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/characters/:characterId/inventory/:itemId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const role = req.campaignMembership?.role;
     const userId = req.session.userId!;
@@ -455,7 +455,7 @@ router.patch('/:campaignId/characters/:characterId/inventory/:itemId', campaignM
 });
 
 // Delete inventory item
-router.delete('/:campaignId/characters/:characterId/inventory/:itemId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/characters/:characterId/inventory/:itemId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const role = req.campaignMembership?.role;
     const userId = req.session.userId!;
@@ -491,7 +491,7 @@ router.delete('/:campaignId/characters/:characterId/inventory/:itemId', campaign
 });
 
 // Move item between containers/locations
-router.post('/:campaignId/characters/:characterId/inventory/move', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/inventory/move', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = moveItemSchema.parse(req.body);
     const result = await moveItemToContainer({
@@ -511,7 +511,7 @@ router.post('/:campaignId/characters/:characterId/inventory/move', campaignMembe
 // ============================================
 
 // Get container tree
-router.get('/:campaignId/characters/:characterId/containers/tree', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/containers/tree', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tree = await getContainerTree(req.params.characterId!);
     return res.json(tree);
@@ -522,7 +522,7 @@ router.get('/:campaignId/characters/:characterId/containers/tree', campaignMembe
 });
 
 // Get weight breakdown
-router.get('/:campaignId/characters/:characterId/weight-breakdown', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/weight-breakdown', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const breakdown = await getWeightBreakdown(req.params.characterId!);
     return res.json(breakdown);
@@ -533,7 +533,7 @@ router.get('/:campaignId/characters/:characterId/weight-breakdown', campaignMemb
 });
 
 // Create container
-router.post('/:campaignId/characters/:characterId/containers', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/containers', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = createContainerSchema.parse(req.body);
     const container = await createContainer({
@@ -549,7 +549,7 @@ router.post('/:campaignId/characters/:characterId/containers', campaignMember, a
 });
 
 // Update container
-router.patch('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = updateContainerSchema.parse(req.body);
     const container = await updateContainer({
@@ -565,7 +565,7 @@ router.patch('/:campaignId/characters/:characterId/containers/:containerId', cam
 });
 
 // Delete container
-router.delete('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const moveContents = req.query.moveContents !== 'false';
     await deleteContainer(req.params.containerId!, moveContents);
@@ -577,7 +577,7 @@ router.delete('/:campaignId/characters/:characterId/containers/:containerId', ca
 });
 
 // Get container details
-router.get('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/containers/:containerId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const container = await getContainerWithDetails(req.params.containerId!);
     if (!container) {
@@ -591,7 +591,7 @@ router.get('/:campaignId/characters/:characterId/containers/:containerId', campa
 });
 
 // Create default containers for character
-router.post('/:campaignId/characters/:characterId/containers/defaults', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/containers/defaults', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const character = await prisma.character.findUnique({
       where: { id: req.params.characterId! },
@@ -615,7 +615,7 @@ router.post('/:campaignId/characters/:characterId/containers/defaults', campaign
 // ============================================
 
 // Get encumbrance status
-router.get('/:campaignId/characters/:characterId/encumbrance', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/encumbrance', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const status = await getEncumbranceStatus(req.params.characterId!);
     return res.json(status);
@@ -626,7 +626,7 @@ router.get('/:campaignId/characters/:characterId/encumbrance', campaignMember, a
 });
 
 // Calculate encumbrance for specific values (for preview)
-router.post('/:campaignId/characters/:characterId/encumbrance/preview', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/encumbrance/preview', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { totalWeight, strengthScore, strengthModifier, gameSystem } = req.body;
     const system = gameSystem || (await prisma.character.findUnique({
@@ -657,7 +657,7 @@ router.post('/:campaignId/characters/:characterId/encumbrance/preview', campaign
 // ============================================
 
 // Get all currency containers
-router.get('/:campaignId/characters/:characterId/currency/containers', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/currency/containers', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const containers = await getCurrencyContainers(req.params.characterId!);
     return res.json(containers);
@@ -668,7 +668,7 @@ router.get('/:campaignId/characters/:characterId/currency/containers', campaignM
 });
 
 // Get total currency
-router.get('/:campaignId/characters/:characterId/currency/total', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/currency/total', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const total = await getTotalCurrency(req.params.characterId!);
     const character = await prisma.character.findUnique({
@@ -684,7 +684,7 @@ router.get('/:campaignId/characters/:characterId/currency/total', campaignMember
 });
 
 // Get currency in specific container
-router.get('/:campaignId/characters/:characterId/currency/containers/:containerId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/currency/containers/:containerId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const currency = await getContainerCurrency(req.params.containerId!);
     if (!currency) {
@@ -698,7 +698,7 @@ router.get('/:campaignId/characters/:characterId/currency/containers/:containerI
 });
 
 // Add currency
-router.post('/:campaignId/characters/:characterId/currency/add', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/currency/add', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = addCurrencySchema.parse(req.body);
     const container = await addCurrency({
@@ -715,7 +715,7 @@ router.post('/:campaignId/characters/:characterId/currency/add', campaignMember,
 });
 
 // Remove currency
-router.post('/:campaignId/characters/:characterId/currency/remove', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/currency/remove', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = addCurrencySchema.parse(req.body);
     const container = await removeCurrency({
@@ -732,7 +732,7 @@ router.post('/:campaignId/characters/:characterId/currency/remove', campaignMemb
 });
 
 // Transfer currency between containers
-router.post('/:campaignId/characters/:characterId/currency/transfer', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/currency/transfer', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = transferCurrencySchema.parse(req.body);
     const result = await transferCurrency({
@@ -749,7 +749,7 @@ router.post('/:campaignId/characters/:characterId/currency/transfer', campaignMe
 });
 
 // Convert currency
-router.post('/:campaignId/characters/:characterId/currency/convert', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/currency/convert', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = convertCurrencySchema.parse(req.body);
     const result = await convertCurrency({
@@ -766,7 +766,7 @@ router.post('/:campaignId/characters/:characterId/currency/convert', campaignMem
 });
 
 // Get transaction history
-router.get('/:campaignId/characters/:characterId/currency/transactions', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/currency/transactions', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const limit = parseInt(req.query.limit as string) || 50;
     const transactions = await getTransactionHistory(req.params.characterId!, limit);
@@ -778,7 +778,7 @@ router.get('/:campaignId/characters/:characterId/currency/transactions', campaig
 });
 
 // Create currency container linked to inventory container
-router.post('/:campaignId/characters/:characterId/currency/containers', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/currency/containers', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { name, containerId, sortOrder } = req.body;
     const currencyContainer = await createCurrencyContainer(
@@ -799,7 +799,7 @@ router.post('/:campaignId/characters/:characterId/currency/containers', campaign
 // ============================================
 
 // Get attunement status
-router.get('/:campaignId/characters/:characterId/attunement', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/attunement', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const status = await getAttunementStatus(req.params.characterId!);
     return res.json(status);
@@ -810,7 +810,7 @@ router.get('/:campaignId/characters/:characterId/attunement', campaignMember, as
 });
 
 // Get attunement warnings
-router.get('/:campaignId/characters/:characterId/attunement/warnings', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/attunement/warnings', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const warnings = await getAttunementWarnings(req.params.characterId!);
     return res.json(warnings);
@@ -821,7 +821,7 @@ router.get('/:campaignId/characters/:characterId/attunement/warnings', campaignM
 });
 
 // Attune item
-router.post('/:campaignId/characters/:characterId/attunement', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/attunement', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = attuneItemSchema.parse(req.body);
     const slot = await attuneItem({
@@ -838,7 +838,7 @@ router.post('/:campaignId/characters/:characterId/attunement', campaignMember, a
 });
 
 // Unattune item
-router.delete('/:campaignId/characters/:characterId/attunement/:slotId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/:campaignId/characters/:characterId/attunement/:slotId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     await unattuneItem({
       characterId: req.params.characterId!,
@@ -853,7 +853,7 @@ router.delete('/:campaignId/characters/:characterId/attunement/:slotId', campaig
 });
 
 // Update attunement notes
-router.patch('/:campaignId/characters/:characterId/attunement/:slotId', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.patch('/:campaignId/characters/:characterId/attunement/:slotId', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = updateAttunementNotesSchema.parse(req.body);
     const slot = await updateAttunementNotes({
@@ -870,7 +870,7 @@ router.patch('/:campaignId/characters/:characterId/attunement/:slotId', campaign
 });
 
 // Short rest attunement change
-router.post('/:campaignId/characters/:characterId/attunement/short-rest', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/characters/:characterId/attunement/short-rest', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = shortRestAttunementSchema.parse(req.body);
     const result = await shortRestAttunementChange(
@@ -890,7 +890,7 @@ router.post('/:campaignId/characters/:characterId/attunement/short-rest', campai
 });
 
 // Get all attunement slots
-router.get('/:campaignId/characters/:characterId/attunement/slots', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/:campaignId/characters/:characterId/attunement/slots', campaignMember, authorizeInventory, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const slots = await getAllAttunementSlots(req.params.characterId!);
     return res.json(slots);
@@ -976,7 +976,7 @@ router.post('/:campaignId/loot/:distributionId/assign', campaignMember, requireD
 });
 
 // Confirm assignment
-router.post('/:campaignId/loot/assignments/:assignmentId/confirm', campaignMember, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/:campaignId/loot/assignments/:assignmentId/confirm', campaignMember, authorizeAssignment, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const assignment = await confirmAssignment({
       assignmentId: req.params.assignmentId!,

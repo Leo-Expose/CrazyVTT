@@ -58,8 +58,8 @@ const stored = async (id: string) => prisma.character.findUniqueOrThrow({ where:
 /** Run a script the way `npm run` does, and return how it ended. */
 function runScript(file: string, args: string[]) {
   const result = spawnSync(
-    path.resolve(__dirname, '../../../node_modules/.bin/ts-node'),
-    ['--transpile-only', path.resolve(__dirname, '..', file), ...args],
+    process.execPath,
+    [require.resolve('ts-node/dist/bin.js'), '--transpile-only', path.resolve(__dirname, '..', file), ...args],
     { env: process.env, encoding: 'utf8', timeout: 60_000 }
   );
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -300,7 +300,7 @@ describe('validate:characters names the game systems', () => {
 
   it('and reads the name an older version gave each, written the same ways', () => {
     const old = Object.entries(LEGACY_GAME_SYSTEMS);
-    expect(old.map(([, system]) => system).sort()).toEqual(['FANTASY_D20', 'FIFTH_EDITION', 'HORROR_D100']);
+    expect([...new Set(old.map(([, system]) => system))].sort()).toEqual(['FANTASY_D20', 'FIFTH_EDITION', 'HORROR_D100']);
     for (const [name, system] of old) {
       for (const written of [name, name.toLowerCase(), name.replace(/_/g, ''), name.toLowerCase().replace(/_/g, '-')]) {
         expect(parseValidateArgs(['--system', written])).toEqual({ gameSystem: system, verbose: false, export: false, help: false });

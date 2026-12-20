@@ -51,6 +51,24 @@ describe('inventory and shop campaign boundaries', () => {
     await request(app()).get('/api/campaigns/campaign-1/characters/char-1/currency/containers').expect(200, []);
   });
 
+  it('checks the currency container owner even on a mixed-case route', async () => {
+    jest.mocked(prisma.character.findUnique).mockResolvedValue({ campaignId: 'campaign-1', userId: 'user-1' } as never);
+    jest.mocked(prisma.currencyContainer.findFirst).mockResolvedValue(null);
+    await request(app()).get('/api/campaigns/campaign-1/characters/char-1/currency/Containers/foreign').expect(404);
+    expect(prisma.currencyContainer.findFirst).toHaveBeenCalledWith({
+      where: { id: 'foreign', characterId: 'char-1' }, select: { id: true },
+    });
+  });
+
+  it('scopes a slot deletion even if the supplied id is the name of a read route', async () => {
+    jest.mocked(prisma.character.findUnique).mockResolvedValue({ campaignId: 'campaign-1', userId: 'user-1' } as never);
+    jest.mocked(prisma.attunementSlot.findFirst).mockResolvedValue(null);
+    await request(app()).delete('/api/campaigns/campaign-1/characters/char-1/attunement/slots').expect(404);
+    expect(prisma.attunementSlot.findFirst).toHaveBeenCalledWith({
+      where: { id: 'slots', characterId: 'char-1' }, select: { id: true },
+    });
+  });
+
   it('changes stack quantity without clearing the other item fields', async () => {
     const item = { id: 'item-1', name: 'Arrows', quantity: 9, weight: 1, magical: true, notes: 'Silver', location: 'STOWED' };
     jest.mocked(prisma.character.findUnique).mockResolvedValue({

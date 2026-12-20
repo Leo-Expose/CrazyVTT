@@ -85,6 +85,12 @@ jobs:
     name: Backend
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Give each third of the suite its own PostgreSQL service. A single
+    # coverage run can exceed the runner deadline on a cold cache.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: backend
@@ -136,7 +142,13 @@ jobs:
       - run: npm run lint
       # Coverage is collected as a report, shown in the job summary, with no
       # threshold yet.
-      - run: npx jest --coverage --coverageReporters=text-summary --coverageReporters=json-summary
+      - name: Fog performance without instrumentation
+        if: matrix.shard == 1
+        run: npx jest --runInBand --runTestsByPath src/services/fog/__tests__/performance.test.ts
+      - run: >-
+          npx jest --shard=${{ matrix.shard }}/3
+          --testPathIgnorePatterns='/node_modules/|/__tests__/helpers/|/services/fog/__tests__/performance[.]test[.]ts$'
+          --coverage --coverageReporters=text-summary --coverageReporters=json-summary
       - name: Coverage summary
         run: python3 ../scripts/coverage-summary.py Backend coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
 

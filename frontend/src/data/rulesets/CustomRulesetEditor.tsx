@@ -23,7 +23,7 @@ export const CustomRulesetEditor: React.FC<CustomRulesetEditorProps> = ({
       system: 'CUSTOM',
       attribution: {
         source: 'Homebrew',
-        publisher: 'Table DM',
+        publisher: 'Table GM',
         license: 'Custom',
       },
       measurements: {

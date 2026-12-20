@@ -182,7 +182,7 @@ export const RulesetPackSchema = z.object({
   version: z.string(), // e.g. "1.0.0", "2014.1", "2024.1"
   name: z.string(),
   description: z.string(),
-  system: z.string(), // e.g. "DND_5E_2014", "DND_5E_2024", "PATHFINDER_2E", "CUSTOM"
+  system: z.string(), // Ruleset pack ID, including edition if applicable
   attribution: RulesetAttributionSchema,
   measurements: RulesetMeasurementSchema,
   fields: z.array(RulesetFieldDefinitionSchema).default([]),

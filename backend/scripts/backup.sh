@@ -18,7 +18,7 @@ umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-BACKUP_FILE="$BACKUP_DIR/cozyvtt_${TIMESTAMP}.sql.gz"
+BACKUP_FILE="$BACKUP_DIR/crazyvtt_${TIMESTAMP}.sql.gz"
 
 # umask covers only what this creates. A folder that already exists, and the
 # dumps an older version of this script wrote into it, kept whatever mode
@@ -29,7 +29,7 @@ mkdir -p "$BACKUP_DIR"
 if ! chmod 700 "$BACKUP_DIR" 2>/dev/null; then
   echo "⚠️  Could not make $BACKUP_DIR readable by $(id -un) alone; check who owns it."
 fi
-if ! find "$BACKUP_DIR" -maxdepth 1 -type f -name 'cozyvtt_*.sql.gz' -exec chmod 600 {} + 2>/dev/null; then
+if ! find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'cozyvtt_*.sql.gz' -o -name 'crazyvtt_*.sql.gz' \) -exec chmod 600 {} + 2>/dev/null; then
   echo "⚠️  Could not make every backup in $BACKUP_DIR readable by $(id -un) alone; check who owns them."
 fi
 
@@ -74,7 +74,7 @@ if [[ -z "${DATABASE_URL:-}" ]] && command -v docker >/dev/null 2>&1; then
     fi
 
     RETAIN_DAYS="${BACKUP_RETAIN_DAYS:-30}"
-    PRUNED=$(find "$BACKUP_DIR" -name "cozyvtt_*.sql.gz" -mtime +"$RETAIN_DAYS" -print -delete | wc -l)
+    PRUNED=$(find "$BACKUP_DIR" \( -name "cozyvtt_*.sql.gz" -o -name "crazyvtt_*.sql.gz" \) -mtime +"$RETAIN_DAYS" -print -delete | wc -l)
     if [[ $PRUNED -gt 0 ]]; then
       echo "🗑️  Pruned $PRUNED backup(s) older than ${RETAIN_DAYS} days"
     fi
@@ -168,7 +168,7 @@ fi
 
 # Optional: purge backups older than BACKUP_RETAIN_DAYS (default: 30)
 RETAIN_DAYS="${BACKUP_RETAIN_DAYS:-30}"
-PRUNED=$(find "$BACKUP_DIR" -name "cozyvtt_*.sql.gz" -mtime +"$RETAIN_DAYS" -print -delete | wc -l)
+PRUNED=$(find "$BACKUP_DIR" \( -name "cozyvtt_*.sql.gz" -o -name "crazyvtt_*.sql.gz" \) -mtime +"$RETAIN_DAYS" -print -delete | wc -l)
 if [[ $PRUNED -gt 0 ]]; then
   echo "🗑️  Pruned $PRUNED backup(s) older than ${RETAIN_DAYS} days"
 fi

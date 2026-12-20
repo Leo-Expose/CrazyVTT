@@ -157,7 +157,7 @@ describe('the names stored data and the wire use', () => {
 
 describe('the values older versions stored and sent', () => {
   it('are read as the game systems the database holds now, each one', () => {
-    expect(Object.values(LEGACY_GAME_SYSTEMS).sort()).toEqual([...SUPPORTED_GAME_SYSTEMS].sort());
+    expect([...new Set(Object.values(LEGACY_GAME_SYSTEMS))].sort()).toEqual([...SUPPORTED_GAME_SYSTEMS].sort());
     for (const [old, now] of Object.entries(LEGACY_GAME_SYSTEMS)) {
       expect(normaliseGameSystem(old)).toBe(now);
       expect(normaliseGameSystem(now)).toBe(now);

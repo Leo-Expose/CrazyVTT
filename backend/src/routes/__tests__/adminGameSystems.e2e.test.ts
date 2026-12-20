@@ -1190,7 +1190,9 @@ describe('the id is answered before any file is read', () => {
       const answers = [
         await admin.put(url),
         await admin.put(url).send({ file: 'not a file' }),
-        await send(admin, 'put', url, Buffer.alloc(2 * PACKAGE_MAX_BYTES, 0x20)),
+        // Keep the socket open while the server answers before the full upload
+        // arrives. Closing it with bytes in flight can reset the socket on Windows.
+        await send(admin, 'put', url, Buffer.alloc(2 * PACKAGE_MAX_BYTES, 0x20)).set('Connection', 'keep-alive'),
         await send(admin, 'put', url, Buffer.from('not json')),
         await admin.put(`${ROOT}/Not%20An%20Id`),
       ];
